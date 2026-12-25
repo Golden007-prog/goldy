@@ -3,70 +3,75 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>GoldenSankalp 8x — Native Android & iOS Installer</title>
-  <meta name="description" content="Download GoldenSankalp 8x native Kotlin Multiplatform APK (Android 12-15) and ARM64 IPA (iOS). Powered by all 11 Sarvam AI APIs across 22 Indian languages." />
+  <title>Goldy Skydive v2.0 — Native Android & iOS Ambient AI</title>
+  <meta name="description" content="Download Goldy Skydive v2.0 native Kotlin Multiplatform APK (Android 12-15) and ARM64 IPA (iOS). 1,040 ambient background workflows, minimal-optimal glassmorphism & motion, powered by all 11 Sarvam AI APIs across 22 Indian languages." />
   <style>
-    :root { --bg:#0B0F19; --surface:#111827; --border:#1F2937; --muted:#94A3B8; --text:#F8FAFC; --accent:#3186FF; --ok:#10B981; --r:8px; }
+    :root { --bg:#06080F; --surface:rgba(14,19,32,0.82); --border:rgba(56,189,248,0.28); --muted:#CBD5E1; --text:#F8FAFC; --accent:#38BDF8; --indigo:#818CF8; --gold:#FBBF24; --ok:#34D399; --r:24px; }
     * { box-sizing:border-box; }
-    body { margin:0; font-family:"DM Sans",system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; padding:32px 16px; }
-    .wrap { max-width:760px; margin:0 auto; }
-    h1 { font-size:31px; line-height:1.15; margin:0 0 8px; font-weight:700; }
-    .sub { color:var(--muted); margin:0 0 24px; max-width:62ch; }
-    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:16px; margin-bottom:24px; }
-    .card { background:var(--surface); border:1px solid var(--border); border-radius:var(--r); padding:24px; }
+    body { margin:0; font-family:"DM Sans",system-ui,-apple-system,sans-serif; background:radial-gradient(circle at top,#0B1D48 0%,#06080F 55%); color:var(--text); line-height:1.5; padding:36px 16px 64px; min-height:100vh; }
+    .wrap { max-width:800px; margin:0 auto; }
+    .badge { display:inline-block; padding:5px 12px; border-radius:999px; border:1px solid var(--border); background:rgba(56,189,248,0.12); color:var(--accent); font-size:12px; font-weight:600; margin-bottom:14px; }
+    h1 { font-size:36px; line-height:1.1; margin:0 0 10px; font-weight:700; letter-spacing:-0.02em; }
+    .sub { color:var(--muted); margin:0 0 28px; max-width:64ch; font-size:15px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; margin-bottom:20px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:var(--r); padding:24px; backdrop-filter:blur(22px); }
     .card h2 { font-size:20px; margin:0 0 8px; }
-    .card p { color:var(--muted); font-size:14px; margin:0 0 16px; }
-    .btn { display:inline-block; background:var(--accent); color:#fff; text-decoration:none; font-weight:600; font-size:14px; padding:12px 18px; border-radius:var(--r); }
-    .btn.alt { background:transparent; border:1px solid #334155; color:var(--text); }
+    .card p { color:var(--muted); font-size:14px; margin:0 0 18px; }
+    .btn { display:inline-block; background:linear-gradient(120deg,var(--accent),var(--indigo)); color:#06080F; text-decoration:none; font-weight:700; font-size:14px; padding:12px 20px; border-radius:999px; }
+    .btn.alt { background:transparent; border:1px solid var(--border); color:var(--text); }
+    .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:20px; }
+    .stat { background:rgba(10,24,54,0.8); border:1px solid rgba(56,189,248,0.34); border-radius:20px; padding:16px; }
+    .stat .n { font-size:26px; font-weight:700; color:#fff; }
+    .stat .l { font-size:12px; color:var(--accent); }
     .meta { font-size:12px; color:var(--muted); word-break:break-all; margin-top:12px; }
     .ok { color:var(--ok); font-weight:600; }
     ol { color:var(--muted); font-size:14px; padding-left:20px; margin:8px 0 0; }
     li { margin-bottom:6px; }
-    code { color:var(--text); background:#0B0F19; padding:2px 6px; border-radius:4px; border:1px solid var(--border); font-size:12px; }
-    footer { margin-top:32px; padding-top:16px; border-top:1px solid var(--border); font-size:13px; color:var(--muted); }
+    code { color:var(--text); background:#06080F; padding:2px 6px; border-radius:6px; border:1px solid rgba(148,163,184,0.22); font-size:12px; }
+    .edge { position:fixed; bottom:0; left:0; right:0; height:3px; background:linear-gradient(90deg,var(--accent),var(--indigo),var(--gold),var(--accent)); }
+    footer { margin-top:32px; padding-top:16px; border-top:1px solid rgba(148,163,184,0.18); font-size:13px; color:var(--muted); }
     footer a { color:var(--accent); text-decoration:none; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>GoldenSankalp 8x</h1>
-    <p class="sub">Native Kotlin Multiplatform mobile application for Android and iOS — 440 vernacular features across 8 equal resolution rings, powered by all 11 Sarvam AI APIs and 22 scheduled Indian languages. This gateway only distributes native binaries and OAuth deep links (not a web app).</p>
+    <div class="badge">v2.0.0 · Native Kotlin Multiplatform · Android &amp; iOS</div>
+    <h1>Goldy Skydive</h1>
+    <p class="sub">Minimal-optimal glassmorphism &amp; fluid motion operating layer for India — 1,040 ambient background workflows, Zero-Touch PDF Sentence Reader, Cross-App Co-Pilot with Payment Guard, and Bilingual Incoming-Call Busy Relay across all 11 Sarvam AI APIs and 22 scheduled Indian languages.</p>
+
+    <div class="stats">
+      <div class="stat"><div class="n">1,040</div><div class="l">Ambient Workflows (8 × 130)</div></div>
+      <div class="stat"><div class="n">11 / 11</div><div class="l">Sarvam AI APIs Live</div></div>
+      <div class="stat"><div class="n">22 + EN</div><div class="l">Indian Languages + RTL</div></div>
+      <div class="stat"><div class="n">2.5dp</div><div class="l">Dormant Ambient Edge Bar</div></div>
+    </div>
 
     <div class="grid">
       <div class="card">
-        <h2>Android (Kotlin APK)</h2>
-        <p>Android 12–15 with Dual-Window Split Overlay, &lt;4ms Accessibility tree, 8-mode top-bezel camera AR bar, 16kHz PCM mic, and Bulbul voice coaching.</p>
-        <a class="btn" href="https://github.com/Golden007-prog/goldy/releases/latest">Download Signed APK</a>
+        <h2>Android (Signed APK)</h2>
+        <p>Android 12–15 with 2.5dp Ambient Edge Bar, gliding smoked-glass capsule (6s auto-fade), CallScreeningService busy relay, BookMyShow/Swiggy Co-Pilot, and 8-mode Camera AR.</p>
+        <a class="btn" href="https://github.com/Golden007-prog/goldy/releases/latest">Download v2.0.0 APK</a>
         <div class="meta">Package: <code>in.goldenskaraoke.sankalp</code> · V2/V3 Signed</div>
       </div>
 
       <div class="card">
         <h2>iOS (KMP + Swift IPA)</h2>
-        <p>iPhone ARM64 native Compose Multiplatform host with ReplayKit Broadcast Extension (&lt;15 MB RAM) and Dynamic Island ActivityKit HUD.</p>
+        <p>ARM64 native Compose Multiplatform host with ReplayKit Broadcast Extension (&lt;15 MB RAM) and Obsidian-Aura Dynamic Island ActivityKit HUD.</p>
         <a class="btn alt" href="https://github.com/Golden007-prog/goldy/releases/latest">Download ARM64 IPA</a>
         <div class="meta">Bundle: <code>in.goldenskaraoke.sankalp.ios</code> · Built on macOS-15 CI</div>
       </div>
     </div>
 
     <div class="card" style="margin-bottom:16px;">
-      <h2>Android 13–15 Sideload Quick Setup</h2>
+      <h2>Flagship Always-On Workflows</h2>
       <ol>
-        <li>Install the signed APK from GitHub Releases above and open <strong>GoldenSankalp 8x</strong>.</li>
-        <li>If the Accessibility switch is grayed out: <strong>Settings → Apps → GoldenSankalp 8x → Top-right 3 dots → Allow restricted settings</strong>.</li>
-        <li>Grant <strong>Display over other apps</strong>, Microphone, Camera, and Battery exemption for uninterrupted floating HUD coaching.</li>
+        <li><strong>W-0001 Zero-Touch PDF Reader</strong>: Detects stumbled words + full sentence bounds, whispers mother-tongue meaning via Bulbul v4-flash.</li>
+        <li><strong>W-0521 Cross-App Co-Pilot</strong>: Guided navigation across BookMyShow, Swiggy, IRCTC &amp; DigiLocker with hard gold <code>PAYMENT_GUARD_STOP</code> before Pay/UPI/OTP.</li>
+        <li><strong>W-0750 / W-0752 Bilingual Call Relay</strong>: Auto-detects caller language (Sarvam LID), speaks courteous AI disclosure with elder honorifics, and blocks banking OTP leaks.</li>
       </ol>
     </div>
 
     <div class="card">
-      <h2>iPhone Install From Windows (60 Seconds)</h2>
-      <ol>
-        <li>Download <code>GoldenSankalp8x-iOS-arm64.ipa</code> from GitHub Releases.</li>
-        <li>Open <strong>Sideloadly</strong> or <strong>AltStore</strong> on Windows, plug in your iPhone, drag the IPA, and sign with your Apple ID.</li>
-        <li>On iPhone: <strong>Settings → General → VPN &amp; Device Management</strong> → Trust your profile, then launch <strong>GoldenSankalp 8x</strong>.</li>
-      </ol>
-    </div>
-
-    <div class="card" style="margin-top:16px;">
       <h2>Verification Metadata (GCP <code>goldy-518810</code>)</h2>
       <div class="meta"><span class="ok">SHA-1:</span> <code>97:00:7A:9E:D6:4D:47:DE:28:98:47:40:A6:2B:64:DD:9D:60:96:11</code></div>
       <div class="meta"><span class="ok">SHA-256:</span> <code>AF:B4:AE:AC:2C:86:42:98:97:38:54:06:C9:FC:75:8A:CD:8B:44:E2:FC:6A:CE:A0:3A:32:1B:B8:2B:1B:90:0A</code></div>
@@ -75,9 +80,10 @@
 
     <footer>
       Source repository: <a href="https://github.com/Golden007-prog/goldy">github.com/Golden007-prog/goldy</a> ·
-      Built for the Sarvam AI Year-End Hackathon (Dec 25–30, 2026) ·
+      Sarvam AI Year-End Hackathon (Dec 25–30, 2026) ·
       Live streak card: <a href="/api/og/judge">/api/og/judge</a>
     </footer>
   </div>
+  <div class="edge"></div>
 </body>
 </html>

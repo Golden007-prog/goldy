@@ -6,6 +6,9 @@ import `in`.goldenskaraoke.sankalp.engine.PhoneticWordResolver
 import `in`.goldenskaraoke.sankalp.engine.ViewportWord
 import `in`.goldenskaraoke.sankalp.model.IndicLanguage
 import `in`.goldenskaraoke.sankalp.model.TrackRing
+import `in`.goldenskaraoke.sankalp.workflow.Catalog1040
+import `in`.goldenskaraoke.sankalp.workflow.ViewportSentenceExtractor
+import `in`.goldenskaraoke.sankalp.workflow.WorkflowEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -22,6 +25,44 @@ class SankalpCoreTest {
         }
         assertEquals("F-001", Catalog440.ALL_FEATURES.first().id)
         assertEquals("F-440", Catalog440.ALL_FEATURES.last().id)
+    }
+
+    @Test
+    fun catalog1040HasExactly130PerEqualTrack() {
+        assertEquals(1040, Catalog1040.ALL.size)
+        assertEquals("W-0001", Catalog1040.ALL.first().id)
+        assertEquals("W-1040", Catalog1040.ALL.last().id)
+        for (track in 1..8) {
+            val count = Catalog1040.ALL.count { it.trackNum == track }
+            assertEquals(130, count, "Track $track must have exactly 130 ambient workflows")
+        }
+        val uniqueIds = Catalog1040.ALL.map { it.id }.toSet()
+        assertEquals(1040, uniqueIds.size)
+        assertNotNull(Catalog1040.byId("W-0521"))
+        assertNotNull(Catalog1040.byId("W-0750"))
+        assertNotNull(Catalog1040.byId("W-0752"))
+    }
+
+    @Test
+    fun viewportSentenceExtractorIsolatesFullSentence() {
+        val passage = "Article 14 ensures equality. The Constitution is the epitome of democratic accountability. Article 21 protects life."
+        val sentence = ViewportSentenceExtractor.extractSentenceForWord(passage, "epitome")
+        assertTrue(sentence.contains("epitome"))
+        assertTrue(sentence.contains("democratic accountability"))
+        assertFalse(sentence.contains("Article 14"))
+    }
+
+    @Test
+    fun workflowEngineEnforcesPaymentGuardAndOtpBlock() {
+        assertTrue(WorkflowEngine.isPaymentOrSensitiveScreen("BookMyShow Checkout INR 764", "Proceed to Pay via UPI"))
+        assertFalse(WorkflowEngine.shouldAllowAutoTap(null, "BookMyShow Checkout INR 764", "Proceed to Pay", 0.99))
+        assertFalse(WorkflowEngine.shouldAllowAutoTap(null, "DigiLocker Dashboard", "Fetch License", 0.82))
+        assertTrue(WorkflowEngine.shouldAllowAutoTap(null, "DigiLocker Dashboard", "Fetch License", 0.95))
+
+        val (redacted, blocked) = WorkflowEngine.redactSensitiveOtp("My bank OTP is 482910")
+        assertTrue(blocked)
+        assertFalse(redacted.contains("482910"))
+        assertTrue(redacted.contains("[BLOCKED_OTP]"))
     }
 
     @Test

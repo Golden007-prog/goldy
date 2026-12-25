@@ -343,3 +343,55 @@ data class VernacularFeature(
     val uxBehavior: String,
     val livePromptPreset: String
 )
+
+@Serializable
+data class ZeroTouchReadResult(
+    val ok: Boolean = false,
+    val workflowId: String = "W-0001",
+    val targetWord: String = "",
+    val fullSentence: String = "",
+    val contextualMeaning: String = "",
+    val nativeSyllables: String = "",
+    val romanPhonetic: String = "",
+    val whisperLine: String = "",
+    val englishGloss: String = "",
+    val prismScore10: Int = 7,
+    val prismOutputTokens: Int = 0,
+    val audioBase64: String? = null,
+    val latencyMs: Int = 0
+)
+
+@Serializable
+data class CrossAppStepResult(
+    val ok: Boolean = false,
+    val workflowId: String = "W-0521",
+    val appKey: String = "bookmyshow",
+    val stepIndex: Int = 1,
+    val actionType: String = "PAYMENT_GUARD_STOP",
+    val isPaymentGuard: Boolean = true,
+    val prismNoulProb: Double = 0.0,
+    val prismOutputTokens: Int = 0,
+    val targetX: Float = 0.5f,
+    val targetY: Float = 0.78f,
+    val targetLabel: String = "Confirm Personally",
+    val spokenText: String = "",
+    val englishSummary: String = "",
+    val feeAlert: String = "",
+    val audioBase64: String? = null,
+    val latencyMs: Int = 0
+)
+
+@Serializable
+data class CallBusyRelayResult(
+    val ok: Boolean = false,
+    val workflowId: String = "W-0750",
+    val callerName: String = "",
+    val detectedCallerLang: String = "hi-IN",
+    val lidLatencyMs: Int = 0,
+    val otpScamBlocked: Boolean = false,
+    val scamWarning: String = "",
+    val relaySpokenToCaller: String = "",
+    val callerTranslatedForUser: String = "",
+    val smsFallbackText: String = "",
+    val audioBase64: String? = null
+)

@@ -10,16 +10,37 @@ import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,13 +50,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -48,17 +74,28 @@ import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlin.math.sin
 
 /**
- * Chapter 11 & 28: Dual-Window Split Overlay for real Android 12-15 phones.
- * Window 1: Full-screen FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE click-through vector ink canvas.
- * Window 2: Compact draggable pill (morphs into top-bezel 8-mode Camera AR bar clearing bottom 164dp shutter!).
- * Started strictly with microphone|specialUse foreground types so Android 14/15 never hits SecurityException.
+ * Goldy Skydive v2.0 Minimal-Optimal Dual-Window Glass Overlay.
+ *
+ * Window 1 (Full-screen FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE):
+ *   - Dormant state: Razor-thin 2.5dp shimmering cyan-indigo-gold AmbientEdgeGlowBar at bottom edge (0% screen obstruction).
+ *   - Active state: 4.5dp edge glow + luminous target halo + 350ms cyan touch ripple + warm gold PAYMENT_GUARD_STOP ring.
+ *
+ * Window 2 (Compact bottom micro-handle -> gliding 26dp-radius smoked-glass GoldyAmbientCapsule):
+ *   - Dormant: Tiny 64dp x 10dp smoked-glass wake handle at bottom center (tap = wake, double-tap = 0ms emergency stop).
+ *   - Active: Spring slide-up smoked-glass capsule with live waveform bars & 6-second auto-fade back into the 2.5dp edge bar.
+ *   - Camera mode: Top-bezel 8-mode AR lens bar clearing bottom 164dp shutter zone.
+ *
+ * Android 14/15 Safety: Started strictly with FOREGROUND_SERVICE_TYPE_SPECIAL_USE (never mediaProjection without prior consent).
  */
 class SkydiveOverlayService : Service() {
 
@@ -79,15 +116,21 @@ class SkydiveOverlayService : Service() {
     private val bridge = PlatformBridge()
     private val json = Json { ignoreUnknownKeys = true }
 
-    private var inkCanvasView: ComposeView? = null
-    private var pillView: ComposeView? = null
-    private var pillParams: WindowManager.LayoutParams? = null
+    private var edgeCanvasView: ComposeView? = null
+    private var capsuleView: ComposeView? = null
+    private var capsuleParams: WindowManager.LayoutParams? = null
+    private var autoFadeJob: Job? = null
 
     private val activeInkOps = mutableStateListOf<InkOverlayOp>()
-    private var statusText by mutableStateOf("Sankalp · Tap")
+    private var capsuleVisible by mutableStateOf(false)
+    private var capsuleTitle by mutableStateOf("GOLDY LIVE")
+    private var capsuleSubtitle by mutableStateOf("")
+    private var capsuleMode by mutableStateOf("idle") // idle | listening | ripple | payment_guard | call_relay | reader
     private var locale by mutableStateOf("hi-IN")
     private var isCameraBarMode by mutableStateOf(false)
     private var activeCameraMode by mutableStateOf(ExclusiveCameraMode.LIVE_SIGN_MENU_AR)
+    private var targetNormX by mutableStateOf(0.5f)
+    private var targetNormY by mutableStateOf(0.45f)
     private var isBusy by mutableStateOf(false)
 
     override fun onCreate() {
@@ -105,7 +148,10 @@ class SkydiveOverlayService : Service() {
         }
         intent?.getStringExtra(EXTRA_LOCALE)?.let { locale = it }
 
-        val notif = NotificationHelper.buildNotification(this)
+        val notif = NotificationHelper.buildNotification(
+            this,
+            "Goldy Ambient 2.5dp Edge Bar armed · Double-tap handle for 0ms stop"
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NotificationHelper.NOTIF_ID,
@@ -116,15 +162,15 @@ class SkydiveOverlayService : Service() {
             startForeground(NotificationHelper.NOTIF_ID, notif)
         }
 
-        if (inkCanvasView == null) {
-            mountDualWindows()
+        if (edgeCanvasView == null) {
+            mountDualGlassWindows()
         }
         return START_STICKY
     }
 
-    private fun mountDualWindows() {
-        // Window 1: Full-screen click-through vector ink layer
-        val inkParams = WindowManager.LayoutParams(
+    private fun mountDualGlassWindows() {
+        // Window 1: Full-screen click-through ambient edge bar + halo + 350ms ripple + payment guard ring
+        val edgeParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -133,56 +179,155 @@ class SkydiveOverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
-        inkCanvasView = ComposeView(this).apply {
+        edgeCanvasView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(lifecycleOwner)
             setViewTreeViewModelStoreOwner(lifecycleOwner)
             setViewTreeSavedStateRegistryOwner(lifecycleOwner)
             setContent {
+                val inf = rememberInfiniteTransition(label = "edgeAura")
+                val shift by inf.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+                    label = "shift"
+                )
+                val pulse by inf.animateFloat(
+                    initialValue = 0.78f,
+                    targetValue = 1.0f,
+                    animationSpec = infiniteRepeatable(tween(1100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                    label = "pulse"
+                )
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    // 1. Razor-thin bottom AmbientEdgeGlowBar (2.5dp dormant, 4.5dp active)
+                    val barHeight = if (capsuleVisible || isBusy) 4.5.dp.toPx() else 2.5.dp.toPx()
+                    val edgeBrush = Brush.horizontalGradient(
+                        colors = when (capsuleMode) {
+                            "payment_guard" -> listOf(Color(0xFFF59E0B), Color(0xFFFBBF24), Color(0xFFF43F5E), Color(0xFFFBBF24))
+                            "call_relay" -> listOf(Color(0xFF34D399), Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFF34D399))
+                            else -> listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFFBBF24), Color(0xFF38BDF8))
+                        },
+                        startX = -size.width * shift,
+                        endX = size.width * (2f - shift)
+                    )
+                    drawRect(
+                        brush = edgeBrush,
+                        topLeft = Offset(0f, size.height - barHeight),
+                        size = Size(size.width, barHeight)
+                    )
+                    // Soft upward bloom halo directly above the 2.5dp line
+                    val glowH = if (capsuleVisible || isBusy) 18.dp.toPx() else 8.dp.toPx()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color(0x4438BDF8)),
+                            startY = size.height - glowH,
+                            endY = size.height
+                        ),
+                        topLeft = Offset(0f, size.height - glowH),
+                        size = Size(size.width, glowH)
+                    )
+
+                    // 2. Target halo / ripple / warm gold PAYMENT_GUARD_STOP ring
+                    if (capsuleVisible && (capsuleMode == "ripple" || capsuleMode == "payment_guard" || capsuleMode == "reader")) {
+                        val cx = targetNormX.coerceIn(0.1f, 0.9f) * size.width
+                        val cy = targetNormY.coerceIn(0.15f, 0.85f) * size.height
+                        when (capsuleMode) {
+                            "payment_guard" -> {
+                                val r = 56.dp.toPx() * pulse
+                                drawRoundRect(
+                                    color = Color(0xFFFBBF24),
+                                    topLeft = Offset(cx - r * 1.4f, cy - 28.dp.toPx()),
+                                    size = Size(r * 2.8f, 56.dp.toPx()),
+                                    cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+                                    style = Stroke(width = 3.5.dp.toPx())
+                                )
+                            }
+                            "ripple" -> {
+                                val r = 18.dp.toPx() + 34.dp.toPx() * shift
+                                drawCircle(
+                                    color = Color(0xFF38BDF8).copy(alpha = (1f - shift) * 0.9f),
+                                    radius = r,
+                                    center = Offset(cx, cy),
+                                    style = Stroke(width = 3.dp.toPx())
+                                )
+                                drawCircle(
+                                    color = Color(0xFF38BDF8),
+                                    radius = 9.dp.toPx(),
+                                    center = Offset(cx, cy)
+                                )
+                            }
+                            "reader" -> {
+                                drawRoundRect(
+                                    color = Color(0x4038BDF8),
+                                    topLeft = Offset(cx - 110.dp.toPx(), cy - 18.dp.toPx()),
+                                    size = Size(220.dp.toPx(), 36.dp.toPx()),
+                                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                                )
+                                drawRoundRect(
+                                    color = Color(0xFF38BDF8),
+                                    topLeft = Offset(cx - 110.dp.toPx(), cy - 18.dp.toPx()),
+                                    size = Size(220.dp.toPx(), 36.dp.toPx()),
+                                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                                    style = Stroke(width = 1.5.dp.toPx())
+                                )
+                            }
+                        }
+                    }
+
+                    // 3. Vector ink callouts from Skydive Router
                     activeInkOps.forEach { op ->
                         val c = when (op.color) {
-                            "red" -> Color(0xFFEF4444)
-                            "emerald" -> Color(0xFF10B981)
-                            "amber" -> Color(0xFFF59E0B)
-                            else -> Color(0xFF3186FF)
+                            "red" -> Color(0xFFF43F5E)
+                            "emerald" -> Color(0xFF34D399)
+                            "amber" -> Color(0xFFFBBF24)
+                            else -> Color(0xFF38BDF8)
                         }
-                        val pt = Offset(op.x.coerceIn(0.08f, 0.92f) * size.width, op.y.coerceIn(0.12f, 0.88f) * size.height)
+                        val pt = Offset(
+                            op.x.coerceIn(0.08f, 0.92f) * size.width,
+                            op.y.coerceIn(0.12f, 0.88f) * size.height
+                        )
                         if (op.type == "arrow") {
-                            drawLine(c, Offset(pt.x - 80f, pt.y - 80f), Offset(pt.x - 8f, pt.y - 8f), strokeWidth = 8f, cap = StrokeCap.Round)
-                            drawCircle(c, radius = 14f, center = pt)
+                            drawLine(c, Offset(pt.x - 64f, pt.y - 64f), Offset(pt.x - 8f, pt.y - 8f), strokeWidth = 6f, cap = StrokeCap.Round)
+                            drawCircle(c, radius = 10f, center = pt)
                         } else {
-                            drawCircle(c, radius = 64f, center = pt, style = Stroke(width = 8f))
+                            drawCircle(c, radius = 52f * pulse, center = pt, style = Stroke(width = 5f))
                         }
                     }
                 }
             }
         }
-        runCatching { wm.addView(inkCanvasView, inkParams) }
+        runCatching { wm.addView(edgeCanvasView, edgeParams) }
 
-        // Window 2: Draggable floating pill / top-bezel camera AR bar
-        val pParams = WindowManager.LayoutParams(
+        // Window 2: Minimal wake micro-handle <-> gliding 26dp smoked-glass capsule <-> top 8-mode camera bar
+        val cParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = 24
-            y = 220
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = 14
         }
-        pillParams = pParams
+        capsuleParams = cParams
 
-        pillView = ComposeView(this).apply {
+        capsuleView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(lifecycleOwner)
             setViewTreeViewModelStoreOwner(lifecycleOwner)
             setViewTreeSavedStateRegistryOwner(lifecycleOwner)
             setContent {
+                val inf = rememberInfiniteTransition(label = "waveAnim")
+                val phase by inf.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 6.283185f,
+                    animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+                    label = "phase"
+                )
                 if (isCameraBarMode) {
                     Surface(
-                        color = Color(0xE0111827),
+                        color = Color(0xD80E1320),
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, Color(0xFF3186FF)),
+                        border = BorderStroke(1.dp, Color(0x8838BDF8)),
                         modifier = Modifier.padding(horizontal = 8.dp)
                     ) {
                         Row(
@@ -194,15 +339,18 @@ class SkydiveOverlayService : Service() {
                         ) {
                             ExclusiveCameraMode.entries.forEach { m ->
                                 Surface(
-                                    onClick = { activeCameraMode = m; statusText = m.shortLabel },
-                                    color = if (m == activeCameraMode) Color(0xFF3186FF) else Color(0xFF0B0F19),
+                                    onClick = {
+                                        activeCameraMode = m
+                                        showAmbientCapsule("Camera AR · ${m.shortLabel}", m.description, "reader", 0.5f, 0.4f)
+                                    },
+                                    color = if (m == activeCameraMode) Color(0xFF38BDF8) else Color(0xFF06080F),
                                     shape = RoundedCornerShape(999.dp)
                                 ) {
                                     Text(
                                         m.shortLabel,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                         fontSize = 11.sp,
-                                        color = Color.White,
+                                        color = if (m == activeCameraMode) Color(0xFF06080F) else Color(0xFFF8FAFC),
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -210,61 +358,140 @@ class SkydiveOverlayService : Service() {
                         }
                     }
                 } else {
-                    Surface(
-                        color = Color(0xE6111827),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, if (isBusy) Color(0xFFF59E0B) else Color(0xFF3186FF)),
-                        modifier = Modifier
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onTap = { analyzeForegroundScreen() },
-                                    onDoubleTap = {
-                                        activeInkOps.clear()
-                                        bridge.stopAudio()
-                                        stopSelf()
-                                    }
-                                )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        AnimatedVisibility(
+                            visible = capsuleVisible,
+                            enter = slideInVertically(spring(dampingRatio = 0.78f, stiffness = 380f)) { it / 2 } + fadeIn(tween(220)),
+                            exit = slideOutVertically(tween(280)) { it / 2 } + fadeOut(tween(240))
+                        ) {
+                            val rimColor = when (capsuleMode) {
+                                "payment_guard" -> Color(0xFFFBBF24)
+                                "call_relay" -> Color(0xFF34D399)
+                                else -> Color(0xFF38BDF8)
                             }
-                            .pointerInput(Unit) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    pillParams?.let { lp ->
-                                        lp.x -= dragAmount.x.toInt()
-                                        lp.y += dragAmount.y.toInt()
-                                        runCatching { wm.updateViewLayout(pillView, lp) }
+                            Surface(
+                                color = Color(0xDE0E1320),
+                                shape = RoundedCornerShape(26.dp),
+                                border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(rimColor, Color(0xFF818CF8), Color(0xFFFBBF24)))),
+                                modifier = Modifier
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .width(328.dp)
+                                    .pointerInput(Unit) {
+                                        detectTapGestures(
+                                            onTap = { dismissCapsule() },
+                                            onDoubleTap = { emergencyStop() }
+                                        )
                                     }
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(rimColor))
+                                            Text(
+                                                capsuleTitle,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = rimColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        // Mini live waveform equalizer
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            for (i in 0 until 8) {
+                                                val h = (4f + 8f * ((sin(phase + i * 0.85f) + 1f) / 2f)).dp
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(2.5.dp)
+                                                        .height(h)
+                                                        .clip(RoundedCornerShape(2.dp))
+                                                        .background(rimColor)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (capsuleSubtitle.isNotBlank()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            capsuleSubtitle,
+                                            fontSize = 13.sp,
+                                            lineHeight = 18.sp,
+                                            color = Color(0xFFF8FAFC),
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        "Auto-fades in 6s · Double-tap to stop in 0 ms",
+                                        fontSize = 10.sp,
+                                        color = Color(0xFFCBD5E1)
+                                    )
                                 }
                             }
-                    ) {
-                        Text(
-                            statusText,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFF8FAFC)
-                        )
+                        }
+
+                        // Tiny dormant ambient edge wake handle (zero app obstruction!)
+                        Surface(
+                            color = Color(0xCC0E1320),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isBusy) Color(0xFFFBBF24) else Color(0x8838BDF8)
+                            ),
+                            modifier = Modifier
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onTap = { analyzeForegroundScreen() },
+                                        onDoubleTap = { emergencyStop() }
+                                    )
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(72.dp)
+                                    .height(10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(34.dp)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (isBusy) Color(0xFFFBBF24) else Color(0xFF38BDF8))
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-        runCatching { wm.addView(pillView, pParams) }
+        runCatching { wm.addView(capsuleView, cParams) }
     }
 
     private fun analyzeForegroundScreen() {
         if (isBusy) return
         val summary = SankalpAccessibilityService.instance?.dumpActiveScreenSummary().orEmpty()
         if (summary.isBlank()) {
-            statusText = "Enable Accessibility"
+            showAmbientCapsule(
+                title = "GOLDY AMBIENT • $locale",
+                subtitle = "2.5dp edge bar active. Enable Accessibility for live zero-touch screen reading.",
+                mode = "idle"
+            )
             return
         }
         isBusy = true
-        statusText = "Thinking..."
+        showAmbientCapsule("GOLDY LISTENING • $locale", "Scanning active screen...", "listening")
         serviceScope.launch {
             runCatching {
                 val hash = FrameDeltaGate.toHex(FrameDeltaGate.hashFromText(summary))
                 repo.evaluateSkydiveFrame(
                     screenText = summary,
-                    transcript = "Highlight the most important button or fee on this screen.",
+                    transcript = "Guide me concisely on the most important element on this screen.",
                     locale = locale,
                     phash = hash,
                     arenaBoost = false,
@@ -274,24 +501,92 @@ class SkydiveOverlayService : Service() {
             }.onSuccess { res ->
                 activeInkOps.clear()
                 activeInkOps.addAll(res.inkOps)
-                statusText = "R0${res.trackNum} · ${res.prismNoulProb}"
+                showAmbientCapsule(
+                    title = if (res.isFinancialGuard) "PAYMENT_GUARD_STOP · R0${res.trackNum}" else "GOLDY LIVE · R0${res.trackNum}",
+                    subtitle = res.spokenText.ifBlank { res.englishSummary },
+                    mode = if (res.isFinancialGuard) "payment_guard" else "ripple",
+                    targetX = res.inkOps.firstOrNull()?.x ?: 0.5f,
+                    targetY = res.inkOps.firstOrNull()?.y ?: 0.45f
+                )
                 res.audioBase64?.let { bridge.playBase64Wav(it) }
             }.onFailure {
-                statusText = "Retry Tap"
+                showAmbientCapsule("GOLDY READY", "Network busy — tap edge bar to retry.", "idle")
             }
             isBusy = false
         }
+    }
+
+    fun showAmbientCapsule(
+        title: String,
+        subtitle: String,
+        mode: String = "idle",
+        targetX: Float = 0.5f,
+        targetY: Float = 0.45f
+    ) {
+        serviceScope.launch {
+            capsuleTitle = title
+            capsuleSubtitle = subtitle
+            capsuleMode = mode
+            targetNormX = targetX
+            targetNormY = targetY
+            capsuleVisible = true
+            autoFadeJob?.cancel()
+            autoFadeJob = serviceScope.launch {
+                delay(6_000L)
+                capsuleVisible = false
+                activeInkOps.clear()
+                capsuleMode = "idle"
+            }
+        }
+    }
+
+    fun presentIncomingCallRelaySheet(callerLabel: String, busyHint: String) {
+        showAmbientCapsule(
+            title = "CALL RELAY · $callerLabel",
+            subtitle = "Screening politely in caller's language: \"$busyHint\"",
+            mode = "call_relay"
+        )
+    }
+
+    fun notifyReaderDetected(pkgName: String) {
+        val label = when {
+            pkgName.contains("adobe") -> "Adobe PDF"
+            pkgName.contains("docs") -> "Drive PDF"
+            pkgName.contains("kindle") -> "Kindle"
+            else -> "Reader"
+        }
+        showAmbientCapsule(
+            title = "ZERO-TOUCH READER · $label",
+            subtitle = "Whisper any word you stumble on for mother-tongue meaning & audio.",
+            mode = "reader",
+            targetX = 0.5f,
+            targetY = 0.36f
+        )
+    }
+
+    private fun dismissCapsule() {
+        autoFadeJob?.cancel()
+        capsuleVisible = false
+        activeInkOps.clear()
+        capsuleMode = "idle"
+    }
+
+    private fun emergencyStop() {
+        autoFadeJob?.cancel()
+        activeInkOps.clear()
+        bridge.stopAudio()
+        stopSelf()
     }
 
     fun setCameraHudMode(active: Boolean, mode: ExclusiveCameraMode) {
         serviceScope.launch {
             isCameraBarMode = active
             activeCameraMode = mode
-            pillParams?.let { lp ->
-                lp.gravity = if (active) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.TOP or Gravity.END
-                lp.y = if (active) 120 else 220
-                lp.x = if (active) 0 else 24
-                runCatching { wm.updateViewLayout(pillView, lp) }
+            capsuleParams?.let { lp ->
+                lp.gravity = if (active) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                lp.y = if (active) 110 else 14
+                lp.x = 0
+                runCatching { wm.updateViewLayout(capsuleView, lp) }
             }
         }
     }
@@ -302,6 +597,9 @@ class SkydiveOverlayService : Service() {
                 val ops = json.decodeFromString(ListSerializer(InkOverlayOp.serializer()), jsonOps)
                 activeInkOps.clear()
                 activeInkOps.addAll(ops)
+                ops.firstOrNull()?.let {
+                    showAmbientCapsule("GOLDY INK · ${it.label}", "Tap edge handle to dismiss.", if (it.color == "amber" || it.color == "red") "payment_guard" else "ripple", it.x, it.y)
+                }
             }
         }
     }
@@ -317,11 +615,12 @@ class SkydiveOverlayService : Service() {
     override fun onDestroy() {
         isRunning = false
         instance = null
+        autoFadeJob?.cancel()
         serviceScope.cancel()
-        runCatching { inkCanvasView?.let { wm.removeViewImmediate(it) } }
-        runCatching { pillView?.let { wm.removeViewImmediate(it) } }
-        inkCanvasView = null
-        pillView = null
+        runCatching { edgeCanvasView?.let { wm.removeViewImmediate(it) } }
+        runCatching { capsuleView?.let { wm.removeViewImmediate(it) } }
+        edgeCanvasView = null
+        capsuleView = null
         lifecycleOwner.onDestroy()
         super.onDestroy()
     }

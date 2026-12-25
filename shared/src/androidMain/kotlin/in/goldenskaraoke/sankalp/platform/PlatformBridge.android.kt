@@ -27,6 +27,10 @@ interface AndroidNativeHost {
     fun pushInkToOverlay(jsonOps: String)
     fun requestMicAndCameraPermissions()
     fun launchCameraCapture(onResult: (String?) -> Unit)
+    fun isCallScreeningEnabled(): Boolean
+    fun requestCallScreeningRole()
+    fun launchPartnerAppOrWeb(appKey: String, deepQuery: String): Boolean
+    fun showAmbientCapsule(title: String, subtitle: String, mode: String, targetX: Float, targetY: Float)
 }
 
 object AndroidBridgeHolder {
@@ -230,4 +234,24 @@ actual class PlatformBridge {
 
     actual fun latestBackgroundScreenContext(): String =
         AndroidBridgeHolder.host?.getAccessibilityScreenSummary() ?: ""
+
+    actual fun isCallScreeningEnabled(): Boolean =
+        AndroidBridgeHolder.host?.isCallScreeningEnabled() ?: false
+
+    actual fun requestCallScreeningRole() {
+        AndroidBridgeHolder.host?.requestCallScreeningRole()
+    }
+
+    actual fun launchPartnerAppOrWeb(appKey: String, deepQuery: String): Boolean =
+        AndroidBridgeHolder.host?.launchPartnerAppOrWeb(appKey, deepQuery) ?: false
+
+    actual fun showAmbientOverlayCapsule(
+        title: String,
+        subtitle: String,
+        mode: String,
+        targetX: Float,
+        targetY: Float
+    ) {
+        AndroidBridgeHolder.host?.showAmbientCapsule(title, subtitle, mode, targetX, targetY)
+    }
 }

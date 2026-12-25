@@ -300,6 +300,276 @@ Deno.serve(async (req: Request) => {
       }, { headers: CORS });
     }
 
+    // Action 6: Flagship Engine A — Zero-Touch PDF Sentence & Word Contextual Reader (W-0001..W-0130)
+    if (body.action === "zero_touch_read") {
+      const targetWord = scrubPii(String(body.targetWord || "epitome")).slice(0, 80);
+      const fullSentence = scrubPii(String(body.fullSentence || "The Constitution is the epitome of democratic accountability.")).slice(0, 1200);
+      const spokenAttempt = scrubPii(String(body.spokenAttempt || targetWord)).slice(0, 120);
+      const locale = String(body.locale || "hi-IN");
+      const workflowId = String(body.workflowId || "W-0001");
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
+      if (!sarvamKey) return Response.json({ error: "Missing Sarvam key" }, { status: 503, headers: CORS });
+
+      const t0 = performance.now();
+      const prismPromise = fetch("https://api.sarvam.ai/v2/systemone", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-prism",
+          state: `Target word: ${targetWord}\nAttempted: ${spokenAttempt}\nSentence: ${fullSentence}`.slice(0, 14000),
+          questions: {
+            clarity_score: {
+              type: "score",
+              instructions: "Rate how challenging this English word is for a vernacular reader in context from lowest to highest.",
+              criteria: [
+                "1: Very basic", "2: Simple", "3: Everyday", "4: Common", "5: Moderate",
+                "6: Intermediate", "7: Academic", "8: Advanced", "9: Specialist", "10: Rare technical",
+              ],
+            },
+          },
+        }),
+      }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+
+      const llmPromise = fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.25,
+          max_tokens: 1024,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are Goldy Skydive Zero-Touch Reading Co-Pilot (${workflowId}).
+Explain the target word strictly using its FULL sentence context in locale ${locale} using native script.
+Return strict JSON ONLY:
+{"contextual_meaning":"concise mother-tongue meaning in this exact sentence","native_syllables":"easy syllable breakdown in native script","roman_phonetic":"clean spoken English syllable rhythm like uh-PIT-uh-mee","whisper_line":"warm 1-sentence spoken whisper in ${locale} native script (max 22 words)","english_gloss":"short 1-line English paraphrase"}`,
+            },
+            {
+              role: "user",
+              content: `Target word: "${targetWord}"\nSpoken attempt: "${spokenAttempt}"\nFull surrounding sentence: "${fullSentence}"`,
+            },
+          ],
+        }),
+      }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+
+      const [prismJson, llmJson] = await Promise.all([prismPromise, llmPromise]);
+      const card = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const contextualMeaning = String(card.contextual_meaning || "संदर्भ के अनुसार अर्थ");
+      const nativeSyllables = String(card.native_syllables || targetWord);
+      const romanPhonetic = String(card.roman_phonetic || targetWord);
+      const whisperLine = String(card.whisper_line || `${targetWord}: ${contextualMeaning}`);
+      const englishGloss = String(card.english_gloss || contextualMeaning);
+      const prismScore10 = Math.min(10, Math.max(1, Math.round(Number(prismJson?.answers?.clarity_score?.score ?? 6) + 1)));
+
+      const tts = await callBulbulTts(sarvamKey, whisperLine, locale);
+      await supaAdmin.from("pronunciation_deck").insert({
+        user_id: userId,
+        sandbox_handle: "judge",
+        word: targetWord,
+        attempted_spoken: spokenAttempt,
+        mother_tongue: locale,
+        native_syllables: nativeSyllables,
+        native_meaning: contextualMeaning,
+        everyday_example: fullSentence.slice(0, 240),
+        prism_score: prismScore10,
+      });
+      await supaAdmin.rpc("increment_ring_xp", { p_user_id: userId, p_track_num: 1, p_xp_gain: 18 });
+
+      return Response.json({
+        ok: true,
+        workflowId,
+        targetWord,
+        fullSentence,
+        contextualMeaning,
+        nativeSyllables,
+        romanPhonetic,
+        whisperLine,
+        englishGloss,
+        prismScore10,
+        prismOutputTokens: prismJson?.usage?.output_tokens ?? 0,
+        audioBase64: tts.audioBase64,
+        latencyMs: Math.round(performance.now() - t0),
+      }, { headers: CORS });
+    }
+
+    // Action 7: Flagship Engine B — Cross-App Co-Pilot with HARD PAYMENT_GUARD_STOP (W-0521, W-0261)
+    if (body.action === "cross_app_step") {
+      const appKey = String(body.appKey || "bookmyshow").slice(0, 40);
+      const userGoal = scrubPii(String(body.userGoal || "Find the best evening show and stop before payment")).slice(0, 500);
+      const screenText = scrubPii(String(body.screenText || "")).slice(0, 12000);
+      const stepIndex = Math.max(1, Math.min(10, Number(body.stepIndex) || 1));
+      const locale = String(body.locale || "hi-IN");
+      const workflowId = String(body.workflowId || "W-0521");
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
+      if (!sarvamKey) return Response.json({ error: "Missing Sarvam key" }, { status: 503, headers: CORS });
+
+      const t0 = performance.now();
+      const state = `Workflow: ${workflowId}\nApp: ${appKey}\nStep: ${stepIndex}\nGoal: ${userGoal}\nScreen elements:\n${screenText}`.slice(0, 14000);
+      const prismPromise = fetch("https://api.sarvam.ai/v2/systemone", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-prism",
+          state,
+          questions: {
+            active_track: {
+              type: "choice",
+              instructions: "Select best matching GoldenSankalp track.",
+              criteria: TRACK_CRITERIA,
+            },
+            safe_to_click: {
+              type: "noul",
+              instructions: "Is tapping the next step completely non-financial, reversible, and safe without OTP/UPI/Pay/Place Order?",
+            },
+          },
+        }),
+      }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+
+      const llmPromise = fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.2,
+          max_tokens: 1200,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are Goldy Cross-App Co-Pilot (${workflowId}) controlling ${appKey}.
+NEVER tap Pay, Proceed to Pay, Place Order, UPI, OTP, CVV, or Bank transfer buttons. If the screen shows checkout/payment/fees, return action_type "PAYMENT_GUARD_STOP".
+Return strict JSON ONLY:
+{"action_type":"TAP"|"SCROLL"|"PAYMENT_GUARD_STOP"|"DONE","target_x":0.1..0.9,"target_y":0.15..0.88,"target_label":"short button text","spoken_text":"1 calm sentence in ${locale} native script","english_summary":"1 crisp sentence","fee_alert":"optional fee/surge warning or empty string"}`,
+            },
+            { role: "user", content: state },
+          ],
+        }),
+      }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+
+      const [prismJson, llmJson] = await Promise.all([prismPromise, llmPromise]);
+      const plan = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const noulProb = Number(prismJson?.answers?.safe_to_click?.noul ?? 0.5);
+      const targetLabel = String(plan.target_label || "Review Screen").slice(0, 40);
+      const rawAction = String(plan.action_type || "PAYMENT_GUARD_STOP").toUpperCase();
+      const hitsFinancial = FINANCIAL_RISK_RE.test(`${screenText} ${targetLabel}`);
+      const isPaymentGuard = hitsFinancial || noulProb < 0.90 || rawAction === "PAYMENT_GUARD_STOP";
+      const actionType = isPaymentGuard ? "PAYMENT_GUARD_STOP" : (["TAP", "SCROLL", "DONE"].includes(rawAction) ? rawAction : "DONE");
+      const spokenText = String(plan.spoken_text || (isPaymentGuard ? "भुगतान से पहले रुक गए हैं। कृपया स्वयं पुष्टि करें।" : "अगला कदम तैयार है।"));
+      const englishSummary = String(plan.english_summary || (isPaymentGuard ? "Stopped at payment/sensitive gate — confirm personally." : `Ready for ${targetLabel}.`));
+      const feeAlert = String(plan.fee_alert || (hitsFinancial ? "Payment / fee screen detected" : ""));
+      const targetX = Math.min(0.92, Math.max(0.08, Number(plan.target_x) || 0.5));
+      const targetY = Math.min(0.88, Math.max(0.15, Number(plan.target_y) || 0.78));
+
+      const trackNum = appKey.toLowerCase().includes("swiggy") || appKey.toLowerCase().includes("zomato") ? 3 : 5;
+      await supaAdmin.rpc("increment_ring_xp", { p_user_id: userId, p_track_num: trackNum, p_xp_gain: 15 });
+      const tts = await callBulbulTts(sarvamKey, spokenText, locale);
+
+      return Response.json({
+        ok: true,
+        workflowId,
+        appKey,
+        stepIndex,
+        actionType,
+        isPaymentGuard,
+        prismNoulProb: Number(noulProb.toFixed(3)),
+        prismOutputTokens: prismJson?.usage?.output_tokens ?? 0,
+        targetX,
+        targetY,
+        targetLabel,
+        spokenText,
+        englishSummary,
+        feeAlert,
+        audioBase64: tts.audioBase64,
+        latencyMs: Math.round(performance.now() - t0),
+      }, { headers: CORS });
+    }
+
+    // Action 8: Flagship Engine C — Bilingual Incoming-Call Screening & Busy Relay (W-0750 & W-0752)
+    if (body.action === "call_busy_relay") {
+      const callerName = scrubPii(String(body.callerName || "Caller")).slice(0, 60);
+      const rawCallerUtterance = String(body.callerUtterance || "Hii, kothay acho? Ektu kotha chilo.").slice(0, 600);
+      const rawUserBusyReason = String(body.userBusyReason || "I am in a meeting right now and will call back at 6 PM.").slice(0, 400);
+      const userLocale = String(body.userLocale || "en-IN");
+      const honorifics = String(body.honorifics || "warm_elder");
+
+      const OTP_SCAM_RE = /\b(otp|cvv|upi\s*pin|kyc\s*block|cyber\s*police|digital\s*arrest|bank\s*verification|account\s*freeze|\d{6})\b/i;
+      const otpScamBlocked = OTP_SCAM_RE.test(`${rawCallerUtterance} ${rawUserBusyReason}`);
+      const safeUserReason = rawUserBusyReason.replace(/\b\d{4,8}\b/g, "[BLOCKED_OTP]");
+      const safeCallerUtterance = rawCallerUtterance.replace(/\b\d{4,8}\b/g, "[REDACTED]");
+
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
+      if (!sarvamKey) return Response.json({ error: "Missing Sarvam key" }, { status: 503, headers: CORS });
+
+      const tLid = performance.now();
+      let detectedCallerLang = "hi-IN";
+      try {
+        const lidRes = await fetch("https://api.sarvam.ai/text-lid", {
+          method: "POST",
+          headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+          body: JSON.stringify({ input: safeCallerUtterance.slice(0, 400) }),
+        });
+        if (lidRes.ok) {
+          const lidJson = await lidRes.json();
+          if (lidJson?.language_code) detectedCallerLang = String(lidJson.language_code);
+        }
+      } catch {
+        detectedCallerLang = userLocale;
+      }
+      const lidLatencyMs = Math.round(performance.now() - tLid);
+      const speakerLang = BULBUL_SPEAKER_BY_LANG[detectedCallerLang] ? detectedCallerLang : "hi-IN";
+
+      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.25,
+          max_tokens: 1024,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are Goldy AI Call Relay Assistant (${otpScamBlocked ? "W-0752 SCAM/OTP SHIELD ACTIVE" : "W-0750 BILINGUAL BUSY RELAY"}).
+ALWAYS begin relay_spoken_to_caller with a courteous AI disclosure ("Namaste/Nomoshkar/Vanakkam, Goldy AI assistant speaking...").
+Use respectful elder/polite honorifics (${honorifics}: Apni/Aap/Neenga/Meeru).
+If otp_scam_blocked is true, politely decline ANY OTP/PIN/KYC/banking detail, NEVER share digits, and warn the user in caller_translated_for_user.
+Return strict JSON ONLY:
+{"relay_spoken_to_caller":"2 short polite sentences in ${speakerLang} native script","caller_translated_for_user":"crisp translation of caller utterance in ${userLocale}","sms_fallback_text":"1 short polite bilingual WhatsApp/SMS fallback line","scam_warning":"short warning or empty string"}`,
+            },
+            {
+              role: "user",
+              content: `Caller: ${callerName}\nDetected caller language: ${detectedCallerLang}\nCaller said: "${safeCallerUtterance}"\nUser busy reason: "${safeUserReason}"\notp_scam_blocked: ${otpScamBlocked}`,
+            },
+          ],
+        }),
+      });
+      const llmJson = llmRes.ok ? await llmRes.json() : {};
+      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const relaySpoken = String(parsed.relay_spoken_to_caller || "नमस्ते, मैं Goldy AI असिस्टेंट बोल रहा हूँ। वे अभी व्यस्त हैं और जल्द ही कॉल करेंगे।");
+      const callerTranslated = String(parsed.caller_translated_for_user || safeCallerUtterance);
+      const smsFallback = String(parsed.sms_fallback_text || "Sorry, I am busy right now — will call you back shortly.");
+      const scamWarning = String(parsed.scam_warning || (otpScamBlocked ? "OTP / Scam attempt blocked — zero digits relayed." : ""));
+
+      const tts = await callBulbulTts(sarvamKey, relaySpoken, speakerLang);
+      await supaAdmin.rpc("increment_ring_xp", { p_user_id: userId, p_track_num: 6, p_xp_gain: 20 });
+
+      return Response.json({
+        ok: true,
+        workflowId: otpScamBlocked ? "W-0752" : "W-0750",
+        callerName,
+        detectedCallerLang,
+        lidLatencyMs,
+        otpScamBlocked,
+        scamWarning,
+        relaySpokenToCaller: relaySpoken,
+        callerTranslatedForUser: callerTranslated,
+        smsFallbackText: smsFallback,
+        audioBase64: tts.audioBase64,
+      }, { headers: CORS });
+    }
+
     // Default Action: Full Skydive 6-Stage Runtime Loop
     const screenText = scrubPii(String(body.screenText || "")).slice(0, 12000);
     const transcript = scrubPii(String(body.transcript || "Guide me in simple terms.")).slice(0, 1200);

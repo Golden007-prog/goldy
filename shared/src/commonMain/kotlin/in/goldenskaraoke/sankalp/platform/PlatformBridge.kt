@@ -26,4 +26,14 @@ expect class PlatformBridge {
     fun openExternalUrl(url: String)
     fun shareText(text: String)
     fun latestBackgroundScreenContext(): String
+    fun isCallScreeningEnabled(): Boolean
+    fun requestCallScreeningRole()
+    fun launchPartnerAppOrWeb(appKey: String, deepQuery: String = ""): Boolean
+    fun showAmbientOverlayCapsule(
+        title: String,
+        subtitle: String,
+        mode: String = "idle",
+        targetX: Float = 0.5f,
+        targetY: Float = 0.45f
+    )
 }

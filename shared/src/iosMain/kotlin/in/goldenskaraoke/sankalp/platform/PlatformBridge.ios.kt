@@ -180,4 +180,42 @@ actual class PlatformBridge {
         val ts = appGroup?.doubleForKey("latest_frame_ts") ?: 0.0
         return if (ts > 0.0) "iOS ReplayKit Broadcast frame captured at epoch=$ts" else ""
     }
+
+    actual fun isCallScreeningEnabled(): Boolean = true
+
+    actual fun requestCallScreeningRole() {
+        // iOS Call Directory / Live Voicemail extension routes through Settings -> Phone -> Call Blocking & Identification
+        openExternalUrl("app-settings:")
+    }
+
+    actual fun launchPartnerAppOrWeb(appKey: String, deepQuery: String): Boolean {
+        val web = when (appKey.lowercase()) {
+            "bookmyshow" -> "https://in.bookmyshow.com/explore/movies"
+            "swiggy" -> "https://www.swiggy.com"
+            "zomato" -> "https://www.zomato.com"
+            "irctc" -> "https://www.irctc.co.in"
+            "uber" -> "https://m.uber.com"
+            "nammayatri" -> "https://nammayatri.in"
+            "digilocker" -> "https://www.digilocker.gov.in"
+            else -> "https://goldenskaraoke.in"
+        }
+        openExternalUrl(web)
+        return true
+    }
+
+    actual fun showAmbientOverlayCapsule(
+        title: String,
+        subtitle: String,
+        mode: String,
+        targetX: Float,
+        targetY: Float
+    ) {
+        appGroup?.setObject(title, forKey = "latest_capsule_title")
+        appGroup?.setObject(subtitle, forKey = "latest_vernacular_hint")
+        appGroup?.setObject(mode, forKey = "latest_capsule_mode")
+        NSNotificationCenter.defaultCenter.postNotificationName(
+            aName = "SankalpLiveActivityUpdate",
+            `object` = null
+        )
+    }
 }

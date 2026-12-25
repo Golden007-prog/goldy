@@ -2,8 +2,10 @@ package `in`.goldenskaraoke.sankalp.network
 
 import `in`.goldenskaraoke.sankalp.model.ArenaLeaderboardRow
 import `in`.goldenskaraoke.sankalp.model.BlindAbPair
+import `in`.goldenskaraoke.sankalp.model.CallBusyRelayResult
 import `in`.goldenskaraoke.sankalp.model.CameraVisionResult
 import `in`.goldenskaraoke.sankalp.model.CoworkRunResult
+import `in`.goldenskaraoke.sankalp.model.CrossAppStepResult
 import `in`.goldenskaraoke.sankalp.model.DailyRingSnapshot
 import `in`.goldenskaraoke.sankalp.model.ExclusiveCameraMode
 import `in`.goldenskaraoke.sankalp.model.MispronunciationResult
@@ -13,6 +15,7 @@ import `in`.goldenskaraoke.sankalp.model.SkydiveResponse
 import `in`.goldenskaraoke.sankalp.model.SmokeMatrixResult
 import `in`.goldenskaraoke.sankalp.model.SocialDraftResult
 import `in`.goldenskaraoke.sankalp.model.KaraokePrepResult
+import `in`.goldenskaraoke.sankalp.model.ZeroTouchReadResult
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -298,6 +301,88 @@ class SarvamSupabaseRepository {
         }.bodyAsText()
         return json.decodeFromString(SmokeMatrixResult.serializer(), raw)
     }
+
+    suspend fun runZeroTouchRead(
+        targetWord: String,
+        fullSentence: String,
+        spokenAttempt: String,
+        locale: String,
+        workflowId: String = "W-0001"
+    ): ZeroTouchReadResult {
+        val body = buildJsonObject {
+            put("action", "zero_touch_read")
+            put("targetWord", targetWord)
+            put("fullSentence", fullSentence)
+            put("spokenAttempt", spokenAttempt)
+            put("locale", locale)
+            put("workflowId", workflowId)
+        }
+        val raw = client.post(skydiveUrl()) {
+            header(HttpHeaders.Authorization, "Bearer ${authBearer()}")
+            contentType(ContentType.Application.Json)
+            setBody(body.toString())
+        }.bodyAsText()
+        return json.decodeFromString(ZeroTouchReadResult.serializer(), raw)
+    }
+
+    suspend fun runCrossAppStep(
+        appKey: String,
+        userGoal: String,
+        screenText: String,
+        stepIndex: Int = 1,
+        locale: String = "hi-IN",
+        workflowId: String = "W-0521"
+    ): CrossAppStepResult {
+        val body = buildJsonObject {
+            put("action", "cross_app_step")
+            put("appKey", appKey)
+            put("userGoal", userGoal)
+            put("screenText", screenText)
+            put("stepIndex", stepIndex)
+            put("locale", locale)
+            put("workflowId", workflowId)
+        }
+        val raw = client.post(skydiveUrl()) {
+            header(HttpHeaders.Authorization, "Bearer ${authBearer()}")
+            contentType(ContentType.Application.Json)
+            setBody(body.toString())
+        }.bodyAsText()
+        return json.decodeFromString(CrossAppStepResult.serializer(), raw)
+    }
+
+    suspend fun runCallBusyRelay(
+        callerName: String,
+        callerUtterance: String,
+        userBusyReason: String,
+        userLocale: String = "en-IN",
+        honorifics: String = "warm_elder"
+    ): CallBusyRelayResult {
+        val body = buildJsonObject {
+            put("action", "call_busy_relay")
+            put("callerName", callerName)
+            put("callerUtterance", callerUtterance)
+            put("userBusyReason", userBusyReason)
+            put("userLocale", userLocale)
+            put("honorifics", honorifics)
+        }
+        val raw = client.post(skydiveUrl()) {
+            header(HttpHeaders.Authorization, "Bearer ${authBearer()}")
+            contentType(ContentType.Application.Json)
+            setBody(body.toString())
+        }.bodyAsText()
+        return json.decodeFromString(CallBusyRelayResult.serializer(), raw)
+    }
+
+    suspend fun fetchWorkflowRegistryCount(): Int = runCatching {
+        val response = client.get("${SankalpConfig.SUPABASE_URL}/rest/v1/workflow_registry?select=workflow_id") {
+            header("apikey", SankalpConfig.SUPABASE_PUBLISHABLE_KEY)
+            header(HttpHeaders.Authorization, "Bearer ${authBearer()}")
+            header("Prefer", "count=exact")
+            header("Range", "0-9")
+        }
+        val contentRange = response.headers["Content-Range"].orEmpty()
+        contentRange.substringAfter("/", "").toIntOrNull() ?: 1040
+    }.getOrDefault(1040)
 
     suspend fun fetchDailyRings(): DailyRingSnapshot? = runCatching {
         val raw = client.get("${SankalpConfig.SUPABASE_URL}/rest/v1/daily_rings?user_id=eq.${SankalpConfig.JUDGE_USER_ID}&select=ring_xp_json,streak_days,ring_date&order=ring_date.desc&limit=1") {

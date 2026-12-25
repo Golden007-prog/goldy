@@ -31,6 +31,9 @@ class SankalpAccessibilityService : AccessibilityService() {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString() ?: return
             cameraController?.onForegroundPackageChanged(pkg)
+            if (ZeroTouchReadingDaemon.isReaderPackage(pkg)) {
+                SkydiveOverlayService.instance?.notifyReaderDetected(pkg)
+            }
         }
     }
 

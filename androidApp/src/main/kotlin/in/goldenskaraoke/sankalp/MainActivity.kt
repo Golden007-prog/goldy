@@ -1,6 +1,7 @@
 package `in`.goldenskaraoke.sankalp
 
 import android.Manifest
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -32,6 +33,10 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { /* Permissions handled gracefully inside bridge */ }
+
+    private val roleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { /* Role result inspected dynamically via RoleManager */ }
 
     private val cameraLauncher = registerForActivityResult(
         ActivityResultContracts.TakePicturePreview()
@@ -135,6 +140,36 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
             pendingCameraCallback = null
             onResult(null)
         }
+    }
+
+    override fun isCallScreeningEnabled(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val rm = getSystemService(RoleManager::class.java)
+            rm?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+        } else {
+            false
+        }
+    }
+
+    override fun requestCallScreeningRole() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val rm = getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) && !rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
+                    roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
+                }
+            }
+        }
+    }
+
+    override fun launchPartnerAppOrWeb(appKey: String, deepQuery: String): Boolean =
+        CrossAppActionAgent.launchPartner(this, appKey)
+
+    override fun showAmbientCapsule(title: String, subtitle: String, mode: String, targetX: Float, targetY: Float) {
+        if (!SkydiveOverlayService.isRunning && android.provider.Settings.canDrawOverlays(this)) {
+            toggleOverlayService(true, "hi-IN")
+        }
+        SkydiveOverlayService.instance?.showAmbientCapsule(title, subtitle, mode, targetX, targetY)
     }
 
     override fun onDestroy() {
