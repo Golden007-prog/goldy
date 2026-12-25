@@ -37,6 +37,7 @@ actual class PlatformBridge {
     private var audioRecorder: AVAudioRecorder? = null
     private var recordedUrl: NSURL? = null
     private val appGroup = NSUserDefaults(suiteName = "group.in.goldenskaraoke.sankalp")
+    private val stdPrefs = NSUserDefaults.standardUserDefaults
     private var broadcastActive: Boolean = false
 
     actual fun canDrawSystemOverlay(): Boolean = true
@@ -155,7 +156,6 @@ actual class PlatformBridge {
     }
 
     actual fun captureCameraJpegDataUri(onResult: (String?) -> Unit) {
-        // iOS camera picker integrates via SwiftUI bridge notification when invoked on device
         NSNotificationCenter.defaultCenter.postNotificationName(
             aName = "SankalpRequestCameraCapture",
             `object` = null
@@ -178,13 +178,12 @@ actual class PlatformBridge {
 
     actual fun latestBackgroundScreenContext(): String {
         val ts = appGroup?.doubleForKey("latest_frame_ts") ?: 0.0
-        return if (ts > 0.0) "iOS ReplayKit Broadcast frame captured at epoch=$ts" else ""
+        return if (ts > 0.0) "iOS Broadcast frame captured at epoch=$ts" else ""
     }
 
     actual fun isCallScreeningEnabled(): Boolean = true
 
     actual fun requestCallScreeningRole() {
-        // iOS Call Directory / Live Voicemail extension routes through Settings -> Phone -> Call Blocking & Identification
         openExternalUrl("app-settings:")
     }
 
@@ -197,6 +196,8 @@ actual class PlatformBridge {
             "uber" -> "https://m.uber.com"
             "nammayatri" -> "https://nammayatri.in"
             "digilocker" -> "https://www.digilocker.gov.in"
+            "amazon" -> "https://www.amazon.in"
+            "flipkart" -> "https://www.flipkart.com"
             else -> "https://goldenskaraoke.in"
         }
         openExternalUrl(web)
@@ -216,6 +217,43 @@ actual class PlatformBridge {
         NSNotificationCenter.defaultCenter.postNotificationName(
             aName = "SankalpLiveActivityUpdate",
             `object` = null
+        )
+    }
+
+    actual fun getLocalPref(key: String, defaultValue: String): String =
+        stdPrefs.stringForKey("goldy_$key") ?: defaultValue
+
+    actual fun setLocalPref(key: String, value: String) {
+        if (value.isEmpty()) {
+            stdPrefs.removeObjectForKey("goldy_$key")
+        } else {
+            stdPrefs.setObject(value, forKey = "goldy_$key")
+        }
+    }
+
+    actual fun placePhoneCall(phoneNumber: String) {
+        val clean = phoneNumber.filter { it.isDigit() || it == '+' }
+        if (clean.isNotEmpty()) {
+            openExternalUrl("tel://$clean")
+        }
+    }
+
+    actual fun openWhatsAppChat(phoneNumber: String, message: String) {
+        val digits = normalizeWhatsAppDigits(phoneNumber)
+        val encoded = encodeUrlParam(message)
+        val url = if (digits.isNotEmpty()) {
+            "https://wa.me/$digits?text=$encoded"
+        } else {
+            "https://wa.me/?text=$encoded"
+        }
+        openExternalUrl(url)
+    }
+
+    actual fun scheduleLocalReminder(id: Int, title: String, body: String, delayMinutes: Int) {
+        appGroup?.setObject("$title: $body", forKey = "latest_reminder_$id")
+        NSNotificationCenter.defaultCenter.postNotificationName(
+            aName = "SankalpScheduleReminder",
+            `object` = mapOf("id" to id, "title" to title, "body" to body, "delayMinutes" to delayMinutes)
         )
     }
 }

@@ -1,55 +1,48 @@
-# Goldy Skydive v2.0 (`Golden007-prog/goldy`)
+# Goldy v3.0 — Everyday Hands-Free AI Companion (`Golden007-prog/goldy`)
 
-**Native Kotlin Multiplatform Mobile Application for Android & iOS** — Minimal-optimal glassmorphism & fluid motion operating layer featuring **1,040 Ambient Background Workflows (`W-0001`–`W-1040`, 130 × 8 equal tracks)**, powered by **all 11 Sarvam AI products** across **22 scheduled Indian languages + `en-IN`**, and an All-In Supabase backend (`rxtwlaxkkmbhjfrldchi`).
+**Native Kotlin Multiplatform Mobile Application for Android & iOS** — A clean, zero-jargon Gemini / Bixby + Skydive personal AI companion designed for everyday life **and** exception / accessibility users (hands-busy cooking/driving, elders, blind/low-vision, motor/tremor, one-handed, ADHD/fatigue). Backed by **Supabase Auth + Postgres (`rxtwlaxkkmbhjfrldchi`)**, **GCP Google Sign-In (`goldy-518810`)**, and **all 11 Sarvam AI products** operating invisibly in their right consumer places across **22 scheduled Indian languages + `en-IN`**.
 
-> **Pure Native Mobile App (Android Kotlin APK + iOS KMP/Swift ARM64 IPA)** — not a webapp. `https://goldenskaraoke.in` strictly serves the mobile installer card, App Links (`assetlinks.json`), iOS Universal Links (`apple-app-site-association`), OAuth deep-link bounce (`goldensankalp://auth/callback`), and dynamic OpenGraph share cards (`/api/og/[handle]`).
+> **Pure Native Mobile App (Android Kotlin APK + iOS KMP/Swift ARM64 IPA)** — not a webapp. `https://goldenskaraoke.in` strictly serves the mobile installer card, App Links (`assetlinks.json`), iOS Universal Links (`apple-app-site-association`), OAuth deep-link bounce (`goldensankalp://auth/callback`), and dynamic OpenGraph share cards (`/api/og`).
 
 ## Download & Install
-- **Latest Native Releases (v2.0.0 APK + iOS IPA):** [github.com/Golden007-prog/goldy/releases/latest](https://github.com/Golden007-prog/goldy/releases/latest)
+- **Latest Native Releases (v3.0.0 APK + iOS IPA):** [github.com/Golden007-prog/goldy/releases/latest](https://github.com/Golden007-prog/goldy/releases/latest)
 - **Installer Portal:** [https://goldenskaraoke.in](https://goldenskaraoke.in)
 
-### Three Flagship Always-On Engines
-1. **Zero-Touch PDF Sentence & Word Detector (`W-0001`–`W-0130`)**: Watches reader apps (`Google Drive PDF`, `Adobe Acrobat`, `Kindle`, `Chrome`), extracts both the hesitated target word and full surrounding sentence, halos the target, explains contextually in mother tongue (`Sarvam 105B` + `Mayura`), and whispers via `Bulbul v4-flash`.
-2. **Cross-App Co-Pilot with Hard Payment Guard (`W-0521` BookMyShow, `W-0261` Swiggy Surge Guard, IRCTC, Namma Yatri, DigiLocker)**: Supervised Observe-Decide-Act navigation with a `350ms` cyan touch ripple and mandatory warm-gold **`PAYMENT_GUARD_STOP`** whenever `prismNoulProb < 0.90` or Pay/UPI/OTP/checkout buttons appear.
-3. **Bilingual Incoming-Call Screening & Busy Relay (`W-0750` & `W-0752`)**: `GoldyCallScreeningService` (`RoleManager.ROLE_CALL_SCREENING`) + 1-tap simulated demo trigger (zero second SIM required), `Sarvam LID` auto-language detection, courteous AI assistant disclosure with elder honorifics (`Apni/Aap/Neenga`), and zero-OTP scam firewall (`W-0752`).
+## What's New in v3.0.0
+1. **108 Subagents -> 10,799 Hands-Free Bixby + Skydive Ideas**: Full domain×persona research archive (`9 domains × 12 normal + accessibility personas`, `324` flagship capabilities) documented in [`docs/GOLDY_10800_BIXBY_SKYDIVE_IDEAS.md`](docs/GOLDY_10800_BIXBY_SKYDIVE_IDEAS.md) and seeded into Supabase `public.skydive_idea_clusters` (`108` rows, `10,799` total ideas, `52` exception/accessibility clusters).
+2. **Real Google Sign-In + Supabase Auth & 3-Step Personal Setup**:
+   - **Gate 1 (`GoogleSignInScreen`)**: Google Sign-In backed by `skydive-router` v3 (`google_auth_session` & `google_email_instant_session`) issuing genuine RLS-authenticated Supabase `auth.users` JWT sessions.
+   - **Gate 2 (`PersonalOnboardingScreen`)**: Friendly 3-step onboarding capturing Name, Gender, Birthday (with live age calculation), Preferred Language, Dream Role / Path (`Footballer / Athlete`, `Scientist`, `Lawyer`, `Finance`, `AI & ML`, `Video Editor`, `Student`, `Working Pro`, `Parent / Home`, `Elder / Senior`), Flexible Schedule Style, Hands-Free Mode, Gym target, Monthly Savings goal, and first Family contact — persisted to `public.user_onboarding_profiles` and restored automatically across app restarts.
+3. **Zero Developer Jargon — 4 Clean Consumer Tabs + Detached Mic Wake FAB**:
+   - **`Goldy` (Home)**: Living breathing voice orb, `"Ask Goldy"` natural chat bar, slim `2.5dp` hands-free screen overlay toggle (with hard `PAYMENT_GUARD_STOP` before UPI/Pay/OTP), camera scanner, and curated Hands-Free Helpers.
+   - **`Life` (5 Practical Growth Hubs)**:
+     - *Books*: Reading shelf with progress bars, key takeaways, reading reminders, and spoken hard-word/sentence explainer.
+     - *Gym*: **Flexible & Forgiving** fitness tracker (*missed a day? zero guilt, zero broken streak*), adaptive workout builder, and **Upcoming Events & Time Manager** (matches, exams, weddings, shifts).
+     - *Save*: Impulse stopper, **"Before You Buy — Ask Goldy"**, online platform discount/fee check (Amazon, Flipkart, Myntra, Blinkit/Zepto, Swiggy/Zomato) vs **Local Offline Market advice**, and **Price-Drop & Offer Reminders** (`₹` formatted).
+     - *Skills*: Direct **free clickable course links** (`Video Editing`, `AI & Machine Learning`, `Coding & Apps`, `Finance & Markets`, `Law & Argumentation`) + study reminders.
+     - *Focus*: Focus timer + screen-time saved counter, Everyday Work List, and **Role-Model "What Should I Do Next?"** mentor.
+   - **`Family`**: 1-tap phone calling (`ACTION_DIAL` / `tel:`), 1-tap WhatsApp launch (`wa.me`), mother-tongue **Scheduled WhatsApp & Voice Greetings**, and Busy Hands Call Assistant with OTP scam shield.
+   - **`Post`**: **Buffer-style multi-platform content queue** (`LinkedIn`, `X`, `Instagram`, `YouTube Shorts`) with `Queue`, `Ideas`, and `Sent` tabs, AI polishing, and 1-tap Publish Now.
 
-### Minimal-Optimal Glassmorphism & Motion UI (`v2.0.0`)
-- **Obsidian & Sapphire Glass** (`#06080F` -> `#091229`) paired with **Pearl / Alabaster Reader Mode** (`#F7F7FA`).
-- Undulating 4-layer acoustic wave ribbons + breathing 8-Ring concentric orbit + rolling tabular `%` counter (`GoldyLivingOrbHero`).
-- Expanding `360ms` circular iris reveal transitions, translucent floating capsule dock with spring-expanded active white pill + detached pulsing circular Mic FAB, notched curved bottom action dock with shimmering `>>>` chevrons, 4-petal geometric thinking bloom, and Bulbul audio playback waveform pill.
-- **Dormant System Overlay**: Razor-thin `2.5dp` animated gradient `AmbientEdgeGlowBar` + `72dp×10dp` wake micro-handle (0% app obstruction) gliding into a `26dp`-radius smoked-glass `GoldyAmbientCapsule` (6s auto-fade, `0ms` double-tap emergency stop).
-
-## 11-Product Sarvam AI Code Map
-
-| # | Sarvam Product | Model / Endpoint | Code Location |
+## 11-Product Sarvam AI Integration (Invisible to Users)
+| # | Sarvam Product | Model / Endpoint | Consumer Role |
 |---|----------------|------------------|---------------|
-| 1 | **Sarvam Prism** | `POST /v2/systemone` (`sarvam-prism`) | [`supabase/functions/skydive-router/index.ts`](supabase/functions/skydive-router/index.ts) |
-| 2 | **Sarvam 105B** | `POST /v2/chat/completions` (`sarvam-105b`, `sarvam-105b-conversations`) | [`supabase/functions/skydive-router/index.ts`](supabase/functions/skydive-router/index.ts) |
-| 3 | **Token Factory** | `POST /v2/chat/completions` (`gemma4`, `qwen38-27b`, `deepseekv4.1-flash-1214`, `glm5.3-flash`) | [`supabase/functions/skydive-router/index.ts`](supabase/functions/skydive-router/index.ts) & [`media-doc-worker/index.ts`](supabase/functions/media-doc-worker/index.ts) |
-| 4 | **Saaras v4 STT** | `POST /speech-to-text` (`saaras:v4`, 23 langs + word timestamps) | [`supabase/functions/media-doc-worker/index.ts`](supabase/functions/media-doc-worker/index.ts) |
-| 5 | **Bulbul TTS** | `POST /text-to-speech` (`bulbul:v4-flash` persona IDs + `bulbul:v3` fallback) | [`supabase/functions/skydive-router/index.ts`](supabase/functions/skydive-router/index.ts) |
-| 6 | **Dictate** | `POST /v2/dictate` (`dictate-v1`, `or-IN` Odia map) | [`shared/.../SankalpModels.kt`](shared/src/commonMain/kotlin/in/goldenskaraoke/sankalp/model/SankalpModels.kt) |
-| 7 | **Mayura / Translate** | `POST /translate`, `/transliterate`, `/text-lid` | [`supabase/functions/skydive-router/index.ts`](supabase/functions/skydive-router/index.ts) & [`media-doc-worker/index.ts`](supabase/functions/media-doc-worker/index.ts) |
-| 8 | **Document AI** | `POST /doc-ai/v1/job/parse` (`sarvam-vision-v1`) + `gemma4` Vision AR | [`supabase/functions/media-doc-worker/index.ts`](supabase/functions/media-doc-worker/index.ts) |
-| 9 | **Voice Agents** | Conversational loop + Supabase `pg_cron` IST quiet-hours dispatcher | [`supabase/functions/voice-cron-dispatcher/index.ts`](supabase/functions/voice-cron-dispatcher/index.ts) |
-| 10 | **Content Studio** | `POST /voices/clone`, `/dubbing/jobs`, `/voices/watermark/detect` | [`supabase/functions/media-doc-worker/index.ts`](supabase/functions/media-doc-worker/index.ts) |
-| 11 | **Cowork** | `POST /v2/responses` (stateless multi-step task runner) | [`supabase/functions/media-doc-worker/index.ts`](supabase/functions/media-doc-worker/index.ts) |
+| 1 | **Sarvam Prism** | `POST /v2/systemone` | Silent routing, impulse-buy risk scoring, and payment/OTP safety gates |
+| 2 | **Sarvam 105B** | `POST /v2/chat/completions` | Personalized assistant replies, gym plans, offline-vs-online advice, greetings, posts |
+| 3 | **Token Factory** | `POST /v2/chat/completions` | Camera vision (`gemma4`) and multi-model edge routing |
+| 4 | **Saaras v4 STT** | `POST /speech-to-text` | Multilingual voice understanding across 23 languages |
+| 5 | **Bulbul TTS** | `POST /text-to-speech` | Warm spoken replies & voice greetings (`bulbul:v4-flash` / `bulbul:v3` fallback) |
+| 6 | **Dictate** | `POST /v2/dictate` | Clean spoken notes (`or-IN` Odia map) |
+| 7 | **Mayura / Translate** | `POST /translate`, `/text-lid` | Caller language auto-detection & mother-tongue translation |
+| 8 | **Document AI** | `POST /doc-ai/v1/job/parse` | PDF books, labels, medicine strips, and bills |
+| 9 | **Voice Agents** | Conversational loop + `pg_cron` | Busy call relay & scheduled IST reminders |
+| 10 | **Content Studio** | `/voices/clone`, `/dubbing/jobs` | Family audio postcards & regional voice content |
+| 11 | **Cowork** | `POST /v2/responses` | Step-by-step task breakdown & goal next actions |
 
 ## Physical Hardware Verification
-- **Device**: Samsung Galaxy A23 (`SM_A235F`, Android 14 / SDK 34) — signed `12.72 MB` release APK, `0` crashes.
-- **Live Edge Verification (`skydive-router` v2)**:
-  - `W-0001` Zero-Touch PDF Reader (`hi-IN`): `ok=true`, `prismScore10=6`, real Bulbul WAV (`324 KB` b64).
-  - `W-0521` BookMyShow Cross-App Co-Pilot: `action=PAYMENT_GUARD_STOP`, `noul=0.162`, fee alert surfaced, `1,652 ms`.
-  - `W-0750` Bilingual Call Relay: Bengali `/text-lid` (`bn-IN` in `569 ms`), warm Bulbul WAV (`541 KB` b64).
-  - `W-0752` Zero-OTP Scam Shield: `otpScamBlocked=true`, `leaked=false`.
-
-## GCP Google Sign-In (`goldy-518810`)
-- **Redirect URI (Web Client):** `https://rxtwlaxkkmbhjfrldchi.supabase.co/auth/v1/callback`
-- **Android Package:** `in.goldenskaraoke.sankalp`
-- **Android Release SHA-1:** `97:00:7A:9E:D6:4D:47:DE:28:98:47:40:A6:2B:64:DD:9D:60:96:11`
-- **Android Release SHA-256:** `AF:B4:AE:AC:2C:86:42:98:97:38:54:06:C9:FC:75:8A:CD:8B:44:E2:FC:6A:CE:A0:3A:32:1B:B8:2B:1B:90:0A`
-- **iOS Bundle ID:** `in.goldenskaraoke.sankalp.ios`
-- **Deep Link Scheme:** `goldensankalp://auth/callback`
+- **Device**: Samsung Galaxy A23 (`SM_A235F`, Android 14 / SDK 34, `RZ8T50YNPMF`)
+- **Build**: `v3.0.0` signed V2/V3 release APK, **10/10 KMP unit tests passing**, **`0` crashes** in `AndroidRuntime:E`.
+- **2-Pass Visual QA**: Verified Sign-In, Google Account Sheet, Onboarding Steps 1–3, Goldy Home, Gym, Save Money, Skills, Focus, Books, Family, and Post Buffer Queue — plus Pass 2 polish fixes (richer bottom dock scrim, Indian `₹` formatting, notched dock spacing, single-line Family subtitles) and live cold-restart session persistence.
 
 ## Build & Test
 ```bash

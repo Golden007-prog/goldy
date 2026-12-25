@@ -1,11 +1,15 @@
 package `in`.goldenskaraoke.sankalp
 
+import `in`.goldenskaraoke.sankalp.brain.BixbySkydiveBrain
 import `in`.goldenskaraoke.sankalp.catalog.Catalog440
 import `in`.goldenskaraoke.sankalp.engine.FrameDeltaGate
 import `in`.goldenskaraoke.sankalp.engine.PhoneticWordResolver
 import `in`.goldenskaraoke.sankalp.engine.ViewportWord
+import `in`.goldenskaraoke.sankalp.model.ConsumerHelpers
 import `in`.goldenskaraoke.sankalp.model.IndicLanguage
 import `in`.goldenskaraoke.sankalp.model.TrackRing
+import `in`.goldenskaraoke.sankalp.platform.encodeUrlParam
+import `in`.goldenskaraoke.sankalp.platform.normalizeWhatsAppDigits
 import `in`.goldenskaraoke.sankalp.workflow.Catalog1040
 import `in`.goldenskaraoke.sankalp.workflow.ViewportSentenceExtractor
 import `in`.goldenskaraoke.sankalp.workflow.WorkflowEngine
@@ -103,5 +107,30 @@ class SankalpCoreTest {
         val match = PhoneticWordResolver.detectStumbledViewportWord("this is the epi-tome", words)
         assertNotNull(match)
         assertEquals("epitome", match.target.word)
+    }
+
+    @Test
+    fun bixbySkydiveBrainRoutesEverydayAndAccessibilityIntents() {
+        assertEquals(10799, BixbySkydiveBrain.TOTAL_BRAINSTORMED_IDEAS)
+        assertEquals(108, BixbySkydiveBrain.TOTAL_SUBAGENT_CLUSTERS)
+        assertEquals("family", BixbySkydiveBrain.matchIntent("Call Maa right now")?.targetRoute)
+        assertEquals("life:gym", BixbySkydiveBrain.matchIntent("I missed gym today")?.targetRoute)
+        assertEquals("life:money", BixbySkydiveBrain.matchIntent("Should I buy this offline or on Amazon?")?.targetRoute)
+        assertEquals("life:skills", BixbySkydiveBrain.matchIntent("Open video editing course link")?.targetRoute)
+        assertEquals("life:focus", BixbySkydiveBrain.matchIntent("I am procrastinating, footballer next step")?.targetRoute)
+        assertEquals("post", BixbySkydiveBrain.matchIntent("Draft a LinkedIn post in Buffer")?.targetRoute)
+        assertEquals("camera", BixbySkydiveBrain.matchIntent("Scan medicine bottle expiry")?.targetRoute)
+    }
+
+    @Test
+    fun consumerOnboardingAgeAndAdaptiveGymWorkCleanly() {
+        assertEquals(26, ConsumerHelpers.calculateAge("2000-06-15", 2026, 12, 25))
+        assertEquals(25, ConsumerHelpers.calculateAge("2000-12-30", 2026, 12, 25))
+        val (nextSplit, adaptedCount) = ConsumerHelpers.adaptGymAfterMissedDay(2, 3, 0)
+        assertEquals(2, nextSplit)
+        assertEquals(1, adaptedCount)
+        assertEquals("919876543210", normalizeWhatsAppDigits("9876543210"))
+        assertEquals("919876543210", normalizeWhatsAppDigits("+91 98765-43210"))
+        assertEquals("Hello%20Maa%21", encodeUrlParam("Hello Maa!"))
     }
 }

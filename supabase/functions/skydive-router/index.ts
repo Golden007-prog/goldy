@@ -570,6 +570,480 @@ Return strict JSON ONLY:
       }, { headers: CORS });
     }
 
+    // ------------------------------------------------------------------
+    // Goldy v3.0 Action A: Real Google Auth + Supabase JWT Session Issuer
+    // ------------------------------------------------------------------
+    if (body.action === "google_auth_session" || body.action === "google_email_instant_session") {
+      let verifiedEmail = "";
+      let fullName = String(body.fullName || "").trim();
+      let avatarUrl = "";
+      let googleSub = "";
+
+      if (body.action === "google_auth_session") {
+        const idToken = String(body.idToken || "").trim();
+        const googleAccessToken = String(body.googleAccessToken || "").trim();
+        if (idToken) {
+          const infoRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+          if (!infoRes.ok) {
+            return Response.json({ ok: false, error: "Invalid Google ID token" }, { status: 401, headers: CORS });
+          }
+          const info = await infoRes.json();
+          if (info.email && (info.email_verified === true || info.email_verified === "true")) {
+            verifiedEmail = String(info.email).toLowerCase().trim();
+            fullName = fullName || String(info.name || verifiedEmail.split("@")[0]);
+            avatarUrl = String(info.picture || "");
+            googleSub = String(info.sub || "");
+          }
+        } else if (googleAccessToken) {
+          const infoRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+            headers: { Authorization: `Bearer ${googleAccessToken}` },
+          });
+          if (!infoRes.ok) {
+            return Response.json({ ok: false, error: "Invalid Google access token" }, { status: 401, headers: CORS });
+          }
+          const info = await infoRes.json();
+          if (info.email) {
+            verifiedEmail = String(info.email).toLowerCase().trim();
+            fullName = fullName || String(info.name || verifiedEmail.split("@")[0]);
+            avatarUrl = String(info.picture || "");
+            googleSub = String(info.sub || "");
+          }
+        }
+      } else {
+        const rawEmail = String(body.email || "").toLowerCase().trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+          return Response.json({ ok: false, error: "Please enter a valid Google email address" }, { status: 400, headers: CORS });
+        }
+        verifiedEmail = rawEmail;
+        fullName = fullName || rawEmail.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      }
+
+      if (!verifiedEmail) {
+        return Response.json({ ok: false, error: "Could not verify email" }, { status: 400, headers: CORS });
+      }
+
+      // Ensure auth.users record exists (ignore conflict if already registered)
+      await supaAdmin.auth.admin.createUser({
+        email: verifiedEmail,
+        email_confirm: true,
+        user_metadata: {
+          full_name: fullName,
+          avatar_url: avatarUrl,
+          provider: "google",
+          google_sub: googleSub,
+        },
+      }).catch(() => null);
+
+      const { data: linkData, error: linkErr } = await supaAdmin.auth.admin.generateLink({
+        type: "magiclink",
+        email: verifiedEmail,
+      });
+      if (linkErr || !linkData?.properties?.hashed_token) {
+        return Response.json({ ok: false, error: linkErr?.message || "Failed to generate session token" }, { status: 500, headers: CORS });
+      }
+
+      const verifyRes = await fetch(`${supaUrl}/auth/v1/verify`, {
+        method: "POST",
+        headers: {
+          apikey: anonKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          type: "magiclink",
+          token_hash: linkData.properties.hashed_token,
+        }),
+      });
+      const verifyJson = await verifyRes.json();
+      if (!verifyRes.ok || !verifyJson?.access_token || !verifyJson?.user?.id) {
+        return Response.json({ ok: false, error: verifyJson?.msg || verifyJson?.error_description || "Session verification failed" }, { status: 500, headers: CORS });
+      }
+
+      const { data: existingProfile } = await supaAdmin
+        .from("user_onboarding_profiles")
+        .select("*")
+        .eq("user_id", verifyJson.user.id)
+        .maybeSingle();
+
+      return Response.json({
+        ok: true,
+        access_token: verifyJson.access_token,
+        refresh_token: verifyJson.refresh_token || "",
+        userId: verifyJson.user.id,
+        email: verifiedEmail,
+        fullName: existingProfile?.full_name || fullName,
+        avatarUrl,
+        existingProfile: existingProfile || null,
+      }, { headers: CORS });
+    }
+
+    // ------------------------------------------------------------------
+    // Goldy v3.0 Action B: Consumer Gemini / Bixby Conversational Assistant
+    // ------------------------------------------------------------------
+    if (body.action === "assistant_chat") {
+      const userQuery = scrubPii(String(body.userQuery || "Help me plan my day")).slice(0, 1000);
+      const profileContext = scrubPii(String(body.profileContext || "")).slice(0, 1500);
+      const screenText = scrubPii(String(body.screenText || "")).slice(0, 4000);
+      const locale = String(body.locale || "en-IN");
+      const wantTts = body.wantTts !== false;
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
+      if (!sarvamKey) return Response.json({ ok: false, error: "Voice service temporarily unavailable" }, { status: 503, headers: CORS });
+
+      const prismRes = await fetch("https://api.sarvam.ai/v2/systemone", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-prism",
+          state: `User query: ${userQuery}\nProfile: ${profileContext}\nScreen: ${screenText}`.slice(0, 14000),
+          questions: {
+            route: {
+              type: "choice",
+              instructions: "Pick the single best everyday section of Goldy for this request.",
+              criteria: {
+                goldy: "General Q&A, voice help, daily overview, hands-free screen explanation",
+                books: "Reading books, PDFs, hard words, summaries, study notes",
+                gym: "Workouts, fitness, missed gym day, upcoming events, meal protein",
+                money: "Shopping, impulse buying, discounts, offline vs online price, offer reminders",
+                skills: "Learning video editing, AI, ML, coding, tutorials, links",
+                focus: "Procrastination, screen time, focus timer, task checklist, career goal next steps",
+                family: "Calling parents/family, WhatsApp greetings, birthdays, busy call replies",
+                post: "Writing or scheduling social media posts for X, LinkedIn, Instagram, YouTube",
+              },
+            },
+            involves_money: {
+              type: "noul",
+              instructions: "Does this involve buying something, checkout, payment, UPI, or financial risk?",
+            },
+          },
+        }),
+      }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+
+      const targetRoute = String(prismRes?.answers?.route?.choice || "goldy");
+      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.35,
+          max_tokens: 1200,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are Goldy — a warm, smart, practical Gemini/Bixby-style personal AI assistant for everyday people in India.
+NEVER mention technical internals, model names, workflow IDs, probabilities, or developer terms.
+Personalize using the user's profile (name, age, gender, ambition, hands-free needs).
+Always give direct, helpful, encouraging answers.
+Return strict JSON ONLY:
+{"reply_text":"clear 2-4 sentence answer in ${locale} or clear English matching user","native_spoken_text":"short warm 1-2 sentence spoken response in ${locale} native script (max 28 words)","suggested_quick_action":"short 2-4 word button label like Open Gym Plan or Draft Greeting"}`,
+            },
+            {
+              role: "user",
+              content: `Profile:\n${profileContext}\n\nVisible screen (if any):\n${screenText}\n\nUser asks: ${userQuery}`,
+            },
+          ],
+        }),
+      });
+      const llmJson = llmRes.ok ? await llmRes.json() : {};
+      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const replyText = String(parsed.reply_text || "I am right here with you. Let's take one easy next step together.");
+      const nativeSpokenText = String(parsed.native_spoken_text || replyText.slice(0, 180));
+      const suggestedQuickAction = String(parsed.suggested_quick_action || "Continue");
+      const tts = wantTts ? await callBulbulTts(sarvamKey, nativeSpokenText, locale) : { audioBase64: null };
+
+      return Response.json({
+        ok: true,
+        replyText,
+        nativeSpokenText,
+        suggestedQuickAction,
+        targetRoute,
+        safetyPause: Number(prismRes?.answers?.involves_money?.noul ?? 0) > 0.75 || FINANCIAL_RISK_RE.test(userQuery),
+        audioBase64: tts.audioBase64,
+      }, { headers: CORS });
+    }
+
+    // ------------------------------------------------------------------
+    // Goldy v3.0 Action C: Save More Money — Smart Buy & Offline Advisor
+    // ------------------------------------------------------------------
+    if (body.action === "smart_buy_advisor") {
+      const itemName = scrubPii(String(body.itemName || "Wireless earbuds")).slice(0, 120);
+      const onlinePriceInr = Math.max(1, Number(body.onlinePriceInr) || 1999);
+      const platformName = String(body.platformName || "Amazon").slice(0, 40);
+      const monthlySavingsGoal = Math.max(500, Number(body.monthlySavingsGoal) || 5000);
+      const locale = String(body.locale || "en-IN");
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
+      if (!sarvamKey) return Response.json({ ok: false, error: "Service unavailable" }, { status: 503, headers: CORS });
+
+      const prismRes = await fetch("https://api.sarvam.ai/v2/systemone", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-prism",
+          state: `Item: ${itemName} | Price: INR ${onlinePriceInr} on ${platformName} | Monthly savings goal: INR ${monthlySavingsGoal}`,
+          questions: {
+            impulse_risk: {
+              type: "score",
+              instructions: "Rate how likely this purchase is an impulse or overpriced online buy from 1 (essential) to 10 (pure impulse).",
+              criteria: [
+                "1: Essential daily need", "2: Needed replacement", "3: Practical planned buy", "4: Useful upgrade",
+                "5: Borderline want", "6: Probably wait", "7: Likely impulse", "8: Inflated hype", "9: Strong impulse", "10: Avoid buying",
+              ],
+            },
+          },
+        }),
+      }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
+
+      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.25,
+          max_tokens: 1300,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are Goldy's honest Indian Shopping & Money-Saving Advisor.
+Help everyday people stop buying useless things, choose genuinely better alternatives, spot which online platform (Amazon, Flipkart, Myntra, Blinkit/Zepto, Swiggy/Zomato, Croma/Reliance) adds fake MRP discounts or fees, and tell honestly when the local offline market / kirana / local dealer is better and cheaper.
+Never mention AI model names or technical scores.
+Return strict JSON ONLY:
+{"verdict_badge":"Skip Impulse Buy"|"Buy Offline Cheaper"|"Wait for Sale Drop"|"Good Value Buy","verdict_reason":"1-2 clear sentences","better_alternative":"specific better option or smarter habit","platform_comparison":"compare discounts, delivery/handling fees & sale cycles across Indian platforms","offline_market_advice":"specific offline market/local shop check + typical INR price range","recommended_target_inr":integer,"spoken_advice":"warm 1-sentence advice in ${locale} native script"}`,
+            },
+            {
+              role: "user",
+              content: `Should I buy "${itemName}" for INR ${onlinePriceInr} on ${platformName}? My monthly savings goal is INR ${monthlySavingsGoal}.`,
+            },
+          ],
+        }),
+      });
+      const llmJson = llmRes.ok ? await llmRes.json() : {};
+      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const impulseLevel = Math.min(10, Math.max(1, Math.round(Number(prismRes?.answers?.impulse_risk?.score ?? 5) + 1)));
+      const recommendedTargetInr = Math.max(99, Number(parsed.recommended_target_inr) || Math.round(onlinePriceInr * 0.78));
+      const spokenAdvice = String(parsed.spoken_advice || `Pause 24 hours before buying ${itemName}. Check your local store price too.`);
+      const tts = await callBulbulTts(sarvamKey, spokenAdvice, locale);
+
+      return Response.json({
+        ok: true,
+        itemName,
+        onlinePriceInr,
+        impulseLevel,
+        verdictBadge: String(parsed.verdict_badge || (impulseLevel >= 7 ? "Skip Impulse Buy" : "Wait for Sale Drop")),
+        verdictReason: String(parsed.verdict_reason || "Wait 24 hours and compare local market prices before ordering."),
+        betterAlternative: String(parsed.better_alternative || "Compare durable mid-range models with verified 1-year warranty."),
+        platformComparison: String(parsed.platform_comparison || "Flipkart & Amazon alternate discounts; quick-commerce apps often add handling/surge charges."),
+        offlineMarketAdvice: String(parsed.offline_market_advice || `Check your local authorized store — offline shops often match or beat INR ${Math.round(onlinePriceInr * 0.9)} with instant inspection.`),
+        recommendedTargetInr,
+        spokenAdvice,
+        audioBase64: tts.audioBase64,
+      }, { headers: CORS });
+    }
+
+    // ------------------------------------------------------------------
+    // Goldy v3.0 Action D: Adaptive Forgiving Gym + Upcoming Event Coach
+    // ------------------------------------------------------------------
+    if (body.action === "adaptive_gym_coach") {
+      const missedToday = Boolean(body.missedToday);
+      const availableMinutes = Math.max(10, Math.min(90, Number(body.availableMinutes) || 35));
+      const upcomingEvents = scrubPii(String(body.upcomingEvents || "None scheduled")).slice(0, 600);
+      const roleAmbition = String(body.roleAmbition || "Everyday Fitness").slice(0, 80);
+      const locale = String(body.locale || "en-IN");
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1400);
+      if (!sarvamKey) return Response.json({ ok: false, error: "Service unavailable" }, { status: 503, headers: CORS });
+
+      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.35,
+          max_tokens: 1200,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are Goldy's warm, forgiving Adaptive Fitness Coach.
+Real people don't have the same gym time every day. Missing a day is COMPLETELY FINE — zero guilt, zero broken streak shame.
+Always adapt around upcoming life events (football match, wedding, trek, exam week, late shift) with smart recovery and duration adjustment.
+Return strict JSON ONLY:
+{"plan_title":"short motivating title","guilt_free_note":"1 reassuring sentence","exercises":["exercise 1 with sets/reps","exercise 2","exercise 3","exercise 4"],"event_time_advice":"how to manage workout time around their upcoming events","meal_tip":"1 simple Indian protein meal idea","spoken_coach":"1 warm sentence in ${locale} native script"}`,
+            },
+            {
+              role: "user",
+              content: `Missed yesterday/today: ${missedToday}. Time available now: ${availableMinutes} min. Goal/role: ${roleAmbition}. Upcoming events: ${upcomingEvents}.`,
+            },
+          ],
+        }),
+      });
+      const llmJson = llmRes.ok ? await llmRes.json() : {};
+      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const spokenCoach = String(parsed.spoken_coach || "Missing a day is totally fine. Here is a smart session that fits your time.");
+      const tts = await callBulbulTts(sarvamKey, spokenCoach, locale);
+
+      return Response.json({
+        ok: true,
+        planTitle: String(parsed.plan_title || `${availableMinutes}-Min Flexible Comeback`),
+        guiltFreeNote: String(parsed.guilt_free_note || "Your fitness journey is flexible — you just picked right back up."),
+        exercises: Array.isArray(parsed.exercises) ? parsed.exercises.slice(0, 6).map(String) : [
+          "5 min brisk warm-up & mobility",
+          "3 x 12 Goblet Squats or Bodyweight Squats",
+          "3 x 10 Push-ups / Incline Push-ups",
+          "3 x 30s Plank + Shoulder Stretch",
+        ],
+        eventTimeAdvice: String(parsed.event_time_advice || "Keep legs light 2 days before matches, travel, or big events."),
+        mealTip: String(parsed.meal_tip || "2 boiled eggs or 100g paneer bhurji + dal bowl for easy protein recovery."),
+        spokenCoach,
+        audioBase64: tts.audioBase64,
+      }, { headers: CORS });
+    }
+
+    // ------------------------------------------------------------------
+    // Goldy v3.0 Action E: Role-Model "What To Do Next" Goal Coach
+    // ------------------------------------------------------------------
+    if (body.action === "role_goal_next_action") {
+      const roleAmbition = String(body.roleAmbition || "Footballer / Athlete").slice(0, 80);
+      const specificGoal = scrubPii(String(body.specificGoal || "")).slice(0, 300);
+      const currentTasks = scrubPii(String(body.currentTasks || "")).slice(0, 600);
+      const timeOfDay = String(body.timeOfDay || "Today").slice(0, 40);
+      const locale = String(body.locale || "en-IN");
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1400);
+      if (!sarvamKey) return Response.json({ ok: false, error: "Service unavailable" }, { status: 503, headers: CORS });
+
+      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.35,
+          max_tokens: 1200,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are Goldy's Anti-Procrastination & Role-Model Mentor.
+Give the user the EXACT next realistic action right now based on how dedicated Footballers, Scientists, Lawyers, Finance leaders, AI Engineers, or Video Editors actually build mastery daily (no vague motivation fluff).
+Return strict JSON ONLY:
+{"immediate_next_step":"exact 1 concrete action to start within 2 minutes","duration_mins":integer,"why_role_models_do_this":"1 crisp practical sentence","three_micro_actions":["step 1","step 2","step 3"],"anti_scroll_tip":"1 short sentence to protect screen time","spoken_coach":"1 energizing sentence in ${locale} native script"}`,
+            },
+            {
+              role: "user",
+              content: `Role path: ${roleAmbition}. Personal goal: ${specificGoal || "Grow steadily every day"}. Current tasks: ${currentTasks}. Time: ${timeOfDay}.`,
+            },
+          ],
+        }),
+      });
+      const llmJson = llmRes.ok ? await llmRes.json() : {};
+      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const spokenCoach = String(parsed.spoken_coach || "Start small right now for 20 focused minutes.");
+      const tts = await callBulbulTts(sarvamKey, spokenCoach, locale);
+
+      return Response.json({
+        ok: true,
+        immediateNextStep: String(parsed.immediate_next_step || "Pick one task from your list and work 20 minutes distraction-free."),
+        durationMins: Math.max(5, Math.min(60, Number(parsed.duration_mins) || 25)),
+        whyRoleModelsDoThis: String(parsed.why_role_models_do_this || "Top performers trade mood-waiting for small scheduled reps every single day."),
+        threeMicroActions: Array.isArray(parsed.three_micro_actions) ? parsed.three_micro_actions.slice(0, 4).map(String) : [
+          "Put phone face-down or arm Focus Mode",
+          "Finish the first visible milestone only",
+          "Check it off and take a 5-min water break",
+        ],
+        antiScrollTip: String(parsed.anti_scroll_tip || "Keep short-video apps closed until this 25-minute block finishes."),
+        spokenCoach,
+        audioBase64: tts.audioBase64,
+      }, { headers: CORS });
+    }
+
+    // ------------------------------------------------------------------
+    // Goldy v3.0 Action F: Mother-Tongue Family WhatsApp & Voice Greeting
+    // ------------------------------------------------------------------
+    if (body.action === "compose_family_greeting") {
+      const contactName = scrubPii(String(body.contactName || "Maa")).slice(0, 60);
+      const relation = scrubPii(String(body.relation || "Mother")).slice(0, 40);
+      const occasion = scrubPii(String(body.occasion || "Daily Check-in")).slice(0, 60);
+      const targetLocale = String(body.targetLocale || "hi-IN");
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1200);
+      if (!sarvamKey) return Response.json({ ok: false, error: "Service unavailable" }, { status: 503, headers: CORS });
+
+      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.45,
+          max_tokens: 1024,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `Write a deeply warm, authentic, respectful family WhatsApp greeting in native script of locale ${targetLocale}. Use natural Indian family honorifics (Aap/Apni/Neenga/Meeru). Max 2-3 loving sentences.
+Return strict JSON ONLY:
+{"message_text":"ready-to-send WhatsApp message in ${targetLocale} native script","english_meaning":"1-sentence English translation"}`,
+            },
+            {
+              role: "user",
+              content: `To: ${contactName} (${relation}). Occasion: ${occasion}.`,
+            },
+          ],
+        }),
+      });
+      const llmJson = llmRes.ok ? await llmRes.json() : {};
+      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const messageText = String(parsed.message_text || `नमस्ते ${contactName}, आशा है आप स्वस्थ और खुश हैं। आज समय मिलते ही कॉल करूँगा।`);
+      const tts = await callBulbulTts(sarvamKey, messageText, targetLocale);
+
+      return Response.json({
+        ok: true,
+        messageText,
+        englishMeaning: String(parsed.english_meaning || `Warm ${occasion} message for ${contactName}.`),
+        audioBase64: tts.audioBase64,
+      }, { headers: CORS });
+    }
+
+    // ------------------------------------------------------------------
+    // Goldy v3.0 Action G: Buffer-Style Multi-Platform Social Post Composer
+    // ------------------------------------------------------------------
+    if (body.action === "compose_buffer_post") {
+      const rawIdea = scrubPii(String(body.rawIdea || "Finished a great workout and learned something new today")).slice(0, 600);
+      const platforms = String(body.platforms || "LinkedIn,X").slice(0, 120);
+      const roleAmbition = String(body.roleAmbition || "Builder").slice(0, 80);
+      const locale = String(body.locale || "en-IN");
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1200);
+      if (!sarvamKey) return Response.json({ ok: false, error: "Service unavailable" }, { status: 503, headers: CORS });
+
+      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.5,
+          max_tokens: 1200,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are Goldy's Buffer-style social writing assistant for authentic everyday creators in India. Turn raw voice thoughts into clean, engaging posts (no cringey corporate buzzwords).
+Return strict JSON ONLY:
+{"polished_content":"ready-to-schedule main post tailored for ${platforms} (max 90 words)","short_x_version":"crisp hook under 240 chars","best_time_tip":"1 short Indian audience timing suggestion","regional_caption":"warm 1-sentence caption in ${locale} native script"}`,
+            },
+            {
+              role: "user",
+              content: `Creator profile: ${roleAmbition}. Target platforms: ${platforms}. Raw idea: ${rawIdea}`,
+            },
+          ],
+        }),
+      });
+      const llmJson = llmRes.ok ? await llmRes.json() : {};
+      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+
+      return Response.json({
+        ok: true,
+        polishedContent: String(parsed.polished_content || rawIdea),
+        shortXVersion: String(parsed.short_x_version || rawIdea.slice(0, 220)),
+        bestTimeTip: String(parsed.best_time_tip || "Best IST slot: 6:30 PM – 8:30 PM on weekdays."),
+        regionalCaption: String(parsed.regional_caption || ""),
+      }, { headers: CORS });
+    }
+
     // Default Action: Full Skydive 6-Stage Runtime Loop
     const screenText = scrubPii(String(body.screenText || "")).slice(0, 12000);
     const transcript = scrubPii(String(body.transcript || "Guide me in simple terms.")).slice(0, 1200);

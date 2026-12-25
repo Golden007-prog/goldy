@@ -45,7 +45,7 @@ object GoldyTokens {
     val SmokedGlass = Color(0xC20E1320)
     val SmokedGlassStrong = Color(0xE00E1320)
     val SapphireBentoBg = Color(0xCC0A1836)
-    val FloatingDockBg = Color(0xE6222634)
+    val FloatingDockBg = Color(0xF7111726)
     val HairlineBorder = Color(0xFF1E293B)
     val HairlineBright = Color(0x5538BDF8)
 

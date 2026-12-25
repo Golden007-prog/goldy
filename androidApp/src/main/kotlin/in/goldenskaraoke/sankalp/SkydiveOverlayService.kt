@@ -150,7 +150,7 @@ class SkydiveOverlayService : Service() {
 
         val notif = NotificationHelper.buildNotification(
             this,
-            "Goldy Ambient 2.5dp Edge Bar armed · Double-tap handle for 0ms stop"
+            "Goldy Hands-Free active · Double-tap edge handle to stop"
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
@@ -502,7 +502,7 @@ class SkydiveOverlayService : Service() {
                 activeInkOps.clear()
                 activeInkOps.addAll(res.inkOps)
                 showAmbientCapsule(
-                    title = if (res.isFinancialGuard) "PAYMENT_GUARD_STOP · R0${res.trackNum}" else "GOLDY LIVE · R0${res.trackNum}",
+                    title = if (res.isFinancialGuard) "Pause Before Paying" else "Goldy Assistant",
                     subtitle = res.spokenText.ifBlank { res.englishSummary },
                     mode = if (res.isFinancialGuard) "payment_guard" else "ripple",
                     targetX = res.inkOps.firstOrNull()?.x ?: 0.5f,
@@ -556,8 +556,8 @@ class SkydiveOverlayService : Service() {
             else -> "Reader"
         }
         showAmbientCapsule(
-            title = "ZERO-TOUCH READER · $label",
-            subtitle = "Whisper any word you stumble on for mother-tongue meaning & audio.",
+            title = "Reading Helper · $label",
+            subtitle = "Speak any hard word to hear its simple meaning in your language.",
             mode = "reader",
             targetX = 0.5f,
             targetY = 0.36f
@@ -608,7 +608,7 @@ class SkydiveOverlayService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(
             NotificationHelper.NOTIF_ID,
-            NotificationHelper.buildNotification(this, "$closedRings/8 Rings · ${summary.take(42)}")
+            NotificationHelper.buildNotification(this, summary.take(56))
         )
     }
 

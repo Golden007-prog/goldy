@@ -172,6 +172,10 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         SkydiveOverlayService.instance?.showAmbientCapsule(title, subtitle, mode, targetX, targetY)
     }
 
+    override fun postReminderNotification(id: Int, title: String, body: String) {
+        NotificationHelper.postReminder(this, id, title, body)
+    }
+
     override fun onDestroy() {
         if (AndroidBridgeHolder.host === this) AndroidBridgeHolder.host = null
         super.onDestroy()

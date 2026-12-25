@@ -1,9 +1,41 @@
 package `in`.goldenskaraoke.sankalp.platform
 
 /**
+ * Pure-Kotlin URL query encoder (commonMain safe for Android JVM + iOS ARM64).
+ */
+fun encodeUrlParam(value: String): String {
+    val safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~"
+    val bytes = value.encodeToByteArray()
+    val sb = StringBuilder(bytes.size * 2)
+    for (b in bytes) {
+        val code = b.toInt() and 0xFF
+        val ch = code.toChar()
+        if (code < 128 && safe.indexOf(ch) >= 0) {
+            sb.append(ch)
+        } else {
+            val hex = code.toString(16).uppercase().padStart(2, '0')
+            sb.append('%').append(hex)
+        }
+    }
+    return sb.toString()
+}
+
+/**
+ * Normalizes Indian / international phone numbers for WhatsApp `wa.me/` links.
+ */
+fun normalizeWhatsAppDigits(rawPhone: String): String {
+    val digits = rawPhone.filter { it.isDigit() }
+    return when {
+        digits.length == 10 -> "91$digits"
+        digits.startsWith("0") && digits.length == 11 -> "91${digits.drop(1)}"
+        else -> digits
+    }
+}
+
+/**
  * Platform bridge implemented natively on Android (Overlay, Accessibility, CameraX,
- * AudioRecord, MediaPlayer, Credential Manager) and iOS (ReplayKit, Dynamic Island
- * ActivityKit, AVAudioRecorder, AVAudioPlayer, UIActivityViewController).
+ * AudioRecord, MediaPlayer, Credential Manager, Dialer, WhatsApp, Notifications) and iOS
+ * (ReplayKit, Dynamic Island ActivityKit, AVAudioRecorder, AVAudioPlayer, NSUserDefaults, UIApplication).
  */
 expect class PlatformBridge {
     val platformName: String
@@ -36,4 +68,9 @@ expect class PlatformBridge {
         targetX: Float = 0.5f,
         targetY: Float = 0.45f
     )
+    fun getLocalPref(key: String, defaultValue: String = ""): String
+    fun setLocalPref(key: String, value: String)
+    fun placePhoneCall(phoneNumber: String)
+    fun openWhatsAppChat(phoneNumber: String, message: String)
+    fun scheduleLocalReminder(id: Int, title: String, body: String, delayMinutes: Int)
 }

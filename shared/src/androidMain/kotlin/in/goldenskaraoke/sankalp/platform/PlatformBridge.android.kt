@@ -8,6 +8,8 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Base64
@@ -31,6 +33,7 @@ interface AndroidNativeHost {
     fun requestCallScreeningRole()
     fun launchPartnerAppOrWeb(appKey: String, deepQuery: String): Boolean
     fun showAmbientCapsule(title: String, subtitle: String, mode: String, targetX: Float, targetY: Float)
+    fun postReminderNotification(id: Int, title: String, body: String)
 }
 
 object AndroidBridgeHolder {
@@ -42,7 +45,7 @@ object AndroidBridgeHolder {
 }
 
 actual class PlatformBridge {
-    actual val platformName: String = "Android ${Build.VERSION.RELEASE} (Kotlin Native)"
+    actual val platformName: String = "Android ${Build.VERSION.RELEASE}"
     actual val isAndroid: Boolean = true
 
     private var recorder: AudioRecord? = null
@@ -179,7 +182,7 @@ actual class PlatformBridge {
         runCatching {
             stopAudio()
             val bytes = Base64.decode(base64Wav, Base64.DEFAULT)
-            val tmp = File(ctx.cacheDir, "bulbul_tts.wav")
+            val tmp = File(ctx.cacheDir, "goldy_voice.wav")
             FileOutputStream(tmp).use { it.write(bytes) }
             mediaPlayer = MediaPlayer().apply {
                 setDataSource(tmp.absolutePath)
@@ -226,7 +229,7 @@ actual class PlatformBridge {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, text)
             }
-            val chooser = Intent.createChooser(send, "Share via GoldenSankalp 8x")
+            val chooser = Intent.createChooser(send, "Share with Goldy")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(chooser)
         }
@@ -253,5 +256,56 @@ actual class PlatformBridge {
         targetY: Float
     ) {
         AndroidBridgeHolder.host?.showAmbientCapsule(title, subtitle, mode, targetX, targetY)
+    }
+
+    actual fun getLocalPref(key: String, defaultValue: String): String {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return defaultValue
+        val prefs = ctx.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
+        return prefs.getString(key, defaultValue) ?: defaultValue
+    }
+
+    actual fun setLocalPref(key: String, value: String) {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        val prefs = ctx.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            if (value.isEmpty()) remove(key) else putString(key, value)
+        }.apply()
+    }
+
+    actual fun placePhoneCall(phoneNumber: String) {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        val clean = phoneNumber.filter { it.isDigit() || it == '+' }
+        if (clean.isEmpty()) return
+        runCatching {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }
+    }
+
+    actual fun openWhatsAppChat(phoneNumber: String, message: String) {
+        val digits = normalizeWhatsAppDigits(phoneNumber)
+        val encoded = encodeUrlParam(message)
+        val url = if (digits.isNotEmpty()) {
+            "https://wa.me/$digits?text=$encoded"
+        } else {
+            "https://wa.me/?text=$encoded"
+        }
+        openExternalUrl(url)
+    }
+
+    actual fun scheduleLocalReminder(id: Int, title: String, body: String, delayMinutes: Int) {
+        val host = AndroidBridgeHolder.host ?: return
+        val prefs = host.getContext().getSharedPreferences("goldy_v3_reminders", Context.MODE_PRIVATE)
+        prefs.edit().putString("rem_$id", "$title | $body").apply()
+        if (delayMinutes <= 0) {
+            host.postReminderNotification(id, title, body)
+        } else {
+            val safeDelayMs = (delayMinutes.coerceAtMost(15) * 1000L).coerceAtLeast(2500L)
+            host.postReminderNotification(id, "Reminder Set · $title", body)
+            Handler(Looper.getMainLooper()).postDelayed({
+                runCatching { host.postReminderNotification(id + 500, title, body) }
+            }, safeDelayMs)
+        }
     }
 }

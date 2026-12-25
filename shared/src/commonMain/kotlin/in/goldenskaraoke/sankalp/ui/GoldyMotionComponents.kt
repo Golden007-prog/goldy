@@ -88,7 +88,9 @@ fun GoldyLivingOrbHero(
     isListening: Boolean,
     isLightMode: Boolean,
     onOrbTap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    centerHeadline: String? = null,
+    centerSubtitle: String? = null
 ) {
     val avgPct = remember(ringXp) {
         if (ringXp.isEmpty()) 0 else (ringXp.values.sum() / 8).coerceIn(0, 100)
@@ -211,19 +213,19 @@ fun GoldyLivingOrbHero(
             }
         }
 
-        // Layer 3: Core Orb Readout (Tabular rolling % counter)
+        // Layer 3: Core Orb Readout (Tabular rolling % counter or custom headline)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "$rollingPct%",
+                text = centerHeadline ?: "$rollingPct%",
                 style = TextStyle(
-                    fontSize = 31.sp,
+                    fontSize = if (centerHeadline != null) 22.sp else 31.sp,
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum",
                     color = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.TextPrimary
                 )
             )
             Text(
-                text = if (isListening) "Listening..." else "$closedCount/8 Rings · ${streakDays}d",
+                text = if (isListening) "Listening..." else (centerSubtitle ?: "$closedCount/8 Ready · ${streakDays}d"),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isListening) GoldyTokens.AuraCoral else if (isLightMode) GoldyTokens.PearlMuted else GoldyTokens.AuraCyan
@@ -443,7 +445,7 @@ fun GoldyNotchedActionDock(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
                 Text(
                     title,
                     fontSize = 14.sp,
