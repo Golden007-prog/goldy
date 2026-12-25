@@ -171,6 +171,7 @@ class SkydiveOverlayService : Service() {
             startForeground(NotificationHelper.NOTIF_ID, notif)
         }
 
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.initContext(applicationContext)
         if (edgeCanvasView == null) {
             mountDualGlassWindows()
         }
@@ -178,12 +179,26 @@ class SkydiveOverlayService : Service() {
             voiceEngine = GoldyTouchlessVoiceEngine(
                 context = this,
                 onCommand = { handleTouchlessVoiceCommand(it) },
-                onEmergencyStop = { handleVoiceEmergencyStop() }
+                onEmergencyStop = { handleVoiceEmergencyStop(turnOffAlwaysListen = true) },
+                onWakeListening = { showAmbientCapsule("Listening...", "Speak your command now.", "listening") }
             )
         }
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onPauseBackgroundVoice = {
+            voiceEngine?.pauseTemporarily()
+        }
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onResumeBackgroundVoice = {
+            voiceEngine?.resumeIfActive()
+        }
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onEmergencyStopAll = {
+            handleVoiceEmergencyStop(turnOffAlwaysListen = true)
+        }
         GoldyClonedCallAutopilot.loadConfig(this)
-        if (getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen", true)) {
+        val shouldListen = getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
+            .getBoolean("always_listen_v41", false)
+        if (shouldListen) {
             voiceEngine?.start(locale)
+        } else {
+            voiceEngine?.stop()
         }
         return START_STICKY
     }
@@ -412,7 +427,7 @@ class SkydiveOverlayService : Service() {
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            "MIC BLOCKED",
+                                            if (GoldyClonedCallAutopilot.isMicBlockedByGoldy) "MIC BLOCKED" else "PREVIEW MODE",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Color(0xFFFBBF24)
@@ -677,14 +692,21 @@ class SkydiveOverlayService : Service() {
         }
     }
 
-    private fun handleVoiceEmergencyStop() {
+    private fun handleVoiceEmergencyStop(turnOffAlwaysListen: Boolean = true) {
         serviceScope.launch {
             autoFadeJob?.cancel()
             activeInkOps.clear()
             callTakeoverVisible = false
+            if (turnOffAlwaysListen) {
+                getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+                    .putBoolean("always_listen_v41", false)
+                    .putBoolean("always_listen", false)
+                    .apply()
+                voiceEngine?.stop()
+            }
             bridge.stopAudio()
             GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService)
-            showAmbientCapsule("Goldy Stopped", "All voice replies paused immediately.", "idle")
+            showAmbientCapsule("Goldy Stopped", "All listening and voice replies paused.", "idle")
         }
     }
 
@@ -738,14 +760,56 @@ class SkydiveOverlayService : Service() {
                 }
             }
             is PhoneVoiceController.CommandOutcome.NeedsAssistant -> {
-                showAmbientCapsule("Goldy Listening", out.query.take(90), "listening")
+                showAmbientCapsule("Thinking...", out.query.take(90), "listening")
+                serviceScope.launch {
+                    val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            val conn = (java.net.URL("${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_URL}/functions/v1/skydive-router").openConnection() as java.net.HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                connectTimeout = 10_000
+                                readTimeout = 25_000
+                                doOutput = true
+                                setRequestProperty("Content-Type", "application/json")
+                                setRequestProperty("Authorization", "Bearer ${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_REALTIME_JWT}")
+                            }
+                            val screen = SankalpAccessibilityService.instance?.dumpActiveScreenSummary().orEmpty().take(2500)
+                            val body = kotlinx.serialization.json.buildJsonObject {
+                                put("action", kotlinx.serialization.json.JsonPrimitive("assistant_chat"))
+                                put("userQuery", kotlinx.serialization.json.JsonPrimitive(out.query))
+                                put("screenText", kotlinx.serialization.json.JsonPrimitive(screen))
+                                put("locale", kotlinx.serialization.json.JsonPrimitive(locale))
+                                put("wantTts", kotlinx.serialization.json.JsonPrimitive(true))
+                            }.toString()
+                            conn.outputStream.use { it.write(body.toByteArray()) }
+                            val raw = conn.inputStream.bufferedReader().readText()
+                            json.decodeFromString(kotlinx.serialization.json.JsonObject.serializer(), raw)
+                        }.getOrNull()
+                    }
+                    val text = reply?.get("replyText")?.toString()?.trim('"').orEmpty()
+                    val audioB64 = reply?.get("audioBase64")?.toString()?.trim('"').orEmpty()
+                    if (text.isNotBlank()) {
+                        showAmbientCapsule("Goldy", text.take(180), "ripple")
+                    } else {
+                        showAmbientCapsule("Goldy", "Could not reach assistant right now.", "idle")
+                    }
+                    if (audioB64.length > 100 && audioB64 != "null") {
+                        bridge.playBase64Wav(audioB64)
+                    }
+                }
             }
         }
     }
 
+    fun pauseVoiceTemporarily(pause: Boolean) {
+        if (pause) voiceEngine?.pauseTemporarily() else voiceEngine?.resumeIfActive()
+    }
+
     fun setAlwaysListeningEnabled(enabled: Boolean, newLocale: String) {
         locale = newLocale.ifBlank { locale }
-        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit().putBoolean("always_listen", enabled).apply()
+        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+            .putBoolean("always_listen_v41", enabled)
+            .putBoolean("always_listen", enabled)
+            .apply()
         if (enabled) voiceEngine?.start(locale) else voiceEngine?.stop()
     }
 
@@ -795,6 +859,9 @@ class SkydiveOverlayService : Service() {
         isRunning = false
         instance = null
         autoFadeJob?.cancel()
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onPauseBackgroundVoice = null
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onResumeBackgroundVoice = null
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onEmergencyStopAll = null
         voiceEngine?.stop()
         voiceEngine = null
         serviceScope.cancel()

@@ -86,4 +86,7 @@ expect class PlatformBridge {
     fun triggerSimulatedIncomingCall(source: String, callerName: String, callerSampleSpeech: String, locale: String)
     fun stopAllVoiceNow()
     fun launchTouchlessCameraVision(spokenQuestion: String, locale: String)
+    fun isTouchlessAlwaysListening(): Boolean
+    fun openAppInfoSettings()
+    fun executeLocalVoiceCommand(transcript: String, locale: String): String?
 }

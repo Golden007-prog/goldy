@@ -37,11 +37,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,16 +78,57 @@ fun TouchlessVoiceHubScreen(
     var permRefresh by remember { mutableStateOf(0) }
     val permissions = remember(permRefresh) { bridge.getPermissionChecklist() }
 
-    var alwaysListen by remember { mutableStateOf(bridge.getLocalPref("always_listen", "true") == "true") }
+    var alwaysListen by remember { mutableStateOf(bridge.isTouchlessAlwaysListening()) }
     var ownerLock by remember { mutableStateOf(bridge.isOwnerVoiceLockEnabled()) }
     var ownerEnrolled by remember { mutableStateOf(bridge.isOwnerVoiceEnrolled()) }
     var clonedVoiceId by remember { mutableStateOf(bridge.getLocalPref("cloned_voice_id", "")) }
     var isRecordingClone by remember { mutableStateOf(false) }
+    var cloneSeconds by remember { mutableIntStateOf(0) }
     var cloneBusy by remember { mutableStateOf(false) }
-    var cloneStatus by remember { mutableStateOf(if (ownerEnrolled) "Voiceprint ready · Locked to your voice" else "Record 10–12 seconds clearly to clone your voice & lock Goldy to you.") }
+    var testingCloneAudio by remember { mutableStateOf(false) }
+    var cloneStatus by remember { mutableStateOf(if (ownerEnrolled) "Voice ready · Locked to your voice" else "Record 10–12 seconds clearly to clone your voice & lock Goldy to you.") }
 
     var callAutopilot by remember { mutableStateOf(bridge.getLocalPref("call_autopilot", "true") == "true") }
     var callMode by remember { mutableStateOf(bridge.getLocalPref("call_mode", "give_minute")) }
+
+    fun finishVoiceCloneSample() {
+        isRecordingClone = false
+        val wav = bridge.stopMicRecordingWav()
+        if (wav != null && wav.size > 4000) {
+            val bioMsg = bridge.enrollOwnerVoice(wav)
+            ownerEnrolled = bridge.isOwnerVoiceEnrolled()
+            ownerLock = bridge.isOwnerVoiceLockEnabled()
+            cloneStatus = bioMsg
+            cloneBusy = true
+            scope.launch {
+                val (ok, vid, previewAudio) = repo.createSarvamVoiceClone(wav, "${profile.fullName.ifBlank { "Owner" }} Voice", selectedLang.code)
+                if (ok && vid.isNotBlank()) {
+                    clonedVoiceId = vid
+                    bridge.setLocalPref("cloned_voice_id", vid)
+                    bridge.setCallAutopilotConfig(callAutopilot, callMode, vid)
+                    cloneStatus = "Voice cloned & locked to your voice! Say 'Goldy stop' anytime."
+                    onFeedback("Your voice clone is ready.")
+                }
+                previewAudio?.let { bridge.playBase64Wav(it) }
+                cloneBusy = false
+            }
+        } else {
+            cloneStatus = "Too short — please record at least 3–5 seconds clearly."
+        }
+    }
+
+    LaunchedEffect(isRecordingClone) {
+        if (isRecordingClone) {
+            cloneSeconds = 0
+            while (isRecordingClone && cloneSeconds < 12) {
+                delay(1000L)
+                if (isRecordingClone) cloneSeconds += 1
+            }
+            if (isRecordingClone && cloneSeconds >= 12) {
+                finishVoiceCloneSample()
+            }
+        }
+    }
 
     var kindleSentence by remember { mutableStateOf("Despite the unforeseen macroeconomic volatility, their conviction remained unwavering.") }
     var kindleMeaning by remember { mutableStateOf("") }
@@ -107,7 +151,16 @@ fun TouchlessVoiceHubScreen(
                 Text("Say \"Hey Goldy\" to control everything. Say \"Goldy stop\" to halt immediately.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
             }
             Surface(
-                onClick = { bridge.stopAllVoiceNow(); onFeedback("Goldy stopped immediately.") },
+                onClick = {
+                    if (isRecordingClone) {
+                        isRecordingClone = false
+                        bridge.stopMicRecordingWav()
+                    }
+                    alwaysListen = false
+                    bridge.setTouchlessAlwaysListening(false, selectedLang.code)
+                    bridge.stopAllVoiceNow()
+                    onFeedback("Goldy stopped — listening and audio paused.")
+                },
                 shape = RoundedCornerShape(999.dp),
                 color = GoldyTokens.AuraCoral.copy(alpha = 0.2f),
                 border = BorderStroke(1.dp, GoldyTokens.AuraCoral)
@@ -136,34 +189,14 @@ fun TouchlessVoiceHubScreen(
                         bridge.requestMicAndCameraPermissions()
                         val started = bridge.startMicRecording()
                         if (started) {
+                            cloneSeconds = 0
                             isRecordingClone = true
                             cloneStatus = "Recording... Read: \"Hey, just give me a minute, I will talk to you shortly.\""
                         } else {
                             cloneStatus = "Grant Microphone permission first below."
                         }
                     } else {
-                        isRecordingClone = false
-                        val wav = bridge.stopMicRecordingWav()
-                        if (wav != null && wav.size > 4000) {
-                            val bioMsg = bridge.enrollOwnerVoice(wav)
-                            ownerEnrolled = bridge.isOwnerVoiceEnrolled()
-                            ownerLock = bridge.isOwnerVoiceLockEnabled()
-                            cloneStatus = bioMsg
-                            cloneBusy = true
-                            scope.launch {
-                                val (ok, vid, previewAudio) = repo.createSarvamVoiceClone(wav, "${profile.fullName.ifBlank { "Owner" }} Voice", selectedLang.code)
-                                if (ok && vid.isNotBlank()) {
-                                    clonedVoiceId = vid
-                                    bridge.setLocalPref("cloned_voice_id", vid)
-                                    bridge.setCallAutopilotConfig(callAutopilot, callMode, vid)
-                                    cloneStatus = "Voice cloned & locked to your voice! Say 'Goldy stop' anytime."
-                                }
-                                previewAudio?.let { bridge.playBase64Wav(it) }
-                                cloneBusy = false
-                            }
-                        } else {
-                            cloneStatus = "Too short — please record at least 5 seconds clearly."
-                        }
+                        finishVoiceCloneSample()
                     }
                 },
                 enabled = !cloneBusy,
@@ -178,14 +211,43 @@ fun TouchlessVoiceHubScreen(
                 else {
                     Icon(if (isRecordingClone) Icons.Rounded.Stop else Icons.Rounded.Mic, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isRecordingClone) "Finish & Clone My Voice" else "Record 10s Voice Sample", fontWeight = FontWeight.Bold)
+                    Text(
+                        if (isRecordingClone) "Finish & Clone (${cloneSeconds}s / 12s)" else "Record 10s Voice Sample",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (ownerEnrolled || clonedVoiceId.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        testingCloneAudio = true
+                        scope.launch {
+                            val line = if (selectedLang.code == "en-IN") {
+                                "Hey, just give me a minute — I am coming to the phone right now."
+                            } else {
+                                "नमस्ते, बस एक मिनट रुकिए, मैं अभी बात कर रहा हूँ।"
+                            }
+                            val wav = repo.speakWithClonedVoice(line, selectedLang.code, clonedVoiceId)
+                            wav?.let { bridge.playBase64Wav(it) }
+                            testingCloneAudio = false
+                            onFeedback(if (wav != null) "Playing your voice preview." else "Voice preview unavailable right now.")
+                        }
+                    },
+                    enabled = !testingCloneAudio,
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, GoldyTokens.PrismEmerald)
+                ) {
+                    if (testingCloneAudio) FourPetalThinkingSpinner(size = 16.dp, color = GoldyTokens.PrismEmerald)
+                    else Text("Hear My Cloned Voice", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.PrismEmerald)
                 }
             }
             Spacer(Modifier.height(8.dp))
-            ToggleRow("Always Listen (\"Hey Goldy\")", "Low-lag hands-free wake & 0ms \"Goldy stop\"", alwaysListen) {
+            ToggleRow("Always Listen (\"Hey Goldy\")", "Steady listener · Zero cycling · Off until enabled", alwaysListen) {
                 alwaysListen = it
-                bridge.setLocalPref("always_listen", it.toString())
                 bridge.setTouchlessAlwaysListening(it, selectedLang.code)
+                onFeedback(if (it) "Steady hands-free listener enabled." else "Always Listen turned off — mic is idle.")
             }
             ToggleRow("Recognize Only My Voice", "Ignores other speakers & TV background audio", ownerLock) {
                 ownerLock = it
@@ -309,33 +371,49 @@ fun TouchlessVoiceHubScreen(
                 Text("Refresh", fontSize = 12.sp, color = GoldyTokens.AuraCyan, modifier = Modifier.clickable { permRefresh++ })
             }
             permissions.forEach { (label, ok) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                        null,
-                        tint = if (ok) GoldyTokens.PrismEmerald else GoldyTokens.AuraGold,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(label, fontSize = 12.sp, color = GoldyTokens.TextPrimary, modifier = Modifier.weight(1f))
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            null,
+                            tint = if (ok) GoldyTokens.PrismEmerald else GoldyTokens.AuraGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(label, fontSize = 12.sp, color = GoldyTokens.TextPrimary, modifier = Modifier.weight(1f))
+                    }
+                    if (!ok && label.contains("Touchless Screen Control")) {
+                        Text(
+                            "Tip: Tap App Info → ⋮ → Allow restricted settings, then enable Goldy in Accessibility.",
+                            fontSize = 10.sp,
+                            color = GoldyTokens.AuraGold,
+                            lineHeight = 14.sp,
+                            modifier = Modifier.padding(start = 26.dp, top = 2.dp)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = { bridge.requestAllTouchlessPermissions(); permRefresh++ },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1.2f),
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraCyan, contentColor = GoldyTokens.ObsidianBg)
-                ) { Text("Grant Permissions", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                ) { Text("Grant Permissions", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                OutlinedButton(
+                    onClick = { bridge.openAppInfoSettings(); permRefresh++ },
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, GoldyTokens.AuraGold)
+                ) { Text("App Info", fontSize = 11.sp, color = GoldyTokens.AuraGold) }
                 OutlinedButton(
                     onClick = { bridge.openNotificationListenerSettings(); permRefresh++ },
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, GoldyTokens.HairlineBright)
-                ) { Text("WhatsApp Access", fontSize = 11.sp, color = GoldyTokens.TextPrimary) }
+                ) { Text("WhatsApp", fontSize = 11.sp, color = GoldyTokens.TextPrimary) }
             }
         }
 

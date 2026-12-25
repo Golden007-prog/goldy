@@ -5,6 +5,8 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.content.pm.PackageManager
@@ -20,6 +22,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.lifecycle.lifecycleScope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import `in`.goldenskaraoke.sankalp.platform.AndroidBridgeHolder
 import `in`.goldenskaraoke.sankalp.platform.AndroidNativeHost
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
@@ -58,6 +61,9 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        AndroidAudioCoordinator.initContext(applicationContext)
+        // Recover cleanly if a previous call test left the system microphone muted
+        runCatching { (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isMicrophoneMute = false }
         bridge = PlatformBridge()
         AndroidBridgeHolder.host = this
         intent?.dataString?.let { AndroidBridgeHolder.onOAuthDeepLink?.invoke(it) }
@@ -236,10 +242,39 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     }
 
     override fun setTouchlessAlwaysListening(enabled: Boolean, locale: String) {
+        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+            .putBoolean("always_listen_v41", enabled)
+            .putBoolean("always_listen", enabled)
+            .apply()
         if (enabled && !SkydiveOverlayService.isRunning && Settings.canDrawOverlays(this)) {
             toggleOverlayService(true, locale)
         }
         SkydiveOverlayService.instance?.setAlwaysListeningEnabled(enabled, locale)
+    }
+
+    override fun isTouchlessAlwaysListening(): Boolean =
+        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen_v41", false)
+
+    override fun openAppInfoSettings() {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    override fun executeLocalVoiceCommand(transcript: String, locale: String): String? {
+        return when (val out = PhoneVoiceController.executeLocalOrRoute(this, transcript)) {
+            is PhoneVoiceController.CommandOutcome.EmergencyStop -> "__STOP__"
+            is PhoneVoiceController.CommandOutcome.NeedsKindleExplain -> "__KINDLE__"
+            is PhoneVoiceController.CommandOutcome.NeedsCameraVision -> {
+                launchTouchlessCameraVision(out.question, locale)
+                "Opening hands-free camera..."
+            }
+            is PhoneVoiceController.CommandOutcome.HandledLocally -> out.message
+            is PhoneVoiceController.CommandOutcome.NeedsAssistant -> null
+        }
     }
 
     override fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String) {

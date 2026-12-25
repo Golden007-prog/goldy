@@ -400,6 +400,41 @@ class ConsumerRepository {
             Triple(meaning, words, audio)
         }.getOrElse { Triple("Could not explain right now. Please try again.", "", null) }
     }
+
+    suspend fun transcribeVoiceWav(wavBytes: ByteArray, locale: String): String {
+        if (wavBytes.size < 1600) return ""
+        return runCatching {
+            val raw = client.post("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker") {
+                header(HttpHeaders.Authorization, authHeaderValue())
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("action", "saaras_transcribe")
+                    put("audioBase64", bytesToBase64(wavBytes))
+                    put("locale", locale)
+                }.toString())
+            }.bodyAsText()
+            val obj = json.parseToJsonElement(raw).jsonObject
+            obj["transcript"]?.jsonPrimitive?.content?.trim().orEmpty()
+        }.getOrDefault("")
+    }
+
+    suspend fun speakWithClonedVoice(text: String, locale: String, voiceId: String, refAudioBase64: String = ""): String? {
+        return runCatching {
+            val raw = client.post("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker") {
+                header(HttpHeaders.Authorization, authHeaderValue())
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("action", "cloned_voice_speak")
+                    put("text", text)
+                    put("locale", locale)
+                    if (voiceId.isNotBlank()) put("voiceId", voiceId)
+                    if (refAudioBase64.isNotBlank()) put("refAudioBase64", refAudioBase64)
+                }.toString())
+            }.bodyAsText()
+            val obj = json.parseToJsonElement(raw).jsonObject
+            obj["audioBase64"]?.jsonPrimitive?.content?.takeIf { it.length > 100 && it != "null" }
+        }.getOrNull()
+    }
 }
 
 /**

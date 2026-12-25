@@ -1,12 +1,20 @@
-# Goldy v4.0 — Fully Touchless Voice-Controlled AI Companion (`Golden007-prog/goldy`)
+# Goldy v4.0.1 — Fully Touchless Voice-Controlled AI Companion (`Golden007-prog/goldy`)
 
-**Native Kotlin Multiplatform Mobile Application for Android & iOS** — A zero-lag, fully touchless Gemini / Bixby + Skydive personal AI companion renamed **`Goldy`**, built for everyday life **and** accessibility users (hands-busy cooking/driving, elders, blind/low-vision, motor/tremor, one-handed, ADHD/fatigue). Powered by **Supabase Auth + Postgres (`rxtwlaxkkmbhjfrldchi`)**, **GCP Google Sign-In (`goldy-518810`)**, and **all 11 Sarvam AI products** operating invisibly across **22 scheduled Indian languages + `en-IN`**.
+**Native Kotlin Multiplatform Mobile Application for Android & iOS** — A zero-cycling, fully touchless Gemini / Bixby + Skydive personal AI companion named **`Goldy`**, built for everyday life **and** accessibility users (hands-busy cooking/driving, elders, blind/low-vision, motor/tremor, one-handed, ADHD/fatigue). Powered by **Supabase Auth + Postgres (`rxtwlaxkkmbhjfrldchi`)**, **GCP Google Sign-In (`goldy-518810`)**, and **all 11 Sarvam AI products** operating invisibly across **22 scheduled Indian languages + `en-IN`**.
 
 > **Pure Native Mobile App (Android Kotlin APK + iOS KMP/Swift ARM64 IPA)** — not a webapp. `https://goldenskaraoke.in` strictly serves the mobile installer card, App Links (`assetlinks.json`), iOS Universal Links (`apple-app-site-association`), OAuth deep-link bounce (`goldensankalp://auth/callback`), and dynamic OpenGraph share cards (`/api/og`).
 
 ## Download & Install
-- **Latest Native Releases (v4.0.0 APK + iOS IPA):** [github.com/Golden007-prog/goldy/releases/latest](https://github.com/Golden007-prog/goldy/releases/latest)
+- **Latest Native Releases (v4.0.1 APK + iOS IPA):** [github.com/Golden007-prog/goldy/releases/latest](https://github.com/Golden007-prog/goldy/releases/latest)
 - **Installer Portal:** [https://goldenskaraoke.in](https://goldenskaraoke.in)
+
+## What's Fixed in v4.0.1 (Mic Cycling & End-to-End Usability)
+- **Zero Mic ON/OFF Cycling (`GoldyTouchlessVoiceEngine` v2)**: Replaced Android's cyclic `SpeechRecognizer` restart loop with a **single steady `AudioRecord` VAD stream** (`VOICE_RECOGNITION` with `MIC` fallback, 100ms frames, 500ms pre-roll, adaptive noise floor, self-trigger mute during TTS/manual recording) calling Sarvam `saaras:v4`. Off by default until explicitly enabled in **Voice**.
+- **Process-Wide `AndroidAudioCoordinator`**: One shared `MediaPlayer` and one shared manual `AudioRecord` across `MainActivity`, `SkydiveOverlayService`, `TouchlessCameraVisionActivity`, and `GoldyClonedCallAutopilot` — eliminating cross-instance audio leaks, mic contention, and background `Stop` bugs.
+- **Real Mic FAB Push-to-Talk (`saaras:v4`)**: Replaced hardcoded text with live audio recording → `saaras_transcribe` → local OS/Camera/Kindle/Stop routing or live `assistant_chat`, with distinct `Listening` / `Thinking` states and `Cancel`.
+- **Safe Call Preview Mode & Crisp `Stop`**: `Test WhatsApp Call` / `Test SIM Call` never mute the hardware mic (`PREVIEW MODE` badge), red **Stop** immediately turns off Always Listen without flashing `"Mic Live"`, and overlay `NeedsAssistant` answers via `skydive-router`.
+- **UI Polish**: Global auto-dismissing feedback toast across all 5 tabs, 12s live Voice Clone countdown + **`Hear My Cloned Voice`** preview, **`App Info`** shortcut for Android 14 Restricted Settings, and clean markdown-stripped scrollable CameraX results.
+- **Repo Sync**: Synced local `supabase/functions/media-doc-worker/index.ts` to active v2 deployment.
 
 ## What's New in v4.0.0
 1. **App Renamed to `Goldy`** (`versionCode = 4`, `versionName = "4.0.0"`, Android `strings.xml` + iOS `Info.plist`).

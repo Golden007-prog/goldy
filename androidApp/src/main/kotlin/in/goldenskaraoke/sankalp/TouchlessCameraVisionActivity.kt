@@ -24,10 +24,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
@@ -47,6 +50,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import `in`.goldenskaraoke.sankalp.network.SankalpConfig
+import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -83,6 +87,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AndroidAudioCoordinator.initContext(applicationContext)
         val spokenQuestion = intent.getStringExtra(EXTRA_QUESTION).orEmpty()
             .ifBlank { "What is this product and how do I use it?" }
         val locale = intent.getStringExtra(EXTRA_LOCALE).orEmpty().ifBlank { "en-IN" }
@@ -165,12 +170,19 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                             color = Color(0xFF38BDF8)
                         )
                         if (explanationText.isNotBlank()) {
-                            Text(
-                                explanationText,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                color = Color(0xFFF8FAFC)
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                Text(
+                                    explanationText,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    color = Color(0xFFF8FAFC)
+                                )
+                            }
                         }
                         Spacer(Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -272,12 +284,36 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
             conn.outputStream.use { it.write(payload.toByteArray()) }
             val resp = conn.inputStream.bufferedReader().readText()
             val obj = json.parseToJsonElement(resp).jsonObject
-            val exp = obj["explanation"]?.jsonPrimitive?.content ?: "Could not identify the product clearly."
+            val rawExp = obj["explanation"]?.jsonPrimitive?.content ?: "Could not identify the product clearly."
+            val exp = cleanMarkdownForDisplay(rawExp)
             val wav = obj["audioBase64"]?.jsonPrimitive?.content
             exp to wav
         }.getOrElse {
             "Hold the product in clear light and tap Scan Again." to null
         }
+    }
+
+    private fun cleanMarkdownForDisplay(raw: String): String {
+        return raw.lines().joinToString("\n") { line ->
+            val stripped = line
+                .replace("**", "")
+                .replace("__", "")
+                .replace(Regex("^#{1,6}\\s*"), "")
+                .trimEnd()
+            if (stripped.startsWith("* ")) "• " + stripped.removePrefix("* ")
+            else if (stripped.startsWith("- ")) "• " + stripped.removePrefix("- ")
+            else stripped
+        }.replace(Regex("\n{3,}"), "\n\n").trim()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        SkydiveOverlayService.instance?.pauseVoiceTemporarily(true)
+    }
+
+    override fun onPause() {
+        SkydiveOverlayService.instance?.pauseVoiceTemporarily(false)
+        super.onPause()
     }
 
     override fun onDestroy() {

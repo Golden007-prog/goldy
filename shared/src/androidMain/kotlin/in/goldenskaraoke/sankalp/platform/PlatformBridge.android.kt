@@ -2,7 +2,9 @@ package `in`.goldenskaraoke.sankalp.platform
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaPlayer
 import android.media.MediaRecorder
@@ -42,6 +44,9 @@ interface AndroidNativeHost {
     fun isOwnerVoiceLockEnabled(): Boolean
     fun setOwnerVoiceOnlyLock(enabled: Boolean)
     fun setTouchlessAlwaysListening(enabled: Boolean, locale: String)
+    fun isTouchlessAlwaysListening(): Boolean
+    fun openAppInfoSettings()
+    fun executeLocalVoiceCommand(transcript: String, locale: String): String?
     fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String)
     fun triggerSimulatedIncomingCall(source: String, callerName: String, callerSampleSpeech: String, locale: String)
     fun launchTouchlessCameraVision(spokenQuestion: String, locale: String)
@@ -50,23 +55,251 @@ interface AndroidNativeHost {
 object AndroidBridgeHolder {
     @Volatile
     var host: AndroidNativeHost? = null
+        set(value) {
+            field = value
+            if (value != null) {
+                AndroidAudioCoordinator.initContext(value.getContext())
+            }
+        }
 
     @Volatile
     var onOAuthDeepLink: ((String) -> Unit)? = null
+}
+
+/**
+ * Process-wide singleton audio coordinator so MainActivity, SkydiveOverlayService,
+ * TouchlessCameraVisionActivity, and GoldyClonedCallAutopilot share ONE MediaPlayer
+ * and ONE manual AudioRecord — preventing cross-instance audio leaks, mic contention,
+ * and silent failures when MainActivity is backgrounded.
+ */
+object AndroidAudioCoordinator {
+    @Volatile
+    var appContext: Context? = null
+
+    @Volatile
+    var isPlayingAudio: Boolean = false
+
+    @Volatile
+    var isManualRecording: Boolean = false
+
+    @Volatile
+    var onPauseBackgroundVoice: (() -> Unit)? = null
+
+    @Volatile
+    var onResumeBackgroundVoice: (() -> Unit)? = null
+
+    @Volatile
+    var onEmergencyStopAll: (() -> Unit)? = null
+
+    private var mediaPlayer: MediaPlayer? = null
+    private var recorder: AudioRecord? = null
+    private var recordingThread: Thread? = null
+    private var pcmBuffer = ByteArrayOutputStream()
+
+    fun initContext(ctx: Context) {
+        appContext = ctx.applicationContext
+    }
+
+    fun resolveContext(): Context? = AndroidBridgeHolder.host?.getContext() ?: appContext
+
+    @Synchronized
+    fun playBase64Wav(base64Wav: String) {
+        val ctx = resolveContext() ?: return
+        if (base64Wav.length < 100 || base64Wav == "null") return
+        runCatching {
+            stopAudioInternal()
+            val bytes = Base64.decode(base64Wav, Base64.DEFAULT)
+            val tmp = File(ctx.cacheDir, "goldy_voice.wav")
+            FileOutputStream(tmp).use { it.write(bytes) }
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(tmp.absolutePath)
+                setOnPreparedListener {
+                    isPlayingAudio = true
+                    runCatching { it.start() }.onFailure { isPlayingAudio = false }
+                }
+                setOnCompletionListener {
+                    synchronized(this@AndroidAudioCoordinator) {
+                        if (mediaPlayer === it) {
+                            mediaPlayer = null
+                            isPlayingAudio = false
+                        }
+                    }
+                    runCatching { it.release() }
+                }
+                setOnErrorListener { failed, _, _ ->
+                    synchronized(this@AndroidAudioCoordinator) {
+                        if (mediaPlayer === failed) {
+                            mediaPlayer = null
+                            isPlayingAudio = false
+                        }
+                    }
+                    runCatching { failed.release() }
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+            isPlayingAudio = true
+        }.onFailure {
+            isPlayingAudio = false
+        }
+    }
+
+    @Synchronized
+    fun stopAudio() {
+        stopAudioInternal()
+    }
+
+    private fun stopAudioInternal() {
+        val mp = mediaPlayer
+        mediaPlayer = null
+        isPlayingAudio = false
+        if (mp != null) {
+            runCatching { mp.stop() }
+            runCatching { mp.release() }
+        }
+    }
+
+    @Suppress("MissingPermission")
+    @Synchronized
+    fun startManualRecording(): Boolean {
+        val ctx = resolveContext() ?: return false
+        return runCatching {
+            stopAudioInternal()
+            // Release continuous background VAD mic synchronously so there is zero hardware contention
+            onPauseBackgroundVoice?.invoke()
+            // Ensure microphone is unmuted when user explicitly presses Mic or Clone Voice
+            (ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.let { am ->
+                if (am.isMicrophoneMute) am.isMicrophoneMute = false
+            }
+
+            if (isManualRecording) {
+                stopManualRecordingInternal()
+            }
+
+            val sampleRate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) {
+                onResumeBackgroundVoice?.invoke()
+                return false
+            }
+            val rec = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf * 2
+            )
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                rec.release()
+                onResumeBackgroundVoice?.invoke()
+                return false
+            }
+            pcmBuffer = ByteArrayOutputStream()
+            recorder = rec
+            isManualRecording = true
+            rec.startRecording()
+            recordingThread = Thread {
+                val buf = ByteArray(minBuf)
+                while (isManualRecording) {
+                    val read = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
+                    if (read > 0) {
+                        pcmBuffer.write(buf, 0, read)
+                    } else if (read < 0) {
+                        break
+                    }
+                }
+            }.apply { name = "GoldyManualMic" }.also { it.start() }
+            true
+        }.getOrElse {
+            isManualRecording = false
+            onResumeBackgroundVoice?.invoke()
+            false
+        }
+    }
+
+    @Synchronized
+    fun stopManualRecordingWav(): ByteArray? {
+        val pcm = stopManualRecordingInternal()
+        onResumeBackgroundVoice?.invoke()
+        if (pcm.isEmpty()) return null
+        return wrapPcmAsWav(pcm, sampleRate = 16000, channels = 1, bitsPerSample = 16)
+    }
+
+    private fun stopManualRecordingInternal(): ByteArray {
+        isManualRecording = false
+        val t = recordingThread
+        recordingThread = null
+        runCatching { t?.join(450) }
+        val rec = recorder
+        recorder = null
+        if (rec != null) {
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+        }
+        val out = pcmBuffer.toByteArray()
+        pcmBuffer = ByteArrayOutputStream()
+        return out
+    }
+
+    fun stopAllVoiceNow() {
+        stopAudio()
+        synchronized(this) {
+            if (isManualRecording) {
+                stopManualRecordingInternal()
+            }
+        }
+        resolveContext()?.let { ctx ->
+            runCatching {
+                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.isMicrophoneMute = false
+            }
+            ctx.getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("always_listen_v41", false)
+                .putBoolean("always_listen", false)
+                .apply()
+        }
+        // NEVER start SkydiveOverlayService from a Stop button!
+        onEmergencyStopAll?.invoke()
+    }
+
+    fun wrapPcmAsWav(pcm: ByteArray, sampleRate: Int, channels: Int, bitsPerSample: Int): ByteArray {
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray())
+        header.putInt(36 + pcm.size)
+        header.put("WAVE".toByteArray())
+        header.put("fmt ".toByteArray())
+        header.putInt(16)
+        header.putShort(1.toShort())
+        header.putShort(channels.toShort())
+        header.putInt(sampleRate)
+        header.putInt(byteRate)
+        header.putShort((channels * bitsPerSample / 8).toShort())
+        header.putShort(bitsPerSample.toShort())
+        header.put("data".toByteArray())
+        header.putInt(pcm.size)
+        return header.array() + pcm
+    }
 }
 
 actual class PlatformBridge {
     actual val platformName: String = "Android ${Build.VERSION.RELEASE}"
     actual val isAndroid: Boolean = true
 
-    private var recorder: AudioRecord? = null
-    private var recordingThread: Thread? = null
-    private var pcmBuffer = ByteArrayOutputStream()
-    @Volatile private var isRecording = false
-    private var mediaPlayer: MediaPlayer? = null
-
     actual fun canDrawSystemOverlay(): Boolean {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return false
+        val ctx = AndroidAudioCoordinator.resolveContext() ?: return false
         return Settings.canDrawOverlays(ctx)
     }
 
@@ -77,7 +310,7 @@ actual class PlatformBridge {
         AndroidBridgeHolder.host?.isOverlayServiceRunning() == true
 
     actual fun requestOverlayPermission() {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        val ctx = AndroidAudioCoordinator.resolveContext() ?: return
         runCatching {
             val intent = Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -88,7 +321,7 @@ actual class PlatformBridge {
     }
 
     actual fun requestAccessibilityPermission() {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        val ctx = AndroidAudioCoordinator.resolveContext() ?: return
         runCatching {
             val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -97,7 +330,7 @@ actual class PlatformBridge {
     }
 
     actual fun requestBatteryOptimizationExemption() {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        val ctx = AndroidAudioCoordinator.resolveContext() ?: return
         runCatching {
             val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
             if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
@@ -125,94 +358,16 @@ actual class PlatformBridge {
         AndroidBridgeHolder.host?.pushInkToOverlay(jsonOps)
     }
 
-    @Suppress("MissingPermission")
-    actual fun startMicRecording(): Boolean {
-        return runCatching {
-            val sampleRate = 16000
-            val minBuf = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            if (minBuf <= 0) return false
-            val rec = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2
-            )
-            if (rec.state != AudioRecord.STATE_INITIALIZED) return false
-            pcmBuffer = ByteArrayOutputStream()
-            recorder = rec
-            isRecording = true
-            rec.startRecording()
-            recordingThread = Thread {
-                val buf = ByteArray(minBuf)
-                while (isRecording) {
-                    val read = rec.read(buf, 0, buf.size)
-                    if (read > 0) pcmBuffer.write(buf, 0, read)
-                }
-            }.also { it.start() }
-            true
-        }.getOrDefault(false)
-    }
+    actual fun startMicRecording(): Boolean = AndroidAudioCoordinator.startManualRecording()
 
-    actual fun stopMicRecordingWav(): ByteArray? {
-        isRecording = false
-        runCatching { recordingThread?.join(500) }
-        runCatching { recorder?.stop() }
-        runCatching { recorder?.release() }
-        recorder = null
-        val pcm = pcmBuffer.toByteArray()
-        if (pcm.isEmpty()) return null
-        return wrapPcmAsWav(pcm, sampleRate = 16000, channels = 1, bitsPerSample = 16)
-    }
-
-    private fun wrapPcmAsWav(pcm: ByteArray, sampleRate: Int, channels: Int, bitsPerSample: Int): ByteArray {
-        val byteRate = sampleRate * channels * bitsPerSample / 8
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        header.put("RIFF".toByteArray())
-        header.putInt(36 + pcm.size)
-        header.put("WAVE".toByteArray())
-        header.put("fmt ".toByteArray())
-        header.putInt(16)
-        header.putShort(1.toShort())
-        header.putShort(channels.toShort())
-        header.putInt(sampleRate)
-        header.putInt(byteRate)
-        header.putShort((channels * bitsPerSample / 8).toShort())
-        header.putShort(bitsPerSample.toShort())
-        header.put("data".toByteArray())
-        header.putInt(pcm.size)
-        return header.array() + pcm
-    }
+    actual fun stopMicRecordingWav(): ByteArray? = AndroidAudioCoordinator.stopManualRecordingWav()
 
     actual fun playBase64Wav(base64Wav: String) {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
-        runCatching {
-            stopAudio()
-            val bytes = Base64.decode(base64Wav, Base64.DEFAULT)
-            val tmp = File(ctx.cacheDir, "goldy_voice.wav")
-            FileOutputStream(tmp).use { it.write(bytes) }
-            mediaPlayer = MediaPlayer().apply {
-                setDataSource(tmp.absolutePath)
-                setOnPreparedListener { it.start() }
-                setOnCompletionListener {
-                    it.release()
-                    if (mediaPlayer === it) mediaPlayer = null
-                }
-                prepareAsync()
-            }
-        }
+        AndroidAudioCoordinator.playBase64Wav(base64Wav)
     }
 
     actual fun stopAudio() {
-        runCatching {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-        }
-        mediaPlayer = null
+        AndroidAudioCoordinator.stopAudio()
     }
 
     actual fun captureCameraJpegDataUri(onResult: (String?) -> Unit) {
@@ -225,7 +380,7 @@ actual class PlatformBridge {
     }
 
     actual fun openExternalUrl(url: String) {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        val ctx = AndroidAudioCoordinator.resolveContext() ?: return
         runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -234,7 +389,7 @@ actual class PlatformBridge {
     }
 
     actual fun shareText(text: String) {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        val ctx = AndroidAudioCoordinator.resolveContext() ?: return
         runCatching {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -270,13 +425,13 @@ actual class PlatformBridge {
     }
 
     actual fun getLocalPref(key: String, defaultValue: String): String {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return defaultValue
+        val ctx = AndroidAudioCoordinator.resolveContext() ?: return defaultValue
         val prefs = ctx.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
         return prefs.getString(key, defaultValue) ?: defaultValue
     }
 
     actual fun setLocalPref(key: String, value: String) {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        val ctx = AndroidAudioCoordinator.resolveContext() ?: return
         val prefs = ctx.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
         prefs.edit().apply {
             if (value.isEmpty()) remove(key) else putString(key, value)
@@ -284,7 +439,7 @@ actual class PlatformBridge {
     }
 
     actual fun placePhoneCall(phoneNumber: String) {
-        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        val ctx = AndroidAudioCoordinator.resolveContext() ?: return
         val clean = phoneNumber.filter { it.isDigit() || it == '+' }
         if (clean.isEmpty()) return
         runCatching {
@@ -348,6 +503,16 @@ actual class PlatformBridge {
         AndroidBridgeHolder.host?.setTouchlessAlwaysListening(enabled, locale)
     }
 
+    actual fun isTouchlessAlwaysListening(): Boolean =
+        AndroidBridgeHolder.host?.isTouchlessAlwaysListening() ?: false
+
+    actual fun openAppInfoSettings() {
+        AndroidBridgeHolder.host?.openAppInfoSettings()
+    }
+
+    actual fun executeLocalVoiceCommand(transcript: String, locale: String): String? =
+        AndroidBridgeHolder.host?.executeLocalVoiceCommand(transcript, locale)
+
     actual fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String) {
         AndroidBridgeHolder.host?.setCallAutopilotConfig(enabled, mode, clonedVoiceId)
     }
@@ -357,8 +522,7 @@ actual class PlatformBridge {
     }
 
     actual fun stopAllVoiceNow() {
-        stopAudio()
-        AndroidBridgeHolder.host?.showAmbientCapsule("Goldy Stopped", "Paused immediately on your command.", "idle", 0.5f, 0.5f)
+        AndroidAudioCoordinator.stopAllVoiceNow()
     }
 
     actual fun launchTouchlessCameraVision(spokenQuestion: String, locale: String) {

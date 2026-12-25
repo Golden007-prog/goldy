@@ -303,4 +303,21 @@ actual class PlatformBridge {
     actual fun launchTouchlessCameraVision(spokenQuestion: String, locale: String) {
         captureCameraJpegDataUri {}
     }
+
+    actual fun isTouchlessAlwaysListening(): Boolean = stdPrefs.boolForKey("goldy_always_listen_v41")
+
+    actual fun openAppInfoSettings() {
+        openExternalUrl("app-settings:")
+    }
+
+    actual fun executeLocalVoiceCommand(transcript: String, locale: String): String? {
+        val q = transcript.lowercase().trim()
+        if (q.contains("goldy stop") || q.contains("stop goldy")) return "__STOP__"
+        if (q.contains("understand this sentence") || q.contains("explain this sentence")) return "__KINDLE__"
+        if (q.contains("open camera") || q.contains("what is this product")) {
+            launchTouchlessCameraVision(transcript, locale)
+            return "Opening camera..."
+        }
+        return null
+    }
 }

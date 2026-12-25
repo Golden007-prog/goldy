@@ -50,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -143,6 +144,13 @@ fun GoldenSankalpApp(
     var showLangSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
 
+    LaunchedEffect(statusNote) {
+        if (statusNote != null && !isRecordingMic) {
+            kotlinx.coroutines.delay(4500L)
+            statusNote = null
+        }
+    }
+
     val destinations = remember {
         listOf(
             DockDestination("goldy", "Goldy", Icons.Rounded.AutoAwesome),
@@ -228,15 +236,74 @@ fun GoldenSankalpApp(
 
     fun toggleMicVoice() {
         if (!isRecordingMic) {
-            bridge.requestMicAndCameraPermissions()
-            isRecordingMic = bridge.startMicRecording()
-            if (!isRecordingMic) {
-                sendQueryToGoldy("Give me one calm, useful tip for today based on my goals.")
+            bridge.stopAudio()
+            val started = bridge.startMicRecording()
+            if (started) {
+                isRecordingMic = true
+                playingAudio = false
+                statusNote = "Listening... Speak now, then tap mic again."
+            } else {
+                bridge.requestMicAndCameraPermissions()
+                statusNote = "Allow Microphone permission, then tap mic to speak."
             }
         } else {
             isRecordingMic = false
+            val wav = bridge.stopMicRecordingWav()
+            if (wav == null || wav.size < 2000) {
+                statusNote = "Too short — tap mic, speak clearly, then tap again."
+                return
+            }
+            isThinking = true
+            statusNote = "Understanding your voice..."
+            scope.launch {
+                val transcript = consumerRepo.transcribeVoiceWav(wav, selectedLang.code)
+                if (transcript.isBlank()) {
+                    isThinking = false
+                    statusNote = "Couldn't catch that clearly — tap mic and speak a little closer."
+                    return@launch
+                }
+                when (val local = bridge.executeLocalVoiceCommand(transcript, selectedLang.code)) {
+                    "__STOP__" -> {
+                        bridge.stopAllVoiceNow()
+                        playingAudio = false
+                        isThinking = false
+                        statusNote = "Stopped immediately."
+                    }
+                    "__KINDLE__" -> {
+                        val pageText = bridge.latestBackgroundScreenContext()
+                        val (meaning, words, audio) = consumerRepo.explainKindleSentence(transcript, pageText, selectedLang.code)
+                        val body = if (words.isNotBlank()) "$meaning\nKey words: $words" else meaning
+                        lastAssistantReply = AssistantChatResult(
+                            ok = true,
+                            replyText = body,
+                            nativeSpokenText = meaning,
+                            suggestedQuickAction = "Open Books",
+                            targetRoute = "life:books",
+                            audioBase64 = audio
+                        )
+                        audio?.let { bridge.playBase64Wav(it); playingAudio = true }
+                        isThinking = false
+                        activeTab = "goldy"
+                    }
+                    null -> {
+                        statusNote = "You said: \"$transcript\""
+                        activeTab = "goldy"
+                        sendQueryToGoldy(transcript)
+                    }
+                    else -> {
+                        isThinking = false
+                        statusNote = "Heard \"$transcript\" · $local"
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelMicVoice() {
+        if (isRecordingMic) {
+            isRecordingMic = false
             bridge.stopMicRecordingWav()
-            sendQueryToGoldy("I just spoke a quick voice check-in. Suggest my best next action today.")
+            statusNote = "Voice input cancelled."
         }
     }
 
@@ -401,12 +468,14 @@ fun GoldenSankalpApp(
                                         profile = userProfile,
                                         selectedLang = selectedLang,
                                         overlayActive = overlayActive,
-                                        isListening = isRecordingMic || isThinking,
+                                        isRecording = isRecordingMic,
+                                        isThinking = isThinking,
                                         isLightMode = lightBg,
                                         lastReply = lastAssistantReply,
                                         playingAudio = playingAudio,
                                         statusNote = statusNote,
                                         onOrbTap = { toggleMicVoice() },
+                                        onCancelMic = { cancelMicVoice() },
                                         onSubmitQuery = { sendQueryToGoldy(it) },
                                         onRoute = { routeFromTarget(it) },
                                         onToggleAudio = {
@@ -455,7 +524,7 @@ fun GoldenSankalpApp(
                             }
                         }
 
-                        // Floating Pill Dock + Detached Mic Wake FAB with smooth bottom fade scrim
+                        // Floating Feedback Banner + Pill Dock + Detached Mic Wake FAB with smooth bottom fade scrim
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -470,6 +539,26 @@ fun GoldenSankalpApp(
                                     )
                                 )
                         ) {
+                            if (statusNote != null && activeTab != "goldy") {
+                                Surface(
+                                    color = Color(0xF50C1426),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, GoldyTokens.AuraCyan.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                                        .fillMaxWidth()
+                                        .clickable { statusNote = null }
+                                ) {
+                                    Text(
+                                        text = statusNote.orEmpty(),
+                                        fontSize = 12.sp,
+                                        color = GoldyTokens.TextPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                    )
+                                }
+                            }
                             GoldyFloatingPillDock(
                                 destinations = destinations,
                                 activeId = activeTab,
@@ -589,12 +678,14 @@ private fun GoldyHomeTab(
     profile: UserOnboardingProfile,
     selectedLang: IndicLanguage,
     overlayActive: Boolean,
-    isListening: Boolean,
+    isRecording: Boolean,
+    isThinking: Boolean,
     isLightMode: Boolean,
     lastReply: AssistantChatResult?,
     playingAudio: Boolean,
     statusNote: String?,
     onOrbTap: () -> Unit,
+    onCancelMic: () -> Unit,
     onSubmitQuery: (String) -> Unit,
     onRoute: (String) -> Unit,
     onToggleAudio: () -> Unit
@@ -615,10 +706,14 @@ private fun GoldyHomeTab(
         GoldyLivingOrbHero(
             ringXp = mapOf("r01" to 72, "r02" to 64, "r03" to 80, "r04" to 68, "r05" to 74, "r06" to 86, "r07" to 58, "r08" to 62),
             streakDays = 1,
-            isListening = isListening,
+            isListening = isRecording || isThinking,
             isLightMode = isLightMode,
             onOrbTap = onOrbTap,
-            centerHeadline = if (isListening) "Listening" else "Ask Goldy",
+            centerHeadline = when {
+                isRecording -> "Listening"
+                isThinking -> "Thinking"
+                else -> "Ask Goldy"
+            },
             centerSubtitle = "${profile.roleAmbition.substringBefore(" /")} · ${selectedLang.nativeName}"
         )
 
@@ -662,13 +757,39 @@ private fun GoldyHomeTab(
         }
 
         // Assistant Spoken Reply Card
-        if (isListening) {
+        if (isRecording) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FourPetalThinkingSpinner(size = 20.dp, color = GoldyTokens.AuraCoral)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Listening... Tap mic or orb when done",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.AuraCoral
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Cancel",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = GoldyTokens.AuraCyan,
+                    modifier = Modifier.clickable { onCancelMic() }
+                )
+            }
+        } else if (isThinking) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 FourPetalThinkingSpinner(size = 22.dp)
                 Spacer(Modifier.width(10.dp))
                 Text("Thinking...", fontSize = 13.sp, color = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.AuraCyan)
             }
-        } else if (lastReply != null) {
+        } else if (statusNote != null) {
+            Text(statusNote, fontSize = 12.sp, color = if (isLightMode) GoldyTokens.PearlMuted else GoldyTokens.AuraGold, modifier = Modifier.padding(horizontal = 4.dp))
+        }
+        if (lastReply != null && !isRecording && !isThinking) {
             SmokedGlassCard(cornerRadius = 22.dp, borderBrush = GoldyTokens.AuraBrush) {
                 Text(lastReply.replyText, fontSize = 14.sp, lineHeight = 20.sp, color = GoldyTokens.TextPrimary)
                 if (lastReply.audioBase64 != null) {
@@ -678,8 +799,6 @@ private fun GoldyHomeTab(
                 Spacer(Modifier.height(8.dp))
                 SelectPill(lastReply.suggestedQuickAction, true, onClick = { onRoute(lastReply.targetRoute) })
             }
-        } else if (statusNote != null) {
-            Text(statusNote, fontSize = 12.sp, color = if (isLightMode) GoldyTokens.PearlMuted else GoldyTokens.AuraGold, modifier = Modifier.padding(horizontal = 4.dp))
         }
 
         // 4 Vertical Consumer Quick-Action Pill Capsules
