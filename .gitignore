@@ -1,0 +1,35 @@
+# Dependencies & build output
+node_modules/
+.pnpm-store/
+.turbo/
+dist/
+build/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Vercel local metadata
+.vercel/
+
+# Mobile signing keys, binaries & local SDK pointers
+*.jks
+*.keystore
+keystore/
+keystore.properties
+local.properties
+.gradle/
+**/build/
+**/*.apk
+**/*.aab
+**/*.ipa
+iosApp/GoldenSankalp.xcodeproj/
+iosApp/build/
+
+# OS / IDE / scratch
+.DS_Store
+Thumbs.db
+*.log
+scratch/

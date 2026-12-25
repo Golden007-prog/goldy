@@ -1,0 +1,9 @@
+{
+  "name": "goldensankalp-8x-kmp",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "test:kmp": "gradlew.bat :shared:testDebugUnitTest --no-daemon",
+    "build:android": "gradlew.bat :androidApp:assembleRelease --no-daemon"
+  }
+}

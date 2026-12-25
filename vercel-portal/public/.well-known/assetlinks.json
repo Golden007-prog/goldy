@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.goldenskaraoke.sankalp",
+      "sha256_cert_fingerprints": [
+        "AF:B4:AE:AC:2C:86:42:98:97:38:54:06:C9:FC:75:8A:CD:8B:44:E2:FC:6A:CE:A0:3A:32:1B:B8:2B:1B:90:0A"
+      ]
+    }
+  }
+]

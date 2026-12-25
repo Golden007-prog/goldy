@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>GoldenSankalp 8x</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIdentifier</key>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>GoldenSankalp</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>GoldenSankalp uses your microphone for vernacular Skydive voice commands, mispronunciation coaching, and Golden Karaoke fluency scoring.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>GoldenSankalp scans book pages, Indian meal macros, receipts, and medicine strips for your 8 daily resolution rings.</string>
+    <key>NSSupportsLiveActivities</key>
+    <true/>
+    <key>UILaunchScreen</key>
+    <dict/>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLName</key>
+            <string>in.goldenskaraoke.sankalp.ios</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>goldensankalp</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

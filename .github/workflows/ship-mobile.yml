@@ -1,0 +1,76 @@
+name: Build Android APK & iOS ARM64 IPA
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Run KMP Unit Tests & Assemble Release APK
+        env:
+          GCP_WEB_CLIENT_ID: ${{ secrets.GCP_WEB_CLIENT_ID }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:testDebugUnitTest :androidApp:assembleRelease --no-daemon
+          cp androidApp/build/outputs/apk/release/androidApp-release.apk GoldenSankalp8x-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GoldenSankalp8x-Android-APK
+          path: GoldenSankalp8x-Android.apk
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: GoldenSankalp8x-Android.apk
+
+  ios-ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build Shared Kotlin iOS ARM64 Framework
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-daemon
+      - name: Generate Xcode Project & Build ARM64 iOS IPA
+        run: |
+          cd iosApp
+          xcodegen generate
+          xcodebuild \
+            -project GoldenSankalp.xcodeproj \
+            -scheme GoldenSankalp \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/GoldenSankalp.app Payload/
+          zip -r ../GoldenSankalp8x-iOS-arm64.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GoldenSankalp8x-iOS-arm64-IPA
+          path: GoldenSankalp8x-iOS-arm64.ipa
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: GoldenSankalp8x-iOS-arm64.ipa

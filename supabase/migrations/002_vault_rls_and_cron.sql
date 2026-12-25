@@ -1,0 +1,5 @@
+-- GoldenSankalp 8x Migration 002 (applied to Supabase rxtwlaxkkmbhjfrldchi)
+-- Enables handle_new_google_user trigger, Supabase Vault BYOK RPC (save_byok_sarvam_key),
+-- atomic quota/key resolver (consume_quota_and_get_key), increment_ring_xp RPC,
+-- strict RLS across all 13 public tables, storage buckets (private-docs, public-reels),
+-- Realtime publications (daily_rings, beta_arena_evals, cowork_runs), and IST pg_cron schedule.

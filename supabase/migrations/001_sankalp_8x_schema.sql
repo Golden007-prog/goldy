@@ -1,0 +1,6 @@
+-- GoldenSankalp 8x Migration 001 (applied to Supabase rxtwlaxkkmbhjfrldchi)
+-- See supabase_mcp migration 001_sankalp_8x_schema for full applied DDL.
+-- Tables: auth_profiles, device_sessions, quota_controls, daily_rings,
+-- skydive_sessions, safety_audit_logs, pg_cron_voice_jobs, storage_media_reels,
+-- beta_arena_evals, pronunciation_deck, cowork_runs, edge_prompt_cache (UNLOGGED).
+-- Views: v_beta_arena_leaderboard, v_arena_summary.

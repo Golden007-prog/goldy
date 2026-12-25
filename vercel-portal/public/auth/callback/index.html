@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Opening GoldenSankalp 8x...</title>
+  <style>
+    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0B0F19; color:#F8FAFC; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px; }
+    .card { max-width:420px; width:100%; background:#111827; border:1px solid #1F2937; border-radius:8px; padding:24px; }
+    a { display:inline-block; margin-top:16px; background:#3186FF; color:#fff; text-decoration:none; padding:12px 20px; border-radius:8px; font-weight:600; }
+    p { color:#94A3B8; font-size:14px; line-height:1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 style="margin:0 0 8px;font-size:20px;">Returning to GoldenSankalp 8x</h1>
+    <p>Completing your Google Sign-In handoff into the native Android / iOS Kotlin app.</p>
+    <a id="openBtn" href="goldensankalp://auth/callback">Open Native App</a>
+  </div>
+  <script>
+    const target = "goldensankalp://auth/callback" + window.location.search + window.location.hash;
+    document.getElementById("openBtn").href = target;
+    window.location.replace(target);
+  </script>
+</body>
+</html>

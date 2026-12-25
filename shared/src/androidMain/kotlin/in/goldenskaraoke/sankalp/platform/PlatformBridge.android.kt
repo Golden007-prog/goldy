@@ -1,0 +1,233 @@
+package `in`.goldenskaraoke.sankalp.platform
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+interface AndroidNativeHost {
+    fun getContext(): Context
+    fun isOverlayServiceRunning(): Boolean
+    fun getAccessibilityScreenSummary(): String
+    fun isAccessibilityConnected(): Boolean
+    fun toggleOverlayService(active: Boolean, locale: String): Boolean
+    fun updateOverlayNotification(summary: String, closedRings: Int)
+    fun pushInkToOverlay(jsonOps: String)
+    fun requestMicAndCameraPermissions()
+    fun launchCameraCapture(onResult: (String?) -> Unit)
+}
+
+object AndroidBridgeHolder {
+    @Volatile
+    var host: AndroidNativeHost? = null
+
+    @Volatile
+    var onOAuthDeepLink: ((String) -> Unit)? = null
+}
+
+actual class PlatformBridge {
+    actual val platformName: String = "Android ${Build.VERSION.RELEASE} (Kotlin Native)"
+    actual val isAndroid: Boolean = true
+
+    private var recorder: AudioRecord? = null
+    private var recordingThread: Thread? = null
+    private var pcmBuffer = ByteArrayOutputStream()
+    @Volatile private var isRecording = false
+    private var mediaPlayer: MediaPlayer? = null
+
+    actual fun canDrawSystemOverlay(): Boolean {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return false
+        return Settings.canDrawOverlays(ctx)
+    }
+
+    actual fun isAccessibilityActive(): Boolean =
+        AndroidBridgeHolder.host?.isAccessibilityConnected() == true
+
+    actual fun isOverlayRunning(): Boolean =
+        AndroidBridgeHolder.host?.isOverlayServiceRunning() == true
+
+    actual fun requestOverlayPermission() {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${ctx.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }
+    }
+
+    actual fun requestAccessibilityPermission() {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        runCatching {
+            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }
+    }
+
+    actual fun requestBatteryOptimizationExemption() {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        runCatching {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
+                val intent = Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:${ctx.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(intent)
+            }
+        }
+    }
+
+    actual fun requestMicAndCameraPermissions() {
+        AndroidBridgeHolder.host?.requestMicAndCameraPermissions()
+    }
+
+    actual fun toggleSystemSkydiveOverlay(active: Boolean, locale: String): Boolean =
+        AndroidBridgeHolder.host?.toggleOverlayService(active, locale) ?: false
+
+    actual fun updateOverlayStatus(summary: String, closedRings: Int) {
+        AndroidBridgeHolder.host?.updateOverlayNotification(summary, closedRings)
+    }
+
+    actual fun pushOverlayInk(jsonOps: String) {
+        AndroidBridgeHolder.host?.pushInkToOverlay(jsonOps)
+    }
+
+    @Suppress("MissingPermission")
+    actual fun startMicRecording(): Boolean {
+        return runCatching {
+            val sampleRate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) return false
+            val rec = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf * 2
+            )
+            if (rec.state != AudioRecord.STATE_INITIALIZED) return false
+            pcmBuffer = ByteArrayOutputStream()
+            recorder = rec
+            isRecording = true
+            rec.startRecording()
+            recordingThread = Thread {
+                val buf = ByteArray(minBuf)
+                while (isRecording) {
+                    val read = rec.read(buf, 0, buf.size)
+                    if (read > 0) pcmBuffer.write(buf, 0, read)
+                }
+            }.also { it.start() }
+            true
+        }.getOrDefault(false)
+    }
+
+    actual fun stopMicRecordingWav(): ByteArray? {
+        isRecording = false
+        runCatching { recordingThread?.join(500) }
+        runCatching { recorder?.stop() }
+        runCatching { recorder?.release() }
+        recorder = null
+        val pcm = pcmBuffer.toByteArray()
+        if (pcm.isEmpty()) return null
+        return wrapPcmAsWav(pcm, sampleRate = 16000, channels = 1, bitsPerSample = 16)
+    }
+
+    private fun wrapPcmAsWav(pcm: ByteArray, sampleRate: Int, channels: Int, bitsPerSample: Int): ByteArray {
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray())
+        header.putInt(36 + pcm.size)
+        header.put("WAVE".toByteArray())
+        header.put("fmt ".toByteArray())
+        header.putInt(16)
+        header.putShort(1.toShort())
+        header.putShort(channels.toShort())
+        header.putInt(sampleRate)
+        header.putInt(byteRate)
+        header.putShort((channels * bitsPerSample / 8).toShort())
+        header.putShort(bitsPerSample.toShort())
+        header.put("data".toByteArray())
+        header.putInt(pcm.size)
+        return header.array() + pcm
+    }
+
+    actual fun playBase64Wav(base64Wav: String) {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        runCatching {
+            stopAudio()
+            val bytes = Base64.decode(base64Wav, Base64.DEFAULT)
+            val tmp = File(ctx.cacheDir, "bulbul_tts.wav")
+            FileOutputStream(tmp).use { it.write(bytes) }
+            mediaPlayer = MediaPlayer().apply {
+                setDataSource(tmp.absolutePath)
+                setOnPreparedListener { it.start() }
+                setOnCompletionListener {
+                    it.release()
+                    if (mediaPlayer === it) mediaPlayer = null
+                }
+                prepareAsync()
+            }
+        }
+    }
+
+    actual fun stopAudio() {
+        runCatching {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
+    }
+
+    actual fun captureCameraJpegDataUri(onResult: (String?) -> Unit) {
+        val host = AndroidBridgeHolder.host
+        if (host == null) {
+            onResult(null)
+            return
+        }
+        host.launchCameraCapture(onResult)
+    }
+
+    actual fun openExternalUrl(url: String) {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }
+    }
+
+    actual fun shareText(text: String) {
+        val ctx = AndroidBridgeHolder.host?.getContext() ?: return
+        runCatching {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            val chooser = Intent.createChooser(send, "Share via GoldenSankalp 8x")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(chooser)
+        }
+    }
+
+    actual fun latestBackgroundScreenContext(): String =
+        AndroidBridgeHolder.host?.getAccessibilityScreenSummary() ?: ""
+}

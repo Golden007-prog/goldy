@@ -1,0 +1,11 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "TEAMID.in.goldenskaraoke.sankalp.ios",
+        "paths": ["/auth/callback*", "/u/*"]
+      }
+    ]
+  }
+}
