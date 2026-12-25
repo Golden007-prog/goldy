@@ -88,7 +88,16 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         super.onPause()
     }
 
-    private fun ensureHandsFreeListenerActive(locale: String) {
+    private fun readSavedVoiceLocale(): Pair<String, Boolean> {
+        val prefs = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
+        val loc = prefs.getString("active_voice_locale", "en-IN").orEmpty().ifBlank { "en-IN" }
+        val strict = prefs.getString("voice_strict_lang", "true") != "false"
+        return loc to strict
+    }
+
+    private fun ensureHandsFreeListenerActive(defaultLocale: String) {
+        val (savedLocale, strictLang) = readSavedVoiceLocale()
+        val locale = savedLocale.ifBlank { defaultLocale }
         val wantsListen = isTouchlessAlwaysListening()
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (!wantsListen || !hasMic) {
@@ -100,7 +109,7 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
             if (!SkydiveOverlayService.isRunning) {
                 runCatching { toggleOverlayService(true, locale) }
             } else {
-                SkydiveOverlayService.instance?.ensureListeningIfArmed(locale)
+                SkydiveOverlayService.instance?.ensureListeningIfArmed(locale, strictLang)
             }
         } else if (!SkydiveOverlayService.isRunning) {
             if (fallbackVoiceEngine == null) {
@@ -114,11 +123,13 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
                         }
                     },
                     onEmergencyStop = { AndroidAudioCoordinator.stopAllVoiceNow() },
-                    onWakeListening = { AndroidAudioCoordinator.speakQuickLocal("Yes, I'm listening.") },
+                    onPauseSpeechOnly = { GoldyClonedCallAutopilot.onUserStartTalking(this) },
+                    onWakeListening = {
+                        AndroidAudioCoordinator.lastActionSummary = "Listening for your command..."
+                    },
                     onDictationText = { spoken ->
                         val res = PhoneVoiceController.executeDictatedPayload(this, spoken)
                         AndroidAudioCoordinator.lastActionSummary = res
-                        AndroidAudioCoordinator.speakQuickLocal("Typed it.")
                     }
                 )
             }
@@ -126,7 +137,8 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
             AndroidAudioCoordinator.onResumeBackgroundVoice = { fallbackVoiceEngine?.resumeIfActive() }
             AndroidAudioCoordinator.onEmergencyStopAll = { fallbackVoiceEngine?.stop() }
             AndroidAudioCoordinator.onArmDictationWindow = { ms -> fallbackVoiceEngine?.armDictationWindow(ms) }
-            fallbackVoiceEngine?.start(locale)
+            AndroidAudioCoordinator.onUpdateVoiceLocale = { loc, st -> fallbackVoiceEngine?.updateLocale(loc, st) }
+            fallbackVoiceEngine?.start(locale, strictLang)
         }
     }
 
@@ -168,7 +180,12 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     override fun toggleOverlayService(active: Boolean, locale: String): Boolean {
         val intent = Intent(this, SkydiveOverlayService::class.java)
         return if (active) {
-            intent.putExtra(SkydiveOverlayService.EXTRA_LOCALE, locale)
+            // Re-arm Always Listen whenever user explicitly turns Hands-Free Screen Mode ON
+            getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+                .putBoolean("always_listen_v43", true)
+                .apply()
+            val (savedLoc, _) = readSavedVoiceLocale()
+            intent.putExtra(SkydiveOverlayService.EXTRA_LOCALE, savedLoc.ifBlank { locale })
             ContextCompat.startForegroundService(this, intent)
             true
         } else {
@@ -297,23 +314,26 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     override fun setTouchlessAlwaysListening(enabled: Boolean, locale: String) {
         getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+            .putBoolean("always_listen_v43", enabled)
             .putBoolean("always_listen_v42", enabled)
             .putBoolean("always_listen_v41", enabled)
             .putBoolean("always_listen", enabled)
             .apply()
+        val (savedLoc, strict) = readSavedVoiceLocale()
+        val effectiveLoc = locale.ifBlank { savedLoc }
         if (enabled && !SkydiveOverlayService.isRunning && Settings.canDrawOverlays(this)) {
             fallbackVoiceEngine?.stop()
-            toggleOverlayService(true, locale)
+            toggleOverlayService(true, effectiveLoc)
         } else if (enabled && !SkydiveOverlayService.isRunning) {
-            ensureHandsFreeListenerActive(locale)
+            ensureHandsFreeListenerActive(effectiveLoc)
         } else if (!enabled) {
             fallbackVoiceEngine?.stop()
         }
-        SkydiveOverlayService.instance?.setAlwaysListeningEnabled(enabled, locale)
+        SkydiveOverlayService.instance?.setAlwaysListeningEnabled(enabled, effectiveLoc, strict)
     }
 
     override fun isTouchlessAlwaysListening(): Boolean =
-        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen_v42", true)
+        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen_v43", true)
 
     override fun openAppInfoSettings() {
         runCatching {
@@ -361,6 +381,14 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         val heard = AndroidAudioCoordinator.lastHeardTranscript.replace("\n", " ").take(120)
         val act = AndroidAudioCoordinator.lastActionSummary.replace("\n", " ").take(140)
         return "$running\n$heard\n$act"
+    }
+
+    override fun getOwnerReferenceWavBase64(): String =
+        VoiceIdentityVerifier.getReferenceWavBase64(this)
+
+    override fun setActiveVoiceLocale(locale: String, strictLanguage: Boolean) {
+        fallbackVoiceEngine?.updateLocale(locale, strictLanguage)
+        SkydiveOverlayService.instance?.updateVoiceLocale(locale, strictLanguage)
     }
 
     override fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String) {

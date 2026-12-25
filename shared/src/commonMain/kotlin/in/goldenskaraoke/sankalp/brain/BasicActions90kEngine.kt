@@ -28,9 +28,10 @@ object WakeWordMatcher {
         "hey goldie", "hi goldie", "hello goldie", "ok goldie", "okay goldie",
         "hey goldi", "hi goldi", "ok goldi", "okay goldi",
         "hey goldee", "hey goaldy", "hey gouldy", "hey coldy", "hey coldie", "hey godi", "hey gold e", "hey gold", "ok gold", "okay gold",
+        "he goldy", "a goldy", "eh goldy", "hey goody", "hey goli", "hey goldilocks",
         "goldy", "goldie", "goldi", "goldee", "goaldy", "gouldy", "coldy", "coldie", "godi", "gold e",
-        "हे गोल्डी", "हाय गोल्डी", "ओके गोल्डी", "सुनो गोल्डी", "गोल्डी", "गोल्दि", "गोलडी", "गोल्ड़ी",
-        "হে গোল্ডি", "হাই গোল্ডি", "গোল্ডি", "গল্ডি", "গোল্ডী",
+        "हे गोल्डी", "हाय गोल्डी", "ओके गोल्डी", "अरे गोल्डी", "ए गोल्डी", "सुनो गोल्डी", "गोल्डी", "गोल्दि", "गोलडी", "गोल्ड़ी",
+        "হে গোল্ডি", "হাই গোল্ডি", "হ্যালো গোল্ডি", "এই গোল্ডি", "এ গোল্ডি", "গোল্ডি", "গল্ডি", "গোল্ডী",
         "ஹே கோல்டி", "கோல்டி",
         "హే గోల్డీ", "గోల్డీ",
         "ಹೇ ಗೋಲ್ಡಿ", "ಗೋಲ್ಡಿ",
@@ -117,6 +118,11 @@ object BasicActions90kEngine {
         "goldy stop", "stop goldy", "goldie stop", "stop goldie", "goldi stop",
         "goldy ruk", "ruko goldy", "stop listening", "shut up goldy", "cancel goldy",
         "गोल्डी रुको", "गोल्डी बंद", "গোল্ডি থামো"
+    )
+
+    private val STOP_LISTENING_PHRASES = listOf(
+        "stop listening", "turn off always listen", "disable always listen",
+        "band karo listening", "listening band karo", "goldy turn off mic"
     )
 
     private val SENSITIVE_TAP_RE = Regex(
@@ -258,6 +264,11 @@ object BasicActions90kEngine {
         return STOP_PHRASES.any { q.contains(it) } || q == "stop" || q == "ruko" || q == "bas"
     }
 
+    fun isStopListeningCompletely(transcript: String): Boolean {
+        val q = transcript.lowercase().trim()
+        return STOP_LISTENING_PHRASES.any { q.contains(it) }
+    }
+
     fun isSensitiveTapLabel(label: String): Boolean = SENSITIVE_TAP_RE.containsMatchIn(label)
 
     fun cleanPoliteWrappers(raw: String): String {
@@ -269,6 +280,8 @@ object BasicActions90kEngine {
             .trim()
 
         val prefixes = listOf(
+            "yes i'm listening ", "yes i am listening ", "yes ", "okay ", "ok ",
+            "haan ", "achha ", "accha ", "so ", "now ", "hey ",
             "can you please ", "could you please ", "would you please ", "will you please ",
             "can you just ", "could you just ", "can you ", "could you ", "would you ", "will you ",
             "please ", "kindly ", "just ", "help me to ", "help me ", "i want you to ", "i want to ",

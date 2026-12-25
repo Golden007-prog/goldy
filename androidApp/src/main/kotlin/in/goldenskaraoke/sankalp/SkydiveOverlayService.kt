@@ -189,15 +189,15 @@ class SkydiveOverlayService : Service() {
                 context = this,
                 onCommand = { handleTouchlessVoiceCommand(it) },
                 onEmergencyStop = { handleVoiceEmergencyStop(turnOffAlwaysListen = true) },
+                onPauseSpeechOnly = { handleVoiceEmergencyStop(turnOffAlwaysListen = false) },
                 onWakeListening = {
-                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal("Yes, I'm listening.")
+                    // Never speak TTS on bare wake — ACK chime already guards echo!
                     showAmbientCapsule("Listening...", "Speak your command now.", "listening")
                 },
                 onDictationText = { spoken ->
                     val res = PhoneVoiceController.executeDictatedPayload(this, spoken)
                     `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary = res
                     showAmbientCapsule("Typed for You", res, "ripple")
-                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal("Typed it.")
                 }
             )
         }
@@ -213,11 +213,18 @@ class SkydiveOverlayService : Service() {
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onArmDictationWindow = { ms ->
             voiceEngine?.armDictationWindow(ms)
         }
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onUpdateVoiceLocale = { loc, strict ->
+            updateVoiceLocale(loc, strict)
+        }
         GoldyClonedCallAutopilot.loadConfig(this)
+        val v3Prefs = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
+        val savedLocale = v3Prefs.getString("active_voice_locale", locale).orEmpty().ifBlank { locale }
+        val strictLang = v3Prefs.getString("voice_strict_lang", "true") != "false"
+        locale = savedLocale
         val shouldListen = getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
-            .getBoolean("always_listen_v42", true)
+            .getBoolean("always_listen_v43", true)
         if (shouldListen) {
-            voiceEngine?.start(locale)
+            voiceEngine?.start(savedLocale, strictLang)
         } else {
             voiceEngine?.stop()
         }
@@ -720,21 +727,36 @@ class SkydiveOverlayService : Service() {
             callTakeoverVisible = false
             if (turnOffAlwaysListen) {
                 getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+                    .putBoolean("always_listen_v43", false)
                     .putBoolean("always_listen_v42", false)
                     .putBoolean("always_listen_v41", false)
                     .putBoolean("always_listen", false)
                     .apply()
                 voiceEngine?.stop()
+                bridge.stopAudio()
+                GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService)
+                showAmbientCapsule("Goldy Stopped", "All listening and voice replies paused.", "idle")
+            } else {
+                `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.pauseActiveSpeechOnly()
+                GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService)
+                showAmbientCapsule("Paused Speaking", "Still listening for 'Hey Goldy' anytime.", "idle")
             }
-            bridge.stopAudio()
-            GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService)
-            showAmbientCapsule("Goldy Stopped", "All listening and voice replies paused.", "idle")
         }
     }
 
     private fun handleTouchlessVoiceCommand(rawText: String) {
+        val v3Prefs = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
+        val selectedVoiceId = v3Prefs.getString("selected_voice_id", "").orEmpty()
+        val selectedVoiceModel = v3Prefs.getString("selected_voice_model", "").orEmpty()
+        val clonedVoiceId = v3Prefs.getString("cloned_voice_id", "").orEmpty()
+        val voicePace = v3Prefs.getString("voice_pace", "1.0")?.toFloatOrNull() ?: 1.0f
+        val dialectLabel = v3Prefs.getString("selected_dialect_label", locale).orEmpty()
+        val refAudio = if (selectedVoiceId == "cloned_owner" && !clonedVoiceId.startsWith("svc-")) {
+            VoiceIdentityVerifier.getReferenceWavBase64(this)
+        } else ""
+
         when (val out = PhoneVoiceController.executeLocalOrRoute(this, rawText)) {
-            is PhoneVoiceController.CommandOutcome.EmergencyStop -> handleVoiceEmergencyStop()
+            is PhoneVoiceController.CommandOutcome.EmergencyStop -> handleVoiceEmergencyStop(turnOffAlwaysListen = false)
             is PhoneVoiceController.CommandOutcome.ArmDictationMode -> {
                 voiceEngine?.armDictationWindow(15_000L)
                 `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal("Go ahead, I will type what you say.")
@@ -774,6 +796,11 @@ class SkydiveOverlayService : Service() {
                                 put("spokenUtterance", kotlinx.serialization.json.JsonPrimitive(out.spokenSentence))
                                 put("viewportParagraph", kotlinx.serialization.json.JsonPrimitive(pageText.take(2000)))
                                 put("locale", kotlinx.serialization.json.JsonPrimitive(locale))
+                                if (selectedVoiceId.isNotBlank()) put("speakerId", kotlinx.serialization.json.JsonPrimitive(selectedVoiceId))
+                                if (selectedVoiceModel.isNotBlank()) put("ttsModel", kotlinx.serialization.json.JsonPrimitive(selectedVoiceModel))
+                                if (clonedVoiceId.isNotBlank()) put("voiceId", kotlinx.serialization.json.JsonPrimitive(clonedVoiceId))
+                                if (refAudio.isNotBlank()) put("refAudioBase64", kotlinx.serialization.json.JsonPrimitive(refAudio))
+                                put("pace", kotlinx.serialization.json.JsonPrimitive(voicePace.toDouble()))
                             }.toString()
                             conn.outputStream.use { it.write(body.toByteArray()) }
                             val raw = conn.inputStream.bufferedReader().readText()
@@ -809,7 +836,13 @@ class SkydiveOverlayService : Service() {
                                 put("userQuery", kotlinx.serialization.json.JsonPrimitive(out.query))
                                 put("screenText", kotlinx.serialization.json.JsonPrimitive(screen))
                                 put("locale", kotlinx.serialization.json.JsonPrimitive(locale))
+                                put("dialectLabel", kotlinx.serialization.json.JsonPrimitive(dialectLabel))
                                 put("wantTts", kotlinx.serialization.json.JsonPrimitive(true))
+                                if (selectedVoiceId.isNotBlank()) put("speakerId", kotlinx.serialization.json.JsonPrimitive(selectedVoiceId))
+                                if (selectedVoiceModel.isNotBlank()) put("ttsModel", kotlinx.serialization.json.JsonPrimitive(selectedVoiceModel))
+                                if (clonedVoiceId.isNotBlank()) put("voiceId", kotlinx.serialization.json.JsonPrimitive(clonedVoiceId))
+                                if (refAudio.isNotBlank()) put("refAudioBase64", kotlinx.serialization.json.JsonPrimitive(refAudio))
+                                put("pace", kotlinx.serialization.json.JsonPrimitive(voicePace.toDouble()))
                             }.toString()
                             conn.outputStream.use { it.write(body.toByteArray()) }
                             val raw = conn.inputStream.bufferedReader().readText()
@@ -835,26 +868,32 @@ class SkydiveOverlayService : Service() {
         if (pause) voiceEngine?.pauseTemporarily() else voiceEngine?.resumeIfActive()
     }
 
-    fun setAlwaysListeningEnabled(enabled: Boolean, newLocale: String) {
+    fun setAlwaysListeningEnabled(enabled: Boolean, newLocale: String, strict: Boolean = true) {
         locale = newLocale.ifBlank { locale }
         getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+            .putBoolean("always_listen_v43", enabled)
             .putBoolean("always_listen_v42", enabled)
             .putBoolean("always_listen_v41", enabled)
             .putBoolean("always_listen", enabled)
             .apply()
-        if (enabled) voiceEngine?.start(locale) else voiceEngine?.stop()
+        if (enabled) voiceEngine?.start(locale, strict) else voiceEngine?.stop()
+    }
+
+    fun updateVoiceLocale(newLocale: String, strict: Boolean) {
+        locale = newLocale.ifBlank { locale }
+        voiceEngine?.updateLocale(locale, strict)
     }
 
     fun armDictationWindow(durationMs: Long = 15_000L) {
         voiceEngine?.armDictationWindow(durationMs)
     }
 
-    fun ensureListeningIfArmed(newLocale: String) {
+    fun ensureListeningIfArmed(newLocale: String, strict: Boolean = true) {
         locale = newLocale.ifBlank { locale }
         val shouldListen = getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
-            .getBoolean("always_listen_v42", true)
+            .getBoolean("always_listen_v43", true)
         if (shouldListen && !`in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.isManualRecording) {
-            voiceEngine?.start(locale)
+            voiceEngine?.start(locale, strict)
         }
     }
 
@@ -908,6 +947,7 @@ class SkydiveOverlayService : Service() {
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onResumeBackgroundVoice = null
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onEmergencyStopAll = null
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onArmDictationWindow = null
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onUpdateVoiceLocale = null
         voiceEngine?.stop()
         voiceEngine = null
         serviceScope.cancel()

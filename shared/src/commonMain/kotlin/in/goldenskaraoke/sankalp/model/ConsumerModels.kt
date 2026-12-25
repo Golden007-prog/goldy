@@ -22,6 +22,16 @@ data class UserOnboardingProfile(
 )
 
 @Serializable
+data class VoiceCloneCreateResult(
+    val ok: Boolean = false,
+    val voiceId: String = "",
+    val previewAudioBase64: String? = null,
+    val usedClonedVoice: Boolean = false,
+    val useRefFallback: Boolean = false,
+    val note: String = ""
+)
+
+@Serializable
 data class AuthSessionResult(
     val ok: Boolean = false,
     val access_token: String = "",

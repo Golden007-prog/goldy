@@ -48,7 +48,7 @@ class SankalpAccessibilityService : AccessibilityService() {
 
         // Auto-start hands-free overlay service when user has Always Listen armed (default true in v4.1.0)
         val wantsListen = getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE)
-            .getBoolean("always_listen_v42", true)
+            .getBoolean("always_listen_v43", true)
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (wantsListen && hasMic && Settings.canDrawOverlays(this) && !SkydiveOverlayService.isRunning) {
             runCatching {

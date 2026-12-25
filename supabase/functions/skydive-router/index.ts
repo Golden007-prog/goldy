@@ -87,9 +87,20 @@ function safeParseJsonObject(raw: string): Record<string, unknown> {
   }
 }
 
-async function callBulbulTts(apiKey: string, text: string, locale: string): Promise<{ audioBase64: string | null; requestId: string | null }> {
-  const mapping = BULBUL_SPEAKER_BY_LANG[locale] || BULBUL_SPEAKER_BY_LANG["hi-IN"];
+async function callBulbulTts(
+  apiKey: string,
+  text: string,
+  locale: string,
+  speakerId?: string | null,
+  ttsModel?: string | null,
+  pace?: number | null
+): Promise<{ audioBase64: string | null; requestId: string | null }> {
+  const baseLoc = locale.replace(/^or-IN/i, "od-IN");
+  const mapping = BULBUL_SPEAKER_BY_LANG[baseLoc] || BULBUL_SPEAKER_BY_LANG["en-IN"];
   const truncated = text.slice(0, 500);
+  const chosenModel = ttsModel === "bulbul:v3" ? "bulbul:v3" : "bulbul:v4-flash";
+  const chosenSpeaker = speakerId && speakerId !== "cloned_owner" ? speakerId : mapping.speaker;
+  const safePace = typeof pace === "number" && pace >= 0.5 && pace <= 2.0 ? pace : 1.0;
   try {
     const r = await fetch("https://api.sarvam.ai/text-to-speech", {
       method: "POST",
@@ -97,8 +108,9 @@ async function callBulbulTts(apiKey: string, text: string, locale: string): Prom
       body: JSON.stringify({
         text: truncated,
         language_code: mapping.lang,
-        model: "bulbul:v4-flash",
-        speaker: mapping.speaker,
+        model: chosenModel,
+        speaker: chosenSpeaker,
+        pace: safePace,
         enable_preprocessing: true,
       }),
     });
@@ -115,6 +127,7 @@ async function callBulbulTts(apiKey: string, text: string, locale: string): Prom
         language_code: mapping.lang,
         model: "bulbul:v3",
         speaker: "shubh",
+        pace: safePace,
         enable_preprocessing: true,
       }),
     });
@@ -124,6 +137,63 @@ async function callBulbulTts(apiKey: string, text: string, locale: string): Prom
   } catch {
     return { audioBase64: null, requestId: null };
   }
+}
+
+async function synthesizeReplyVoice(
+  apiKey: string,
+  text: string,
+  locale: string,
+  opts: { voiceId?: string | null; refAudioBase64?: string | null; speakerId?: string | null; ttsModel?: string | null; pace?: number | null; forceClone?: boolean }
+): Promise<{ audioBase64: string | null; usedClonedVoice: boolean }> {
+  const CLONE_LANGS = new Set(["as-IN","bn-IN","en-IN","gu-IN","hi-IN","kn-IN","ml-IN","mr-IN","od-IN","pa-IN","ta-IN","te-IN"]);
+  const baseLoc = locale.replace(/^or-IN/i, "od-IN");
+  const wantClone = Boolean(opts.forceClone || opts.speakerId === "cloned_owner");
+  const hasVoice = Boolean(opts.voiceId && opts.voiceId.length > 3 && opts.voiceId !== "adhoc_ref_audio");
+  const hasRef = Boolean(opts.refAudioBase64 && opts.refAudioBase64.length > 200);
+  const safePace = typeof opts.pace === "number" && opts.pace >= 0.5 && opts.pace <= 2.0 ? opts.pace : 1.0;
+
+  if (wantClone && (hasVoice || hasRef)) {
+    const attempt = async (useVoiceId: boolean) => {
+      const fd = new FormData();
+      if (useVoiceId && opts.voiceId) {
+        fd.append("voice_id", String(opts.voiceId));
+      } else if (opts.refAudioBase64) {
+        const clean = String(opts.refAudioBase64).includes(",") ? String(opts.refAudioBase64).split(",")[1] : String(opts.refAudioBase64);
+        const bin = atob(clean.replace(/\s+/g, ""));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        fd.append("ref_audio", new Blob([bytes], { type: "audio/wav" }), "owner_ref.wav");
+        fd.append("remove_background_noise", "true");
+        fd.append("enable_vad", "true");
+      } else {
+        return null;
+      }
+      fd.append("text", text.slice(0, 800));
+      if (CLONE_LANGS.has(baseLoc)) fd.append("language_code", baseLoc);
+      fd.append("pace", String(safePace));
+      fd.append("output_audio_codec", "wav");
+      const cr = await fetch("https://api.sarvam.ai/voices/clone", {
+        method: "POST",
+        headers: { "api-subscription-key": apiKey },
+        body: fd,
+      });
+      if (!cr.ok) return null;
+      const cj = await cr.json();
+      return cj.audio_b64 ?? cj.data?.audio_b64 ?? null;
+    };
+    try {
+      if (hasVoice) {
+        const b1 = await attempt(true);
+        if (b1) return { audioBase64: b1, usedClonedVoice: true };
+      }
+      if (hasRef) {
+        const b2 = await attempt(false);
+        if (b2) return { audioBase64: b2, usedClonedVoice: true };
+      }
+    } catch { /* fallback below */ }
+  }
+  const fb = await callBulbulTts(apiKey, text, baseLoc, opts.speakerId, opts.ttsModel, safePace);
+  return { audioBase64: fb.audioBase64, usedClonedVoice: false };
 }
 
 Deno.serve(async (req: Request) => {
@@ -743,48 +813,22 @@ Return strict JSON ONLY:
       const spokenToCaller = String(
         parsed.spoken_to_caller || (speakerLocale === "en-IN"
           ? `Hey ${callerName}, just give me a minute — I am coming on the line.`
+          : speakerLocale === "bn-IN"
+          ? `হ্যালো ${callerName}, আমাকে শুধু এক মিনিট সময় দিন — আমি এখনই ফোনটা ধরছি।`
           : `नमस्ते ${callerName}, बस एक मिनट रुकिए, मैं अभी बात कर रहा हूँ।`)
       );
 
-      // Synthesize using Sarvam Content Studio Cloned Voice (with Bulbul fallback)
-      const CLONE_LANGS = new Set(["as-IN","bn-IN","en-IN","gu-IN","hi-IN","kn-IN","ml-IN","mr-IN","od-IN","pa-IN","ta-IN","te-IN"]);
-      let audioBase64: string | null = null;
-      let usedClonedVoice = false;
-      const hasVoice = Boolean(voiceId && voiceId.startsWith("svc-"));
-      const hasRef = Boolean(refAudioBase64 && refAudioBase64.length > 200);
-      if (hasVoice || hasRef) {
-        try {
-          const fd = new FormData();
-          if (hasVoice) {
-            fd.append("voice_id", String(voiceId));
-          } else {
-            const clean = String(refAudioBase64).includes(",") ? String(refAudioBase64).split(",")[1] : String(refAudioBase64);
-            const bin = atob(clean.replace(/\s+/g, ""));
-            const bytes = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-            fd.append("ref_audio", new Blob([bytes], { type: "audio/wav" }), "owner_ref.wav");
-          }
-          fd.append("text", spokenToCaller.slice(0, 800));
-          fd.append("language_code", CLONE_LANGS.has(speakerLocale) ? speakerLocale : "hi-IN");
-          fd.append("output_audio_codec", "wav");
-          const cr = await fetch("https://api.sarvam.ai/voices/clone", {
-            method: "POST",
-            headers: { "api-subscription-key": sarvamKey },
-            body: fd,
-          });
-          if (cr.ok) {
-            const cj = await cr.json();
-            audioBase64 = cj.audio_b64 ?? cj.data?.audio_b64 ?? null;
-            if (audioBase64) usedClonedVoice = true;
-          }
-        } catch {
-          // Fallback to Bulbul
-        }
-      }
-      if (!audioBase64) {
-        const tts = await callBulbulTts(sarvamKey, spokenToCaller, speakerLocale);
-        audioBase64 = tts.audioBase64;
-      }
+      // Synthesize using Sarvam Content Studio Cloned Voice (with ref fallback & studio persona support)
+      const voiceRes = await synthesizeReplyVoice(sarvamKey, spokenToCaller, speakerLocale, {
+        voiceId,
+        refAudioBase64,
+        speakerId: body.speakerId ? String(body.speakerId) : "cloned_owner",
+        ttsModel: body.ttsModel ? String(body.ttsModel) : null,
+        pace: typeof body.pace === "number" ? body.pace : 1.0,
+        forceClone: !body.speakerId || body.speakerId === "cloned_owner",
+      });
+      const audioBase64 = voiceRes.audioBase64;
+      const usedClonedVoice = voiceRes.usedClonedVoice;
 
       return Response.json({
         ok: true,
@@ -834,7 +878,13 @@ Return strict JSON ONLY:
       const llmJson = llmRes.ok ? await llmRes.json() : {};
       const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
       const spokenExplanation = String(parsed.spoken_explanation || parsed.simple_meaning_native || "I could not catch the sentence clearly. Try reading it once more.");
-      const tts = await callBulbulTts(sarvamKey, spokenExplanation, locale);
+      const tts = await synthesizeReplyVoice(sarvamKey, spokenExplanation, locale, {
+        voiceId: body.voiceId ? String(body.voiceId) : null,
+        refAudioBase64: body.refAudioBase64 ? String(body.refAudioBase64) : null,
+        speakerId: body.speakerId ? String(body.speakerId) : null,
+        ttsModel: body.ttsModel ? String(body.ttsModel) : null,
+        pace: typeof body.pace === "number" ? body.pace : 1.0,
+      });
       return Response.json({
         ok: true,
         matchedSentence: String(parsed.matched_sentence || spokenUtterance),
@@ -852,6 +902,7 @@ Return strict JSON ONLY:
       const profileContext = scrubPii(String(body.profileContext || "")).slice(0, 1500);
       const screenText = scrubPii(String(body.screenText || "")).slice(0, 4000);
       const locale = String(body.locale || "en-IN");
+      const dialectLabel = scrubPii(String(body.dialectLabel || locale)).slice(0, 60);
       const wantTts = body.wantTts !== false;
       const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
       if (!sarvamKey) return Response.json({ ok: false, error: "Voice service temporarily unavailable" }, { status: 503, headers: CORS });
@@ -906,7 +957,7 @@ Return strict JSON ONLY:
             },
             {
               role: "user",
-              content: `Profile:\n${profileContext}\n\nVisible screen (if any):\n${screenText}\n\nUser asks: ${userQuery}`,
+              content: `Preferred language / dialect: ${dialectLabel}\nProfile:\n${profileContext}\n\nVisible screen (if any):\n${screenText}\n\nUser asks: ${userQuery}`,
             },
           ],
         }),
@@ -916,7 +967,15 @@ Return strict JSON ONLY:
       const replyText = String(parsed.reply_text || "I am right here with you. Let's take one easy next step together.");
       const nativeSpokenText = String(parsed.native_spoken_text || replyText.slice(0, 180));
       const suggestedQuickAction = String(parsed.suggested_quick_action || "Continue");
-      const tts = wantTts ? await callBulbulTts(sarvamKey, nativeSpokenText, locale) : { audioBase64: null };
+      const tts = wantTts
+        ? await synthesizeReplyVoice(sarvamKey, nativeSpokenText, locale, {
+            voiceId: body.voiceId ? String(body.voiceId) : null,
+            refAudioBase64: body.refAudioBase64 ? String(body.refAudioBase64) : null,
+            speakerId: body.speakerId ? String(body.speakerId) : null,
+            ttsModel: body.ttsModel ? String(body.ttsModel) : null,
+            pace: typeof body.pace === "number" ? body.pace : 1.0,
+          })
+        : { audioBase64: null, usedClonedVoice: false };
 
       return Response.json({
         ok: true,

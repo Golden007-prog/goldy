@@ -1,12 +1,32 @@
-# Goldy v4.1.0 — Fully Touchless Voice-Controlled AI Companion (`Golden007-prog/goldy`)
+# Goldy v4.2.0 — Fully Touchless Voice-Controlled AI Companion (`Golden007-prog/goldy`)
 
 **Native Kotlin Multiplatform Mobile Application for Android & iOS** — A zero-cycling, fully touchless Gemini / Bixby + Skydive personal AI companion named **`Goldy`**, built for everyday life **and** accessibility users (hands-busy cooking/driving, elders, blind/low-vision, motor/tremor, one-handed, ADHD/fatigue). Powered by **Supabase Auth + Postgres (`rxtwlaxkkmbhjfrldchi`)**, **GCP Google Sign-In (`goldy-518810`)**, and **all 11 Sarvam AI products** operating invisibly across **22 scheduled Indian languages + `en-IN`**.
 
 > **Pure Native Mobile App (Android Kotlin APK + iOS KMP/Swift ARM64 IPA)** — not a webapp. `https://goldenskaraoke.in` strictly serves the mobile installer card, App Links (`assetlinks.json`), iOS Universal Links (`apple-app-site-association`), OAuth deep-link bounce (`goldensankalp://auth/callback`), and dynamic OpenGraph share cards (`/api/og`).
 
 ## Download & Install
-- **Latest Native Releases (v4.1.0 APK + iOS IPA):** [github.com/Golden007-prog/goldy/releases/latest](https://github.com/Golden007-prog/goldy/releases/latest)
+- **Latest Native Releases (v4.2.0 APK + iOS IPA):** [github.com/Golden007-prog/goldy/releases/latest](https://github.com/Golden007-prog/goldy/releases/latest)
 - **Installer Portal:** [https://goldenskaraoke.in](https://goldenskaraoke.in)
+
+## What's New in v4.2.0 (Fixed Voice Clone, `232` Language/Dialect Picker, `260` Voices & Bulletproof `"Hey Goldy"`)
+- **Fixed `"Hey Goldy"` Wake Reliability (`GoldyTouchlessVoiceEngine` v4 + `VoiceIdentityVerifier` v2 + `media-doc-worker` v4)**:
+  - **No more permanent lockout**: Saying `"Goldy stop"` now pauses active speech/calls **without** disabling Always Listen (`"stop listening"` explicitly turns Always Listen off). Turning **Hands-Free Screen Mode** ON also re-arms listening (`always_listen_v43`).
+  - **Strict Selected-Language Listening**: `saaras_transcribe` locks to your chosen language (`strictLanguage = true`) instead of randomly guessing scripts on short wake clips.
+  - **Echo Cooldown & Auto-Heal**: Removed bare-wake `"Yes, I'm listening."` TTS self-echo, added a `420ms` post-playback/ACK guard, auto-reconnects `AudioRecord` if Android interrupts capture, and strips conversational filler prefixes (`"Yes, I'm listening. Can you open YouTube?"` → opens YouTube).
+  - **Voice Lock Optional by Default**: Recording a voice clone no longer silently forces `Recognize Only My Voice` ON (`owner_only_lock_v42` defaults `false`, spectral mean-centered `0.58f` similarity when enabled).
+- **Fixed Voice Clone Studio (`media-doc-worker` v4 + `skydive-router` v5)**:
+  - Dedicated **12-language Clone Picker** (`English`, `বাংলা`, `हिन्दी`, `தமிழ்`, `తెలుగు`, `मराठी`, `ગુજરાતી`, `ಕನ್ನಡ`, `മലയാളം`, `ਪੰਜਾਬੀ`, `ଓଡ଼ିଆ`, `অসমীয়া`) with native-script 12s reading scripts & preview sentences (zero hardcoded Hindi for non-Hindi users).
+  - File-backed `owner_ref_voice.b64` storage (up to 3 MB, passed to `/voices/clone` with `remove_background_noise: true` whenever no permanent `svc-` ID is present), auto-evict old `Goldy*` voices on HTTP 403 org cap, custom text-to-speak box, **`0.85x / 1.0x / 1.15x`** speed pills, and **`Use My Cloned Voice for Replies`** toggle.
+- **`232` Particular Languages, Regional Dialects & Global Accents (`LanguageAndVoiceCatalog.kt`)**:
+  - Searchable picker (`All (232)` · `Indian (23)` · `Dialects (134)` · `Global (75)`) including Hinglish, Banglish, Tanglish, Tenglish, Bhojpuri, Marwari, Haryanvi, Sambalpuri, Sylheti, Kolkata/North Bengal Bengali, US/UK/AU/SG English, Spanish, French, German, Arabic, Japanese, Korean, and more — plus **`Lock "Hey Goldy" & Mic to Selected`**.
+- **`260` Selectable Voice & Speaking Options**:
+  - `My Cloned Voice` + **`222`** verified `bulbul:v4-flash` persona voices + **`37`** verified `bulbul:v3` studio voices, formatted with clean human names, searchable & filterable by language/style, with one-tap **`Play`** preview and **`Use`** selection applied across Home, Voice, Overlay, and Call Autopilot.
+
+## Physical Hardware Verification (v4.2.0)
+- **Device**: Samsung Galaxy A23 (`SM_A235F`, Android 14 / SDK 34, `RZ8T50YNPMF`)
+- **Build**: Signed V2/V3 release APK (`versionCode = 7`, `versionName = "4.2.0"`), **13/13 KMP unit tests passing**, **`0` `AndroidRuntime:E` crashes**.
+- **Edge Function Smoke Probes (`media-doc-worker` v4 & `skydive-router` v5)**: Verified `arnab_bn_conversation` persona (`470 KB` b64), `strictLanguage` STT (`en-IN-us` → `en-IN`, `"Hey Goldy."`), `adhoc_ref_audio` live clone fallback (`usedClonedVoice: true`, `179 KB` b64), and Bengali `create_voice_clone` (`HTTP 201`, `usedClonedVoice: true`, `445 KB` b64 preview).
+- **Live Device QA (`RZ8T50YNPMF`)**: `SkydiveOverlayService` auto-started `isForeground=true` (`types=40000080`), single steady `AudioRecord` (`source=1`, `locale=en-IN strict=true`), **`GoldyNotificationListenerService` active**, live wake heard `"Open YouTube for me."` and `"Hey Goldy."` + follow-up utterance cleanly with zero self-echo or random script drift.
 
 ## What's New in v4.1.0 (`92,160` Instant Basic Actions + `"Hey Goldy"` Wake & Voice Typing Fix)
 - **Bulletproof `"Hey Goldy"` Always-On Listening (`GoldyTouchlessVoiceEngine` v3 + `SkydiveOverlayService`)**:

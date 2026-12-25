@@ -74,7 +74,11 @@ import `in`.goldenskaraoke.sankalp.model.ConsumerHelpers
 import `in`.goldenskaraoke.sankalp.model.ExclusiveCameraMode
 import `in`.goldenskaraoke.sankalp.model.FamilyContact
 import `in`.goldenskaraoke.sankalp.model.IndicLanguage
+import `in`.goldenskaraoke.sankalp.model.LanguageAndVoiceCatalog
+import `in`.goldenskaraoke.sankalp.model.ParticularLanguageOption
 import `in`.goldenskaraoke.sankalp.model.UserOnboardingProfile
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
 import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
@@ -130,8 +134,19 @@ fun GoldenSankalpApp(
     var showOnboarding by remember { mutableStateOf(restoredToken.isNotBlank() && restoredProfile?.onboardingCompleted != true) }
 
     val familyList = remember { mutableStateListOf(*ConsumerHelpers.DEFAULT_FAMILY.toTypedArray()) }
-    var selectedLang by remember { mutableStateOf(IndicLanguage.byCode(userProfile.preferredLocale.ifBlank { "en-IN" })) }
+    var selectedLangOption by remember {
+        val savedOptId = bridge.getLocalPref("selected_lang_option_id", userProfile.preferredLocale.ifBlank { "en-IN" })
+        mutableStateOf(LanguageAndVoiceCatalog.findLanguage(savedOptId))
+    }
+    var selectedLang by remember { mutableStateOf(IndicLanguage.byCode(selectedLangOption.sttCode)) }
+    var strictLanguageLock by remember { mutableStateOf(bridge.getLocalPref("voice_strict_lang", "true") != "false") }
     var isLightMode by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedLangOption.id, strictLanguageLock) {
+        bridge.setLocalPref("selected_lang_option_id", selectedLangOption.id)
+        bridge.setLocalPref("selected_dialect_label", selectedLangOption.englishName)
+        bridge.setActiveVoiceLocale(selectedLangOption.sttCode, strictLanguageLock)
+    }
 
     var activeTab by remember { mutableStateOf("goldy") }
     var lifeSection by remember { mutableStateOf("gym") }
@@ -214,6 +229,13 @@ fun GoldenSankalpApp(
         }
     }
 
+    fun activeVoiceParams(): Triple<String, String, String> {
+        val spkId = bridge.getLocalPref("selected_voice_id", "")
+        val mdl = bridge.getLocalPref("selected_voice_model", "")
+        val vid = bridge.getLocalPref("cloned_voice_id", "")
+        return Triple(spkId, mdl, vid)
+    }
+
     fun sendQueryToGoldy(queryText: String) {
         val clean = queryText.trim()
         if (clean.isEmpty()) return
@@ -231,7 +253,10 @@ fun GoldenSankalpApp(
                 isThinking = true
                 scope.launch {
                     val pageText = bridge.latestBackgroundScreenContext()
-                    val (meaning, words, audio) = consumerRepo.explainKindleSentence(clean, pageText, selectedLang.code)
+                    val (spkId, mdl, vid) = activeVoiceParams()
+                    val pace = bridge.getLocalPref("voice_pace", "1.0").toFloatOrNull() ?: 1.0f
+                    val refB64 = if (spkId == "cloned_owner" && !vid.startsWith("svc-")) bridge.getOwnerReferenceWavBase64() else ""
+                    val (meaning, words, audio) = consumerRepo.explainKindleSentence(clean, pageText, selectedLangOption.ttsCode, spkId, mdl, vid, refB64, pace)
                     val body = if (words.isNotBlank()) "$meaning\nKey words: $words" else meaning
                     lastAssistantReply = AssistantChatResult(
                         ok = true,
@@ -276,7 +301,22 @@ fun GoldenSankalpApp(
         scope.launch {
             val profSummary = "Name: ${userProfile.fullName}, Age: ${userProfile.ageYears}, Gender: ${userProfile.gender}, Role/Dream: ${userProfile.roleAmbition}, Schedule: ${userProfile.scheduleStyle}, Hands-Free: ${userProfile.handsFreeMode}, Savings goal: INR ${userProfile.monthlySavingsGoalInr}/mo"
             val screen = bridge.latestBackgroundScreenContext()
-            val res = consumerRepo.askGoldyAssistant(clean, profSummary, screen, selectedLang.code, true)
+            val (spkId, mdl, vid) = activeVoiceParams()
+            val pace = bridge.getLocalPref("voice_pace", "1.0").toFloatOrNull() ?: 1.0f
+            val refB64 = if (spkId == "cloned_owner" && !vid.startsWith("svc-")) bridge.getOwnerReferenceWavBase64() else ""
+            val res = consumerRepo.askGoldyAssistant(
+                userQuery = clean,
+                profileContext = profSummary,
+                screenText = screen,
+                locale = selectedLangOption.ttsCode,
+                wantTts = true,
+                dialectLabel = selectedLangOption.englishName,
+                speakerId = spkId,
+                ttsModel = mdl,
+                voiceId = vid,
+                refAudioBase64 = refB64,
+                pace = pace
+            )
             lastAssistantReply = res
             res.audioBase64?.let { bridge.playBase64Wav(it); playingAudio = true }
             if (res.audioBase64 == null && localMatch != null) {
@@ -308,7 +348,7 @@ fun GoldenSankalpApp(
             isThinking = true
             statusNote = "Understanding your voice..."
             scope.launch {
-                val transcript = consumerRepo.transcribeVoiceWav(wav, selectedLang.code)
+                val transcript = consumerRepo.transcribeVoiceWav(wav, selectedLangOption.sttCode, strictLanguageLock)
                 if (transcript.isBlank()) {
                     isThinking = false
                     statusNote = "Couldn't catch that clearly — tap mic and speak a little closer."
@@ -540,6 +580,14 @@ fun GoldenSankalpApp(
                                     "voice" -> TouchlessVoiceHubScreen(
                                         profile = userProfile,
                                         selectedLang = selectedLang,
+                                        selectedLangOption = selectedLangOption,
+                                        strictLanguageLock = strictLanguageLock,
+                                        onOpenLanguagePicker = { showLangSheet = true },
+                                        onToggleStrictLanguage = { locked ->
+                                            strictLanguageLock = locked
+                                            bridge.setActiveVoiceLocale(selectedLangOption.sttCode, locked)
+                                            statusNote = if (locked) "Locked listening to ${selectedLangOption.englishName}." else "Multi-language auto-detect enabled."
+                                        },
                                         repo = consumerRepo,
                                         bridge = bridge,
                                         onFeedback = { statusNote = it }
@@ -621,45 +669,104 @@ fun GoldenSankalpApp(
                             AmbientEdgeGlowBarPreview(active = overlayActive || isRecordingMic)
                         }
 
-                        // 22 Scheduled Indian Languages Sheet
+                        // 232 Particular Languages, Regional Dialects & Global Accents Picker Sheet
                         if (showLangSheet) {
+                            var langSearch by remember { mutableStateOf("") }
+                            var langCat by remember { mutableStateOf("All") }
+                            val filteredLangs = remember(langSearch, langCat) {
+                                LanguageAndVoiceCatalog.searchLanguages(langSearch, langCat)
+                            }
                             ModalBottomSheet(
                                 onDismissRequest = { showLangSheet = false },
                                 containerColor = Color(0xFF0A0F1E),
                                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                                    Text("Choose Your Language", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                                    Text("22 Indian languages + English for speaking, listening & messages.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
-                                    Spacer(Modifier.height(12.dp))
-                                    LazyColumn(modifier = Modifier.height(360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        items(IndicLanguage.ALL) { lang ->
-                                            val sel = lang.code == selectedLang.code
+                                    Text("Choose Language & Dialect (${LanguageAndVoiceCatalog.ALL_LANGUAGES.size} Options)", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                                    Text("Pick your exact language or dialect for \"Hey Goldy\", typing & voice replies.", fontSize = 11.sp, color = GoldyTokens.TextMuted)
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text("Lock \"Hey Goldy\" & Mic to Selected", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GoldyTokens.TextPrimary)
+                                            Text(if (strictLanguageLock) "Strict mode — stops random script mixing" else "Auto-detect mode across Indian languages", fontSize = 10.sp, color = GoldyTokens.TextMuted)
+                                        }
+                                        Switch(
+                                            checked = strictLanguageLock,
+                                            onCheckedChange = { locked ->
+                                                strictLanguageLock = locked
+                                                bridge.setActiveVoiceLocale(selectedLangOption.sttCode, locked)
+                                            },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GoldyTokens.PrismEmerald)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = langSearch,
+                                        onValueChange = { langSearch = it },
+                                        placeholder = { Text("Search: Bengali, English, Bhojpuri, Tamil, UK...") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = GoldyTokens.AuraCyan,
+                                            unfocusedBorderColor = GoldyTokens.HairlineBorder,
+                                            focusedTextColor = GoldyTokens.TextPrimary,
+                                            unfocusedTextColor = GoldyTokens.TextPrimary
+                                        )
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        LanguageAndVoiceCatalog.LANGUAGE_CATEGORIES.forEach { cat ->
+                                            val label = when (cat) {
+                                                "All" -> "All (${LanguageAndVoiceCatalog.ALL_LANGUAGES.size})"
+                                                "Indian Languages" -> "Indian (23)"
+                                                "Regional & Dialects" -> "Dialects (134)"
+                                                else -> "Global (75)"
+                                            }
+                                            SelectPill(label, langCat == cat, onClick = { langCat = cat })
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    LazyColumn(modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                        items(filteredLangs, key = { it.id }) { opt ->
+                                            val sel = opt.id == selectedLangOption.id
                                             Surface(
                                                 modifier = Modifier.fillMaxWidth().clickable {
-                                                    selectedLang = lang
-                                                    persistProfile(userProfile.copy(preferredLocale = lang.code))
+                                                    selectedLangOption = opt
+                                                    selectedLang = IndicLanguage.byCode(opt.sttCode)
+                                                    persistProfile(userProfile.copy(preferredLocale = opt.sttCode))
+                                                    bridge.setLocalPref("selected_lang_option_id", opt.id)
+                                                    bridge.setLocalPref("selected_dialect_label", opt.englishName)
+                                                    bridge.setActiveVoiceLocale(opt.sttCode, strictLanguageLock)
                                                     showLangSheet = false
+                                                    statusNote = "Language set: ${opt.englishName}${if (strictLanguageLock) " (Locked)" else ""}"
                                                 },
-                                                shape = RoundedCornerShape(18.dp),
+                                                shape = RoundedCornerShape(16.dp),
                                                 color = if (sel) GoldyTokens.AuraCyan.copy(alpha = 0.18f) else GoldyTokens.SmokedGlass,
                                                 border = BorderStroke(1.dp, if (sel) GoldyTokens.AuraCyan else GoldyTokens.HairlineBorder)
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(14.dp),
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Column {
-                                                        Text(lang.nativeName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = GoldyTokens.TextPrimary)
-                                                        Text(lang.englishName, fontSize = 11.sp, color = GoldyTokens.TextMuted)
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(opt.nativeName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = GoldyTokens.TextPrimary)
+                                                        Text("${opt.englishName} · ${opt.category}", fontSize = 11.sp, color = GoldyTokens.TextMuted)
                                                     }
                                                     if (sel) GoldyGlassBadge("Active", GoldyTokens.PrismEmerald)
                                                 }
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.height(18.dp))
+                                    Spacer(Modifier.height(16.dp))
                                 }
                             }
                         }

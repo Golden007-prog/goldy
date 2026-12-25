@@ -11,6 +11,7 @@ import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
+import `in`.goldenskaraoke.sankalp.brain.BasicActions90kEngine
 import `in`.goldenskaraoke.sankalp.brain.WakeWordMatcher
 import `in`.goldenskaraoke.sankalp.network.SankalpConfig
 import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
@@ -32,19 +33,19 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
- * Goldy v4.1.0 High-Sensitivity Steady AudioRecord VAD Engine.
+ * Goldy v4.2.0 Bulletproof Always-On Single-Mic AudioRecord VAD Engine.
  *
- * - Prefers MediaRecorder.AudioSource.MIC (AGC enabled on Samsung Galaxy A23) with VOICE_RECOGNITION fallback
- * - Adaptive RMS threshold clamped safely (noiseFloor 70..550, floor 250.0)
- * - 600ms pre-roll + single-slot pendingWav queue so rapid commands aren't dropped
- * - WakeWordMatcher supporting English/Roman phonetic & Indic script variants
- * - 15s live dictation window + 10s bare-wake / 6s post-action follow-up windows
- * - Updates AndroidAudioCoordinator live status & plays instant ACK tone
+ * - Locks STT to user's selected particular language (strictLanguage = true by default)
+ * - Echo cooldown guard (420ms after TTS/ACK chime) so Goldy never hears itself
+ * - Auto-heals if AudioFlinger briefly interrupts capture (1.5s retry)
+ * - Distinguishes "Goldy stop" (pauses active speech, stays awake) from "stop listening" (turns off Always Listen)
+ * - Tuned far-field wake sensitivity + single-slot pendingWav queue + deadlock-free release
  */
 class GoldyTouchlessVoiceEngine(
     private val context: Context,
     private val onCommand: (String) -> Unit,
     private val onEmergencyStop: () -> Unit,
+    private val onPauseSpeechOnly: (() -> Unit)? = null,
     private val onWakeListening: (() -> Unit)? = null,
     private val onDictationText: ((String) -> Unit)? = null
 ) {
@@ -54,7 +55,7 @@ class GoldyTouchlessVoiceEngine(
         private const val FRAME_SAMPLES = 1600 // 100 ms per frame
         private const val PRE_ROLL_FRAMES = 6  // 600 ms pre-roll
         private const val MAX_UTTERANCE_FRAMES = 70 // 7.0 s max utterance
-        private const val MIN_VOICED_FRAMES = 3     // 300 ms min speech
+        private const val MIN_VOICED_FRAMES = 2     // 200 ms min speech for crisp "Hey Goldy"
         private const val TRAILING_SILENCE_FRAMES = 6 // 600 ms silence ends utterance
     }
 
@@ -70,11 +71,18 @@ class GoldyTouchlessVoiceEngine(
     @Volatile private var followUpWindowUntilMs = 0L
     @Volatile private var dictationWindowUntilMs = 0L
     @Volatile private var localeTag = "en-IN"
+    @Volatile private var strictLanguage = true
 
     private var workerThread: Thread? = null
     private var activeRecorder: AudioRecord? = null
 
     fun isActive(): Boolean = desiredActive
+
+    fun updateLocale(newLocale: String, strict: Boolean) {
+        localeTag = newLocale.ifBlank { "en-IN" }
+        strictLanguage = strict
+        Log.i(TAG, "Updated STT locale=$localeTag strict=$strictLanguage")
+    }
 
     fun armDictationWindow(durationMs: Long = 15_000L) {
         dictationWindowUntilMs = System.currentTimeMillis() + durationMs
@@ -82,8 +90,9 @@ class GoldyTouchlessVoiceEngine(
         AndroidAudioCoordinator.lastActionSummary = "Typing mode ready — speak now!"
     }
 
-    fun start(locale: String) {
+    fun start(locale: String, strict: Boolean = strictLanguage) {
         localeTag = locale.ifBlank { "en-IN" }
+        strictLanguage = strict
         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "RECORD_AUDIO not granted — skipping background listener.")
             desiredActive = false
@@ -163,14 +172,13 @@ class GoldyTouchlessVoiceEngine(
         ).coerceAtLeast(FRAME_SAMPLES * 4)
         val bufBytes = max(minBuf * 2, FRAME_SAMPLES * 6)
 
-        // Prefer MIC first on Galaxy A23 for full AGC gain; fallback to VOICE_RECOGNITION
         val sources = listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION)
         for (src in sources) {
             val rec = runCatching {
                 AudioRecord(src, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes)
             }.getOrNull()
             if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
-                Log.i(TAG, "Initialized AudioRecord using source=$src")
+                Log.i(TAG, "Initialized AudioRecord using source=$src locale=$localeTag strict=$strictLanguage")
                 return rec
             }
             rec?.release()
@@ -184,16 +192,23 @@ class GoldyTouchlessVoiceEngine(
             Log.e(TAG, "AudioRecord failed to initialize.")
             loopRunning = false
             AndroidAudioCoordinator.isBackgroundVadRunning = false
+            if (desiredActive && !pausedTemporarily) {
+                mainHandler.postDelayed({
+                    if (desiredActive && !pausedTemporarily && !AndroidAudioCoordinator.isManualRecording) {
+                        startWorkerIfNeeded()
+                    }
+                }, 1800L)
+            }
             return
         }
-        activeRecorder = rec
+        synchronized(this) { activeRecorder = rec }
         AndroidAudioCoordinator.isBackgroundVadRunning = true
         Log.i(TAG, "Opened single steady AudioRecord stream (zero cycling).")
 
         val frame = ShortArray(FRAME_SAMPLES)
         val preRoll = ArrayDeque<ShortArray>(PRE_ROLL_FRAMES + 1)
         val uttFrames = mutableListOf<ShortArray>()
-        var noiseFloor = 140.0
+        var noiseFloor = 120.0
         var inSpeech = false
         var consecutiveSpeech = 0
         var trailingSilence = 0
@@ -208,8 +223,13 @@ class GoldyTouchlessVoiceEngine(
                     continue
                 }
 
-                // Never self-trigger while Goldy is speaking or manual Mic FAB is recording
-                if (AndroidAudioCoordinator.isPlayingAudio || AndroidAudioCoordinator.isManualRecording) {
+                val nowMs = System.currentTimeMillis()
+                // Echo & manual-mic guard so Goldy never hears its own TTS or ACK chime
+                if (AndroidAudioCoordinator.isPlayingAudio ||
+                    AndroidAudioCoordinator.isManualRecording ||
+                    nowMs < AndroidAudioCoordinator.muteVadUntilMs ||
+                    (nowMs - AndroidAudioCoordinator.lastPlaybackEndedAtMs) < 420L
+                ) {
                     inSpeech = false
                     consecutiveSpeech = 0
                     trailingSilence = 0
@@ -220,12 +240,12 @@ class GoldyTouchlessVoiceEngine(
                 }
 
                 val rms = computeRms(frame, read)
-                val threshold = max(noiseFloor * 2.1, 250.0)
+                val threshold = max(noiseFloor * 1.85, 190.0)
                 val isVoice = rms > threshold
 
                 if (!inSpeech) {
                     if (!isVoice) {
-                        noiseFloor = ((noiseFloor * 0.94) + (rms * 0.06)).coerceIn(70.0, 550.0)
+                        noiseFloor = ((noiseFloor * 0.94) + (rms * 0.06)).coerceIn(65.0, 480.0)
                     }
                     val copy = frame.copyOf(read)
                     preRoll.addLast(copy)
@@ -233,7 +253,7 @@ class GoldyTouchlessVoiceEngine(
 
                     if (isVoice) {
                         consecutiveSpeech++
-                        if (consecutiveSpeech >= 2) {
+                        if (consecutiveSpeech >= 2 || rms > threshold * 1.4) {
                             inSpeech = true
                             trailingSilence = 0
                             voicedFrames = consecutiveSpeech
@@ -266,7 +286,6 @@ class GoldyTouchlessVoiceEngine(
                         if (hadEnoughSpeech) {
                             val wav = framesToWav(captured)
                             if (transcribing) {
-                                // Single-slot queue so consecutive utterance right after "Hey Goldy" is preserved
                                 pendingWav = wav
                             } else {
                                 dispatchUtterance(wav)
@@ -286,6 +305,15 @@ class GoldyTouchlessVoiceEngine(
             }
             runCatching { rec.stop() }
             runCatching { rec.release() }
+            // Auto-heal if Android briefly interrupted AudioRecord while Always Listen is still armed
+            if (desiredActive && !pausedTemporarily && !AndroidAudioCoordinator.isManualRecording) {
+                mainHandler.postDelayed({
+                    if (desiredActive && !pausedTemporarily && !AndroidAudioCoordinator.isManualRecording) {
+                        Log.i(TAG, "Auto-healing steady AudioRecord stream...")
+                        startWorkerIfNeeded()
+                    }
+                }, 1500L)
+            }
         }
     }
 
@@ -328,27 +356,43 @@ class GoldyTouchlessVoiceEngine(
     }
 
     private fun processSingleWav(wavBytes: ByteArray) {
-        val transcript = callSaarasTranscribe(wavBytes, localeTag)
+        val transcript = callSaarasTranscribe(wavBytes, localeTag, strictLanguage)
         if (transcript.isBlank()) return
-        Log.i(TAG, "Heard: $transcript")
+        Log.i(TAG, "Heard ($localeTag/strict=$strictLanguage): $transcript")
         AndroidAudioCoordinator.lastHeardTranscript = transcript
 
-        // Fail-safe emergency stop ALWAYS bypasses owner voiceprint lock & dictation mode
-        if (PhoneVoiceController.isEmergencyStop(transcript)) {
+        // 1. Explicit "stop listening" disables Always Listen completely
+        if (BasicActions90kEngine.isStopListeningCompletely(transcript)) {
             followUpWindowUntilMs = 0L
             dictationWindowUntilMs = 0L
             mainHandler.post { onEmergencyStop() }
             return
         }
 
-        // Owner-only voice lock (when explicitly enrolled & enabled)
+        // 2. "Goldy stop" pauses speaking/active action WITHOUT locking out future "Hey Goldy" wakes!
+        if (PhoneVoiceController.isEmergencyStop(transcript)) {
+            followUpWindowUntilMs = 0L
+            dictationWindowUntilMs = 0L
+            AndroidAudioCoordinator.pauseActiveSpeechOnly()
+            mainHandler.post { onPauseSpeechOnly?.invoke() }
+            return
+        }
+
+        val (wakeMatched, afterWake) = WakeWordMatcher.extractAfterWake(transcript)
+
+        // 3. Optional owner-only voice lock (off by default so far-field "Hey Goldy" always works)
         if (VoiceIdentityVerifier.isOwnerLockEnabled(context) && VoiceIdentityVerifier.isEnrolled(context)) {
-            val (isOwner, _) = VoiceIdentityVerifier.verifyIsOwner(context, wavBytes, minSimilarity = 0.72f)
-            if (!isOwner) return
+            val (isOwner, sim) = VoiceIdentityVerifier.verifyIsOwner(context, wavBytes, minSimilarity = 0.58f)
+            if (!isOwner) {
+                Log.i(TAG, "Owner voice lock skipped clip (sim=$sim)")
+                if (wakeMatched) {
+                    AndroidAudioCoordinator.lastActionSummary = "Voice lock ignored clip (sim=${"%.2f".format(sim)}). Turn off 'Recognize Only My Voice' if needed."
+                }
+                return
+            }
         }
 
         val now = System.currentTimeMillis()
-        // If inside live dictation typing window, type directly into active box!
         if (now < dictationWindowUntilMs && onDictationText != null) {
             dictationWindowUntilMs = 0L
             followUpWindowUntilMs = now + 6_000L
@@ -356,7 +400,6 @@ class GoldyTouchlessVoiceEngine(
             return
         }
 
-        val (wakeMatched, afterWake) = WakeWordMatcher.extractAfterWake(transcript)
         val inFollowUp = now < followUpWindowUntilMs
         val callTakeoverCommand = GoldyClonedCallAutopilot.isCallTakeoverActive &&
             (transcript.lowercase().contains("start talking") || transcript.lowercase().contains("unmute my mic"))
@@ -375,7 +418,7 @@ class GoldyTouchlessVoiceEngine(
         }
     }
 
-    private fun callSaarasTranscribe(wavBytes: ByteArray, locale: String): String {
+    private fun callSaarasTranscribe(wavBytes: ByteArray, locale: String, strict: Boolean): String {
         return runCatching {
             val conn = (URL("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -389,6 +432,7 @@ class GoldyTouchlessVoiceEngine(
                 put("action", "saaras_transcribe")
                 put("audioBase64", Base64.encodeToString(wavBytes, Base64.NO_WRAP))
                 put("locale", locale)
+                put("strictLanguage", strict)
             }.toString()
             conn.outputStream.use { it.write(payload.toByteArray()) }
             val raw = conn.inputStream.bufferedReader().readText()

@@ -12,6 +12,7 @@ import `in`.goldenskaraoke.sankalp.engine.PhoneticWordResolver
 import `in`.goldenskaraoke.sankalp.engine.ViewportWord
 import `in`.goldenskaraoke.sankalp.model.ConsumerHelpers
 import `in`.goldenskaraoke.sankalp.model.IndicLanguage
+import `in`.goldenskaraoke.sankalp.model.LanguageAndVoiceCatalog
 import `in`.goldenskaraoke.sankalp.model.TrackRing
 import `in`.goldenskaraoke.sankalp.platform.encodeUrlParam
 import `in`.goldenskaraoke.sankalp.platform.normalizeWhatsAppDigits
@@ -203,5 +204,28 @@ class SankalpCoreTest {
         val payTap = BasicActions90kEngine.parseBasicIntent("tap pay now")
         assertTrue(payTap is BasicVoiceIntent.ClickOnScreen)
         assertTrue(payTap.paymentBlocked)
+    }
+
+    @Test
+    fun languageCatalog230PlusVoicePersonas260AndWakeFillerFixes() {
+        assertTrue(LanguageAndVoiceCatalog.ALL_LANGUAGES.size >= 230, "Expected 230+ languages, got ${LanguageAndVoiceCatalog.ALL_LANGUAGES.size}")
+        assertTrue(LanguageAndVoiceCatalog.ALL_VOICES.size >= 259, "Expected 259+ voices, got ${LanguageAndVoiceCatalog.ALL_VOICES.size}")
+        assertEquals("cloned_owner", LanguageAndVoiceCatalog.ALL_VOICES.first().id)
+
+        // Native scripts for clone reading prompt & preview (no hardcoded Hindi for Bengali/Tamil/English)
+        assertTrue(LanguageAndVoiceCatalog.cloneSampleScript("bn-IN").any { it in '\u0980'..'\u09FF' })
+        assertTrue(LanguageAndVoiceCatalog.clonePreviewSentence("bn-IN").any { it in '\u0980'..'\u09FF' })
+        assertTrue(LanguageAndVoiceCatalog.clonePreviewSentence("ta-IN").any { it in '\u0B80'..'\u0BFF' })
+        assertTrue(LanguageAndVoiceCatalog.clonePreviewSentence("en-IN").contains("minute", ignoreCase = true))
+
+        // Conversational self-echo filler stripping ("Yes, I'm listening. Can you open YouTube?")
+        val echoYt = BasicActions90kEngine.parseBasicIntent("Yes, I'm listening. Can you open YouTube?")
+        assertTrue(echoYt is BasicVoiceIntent.OpenApp)
+        assertEquals("com.google.android.youtube", echoYt.packageHint)
+
+        // "Goldy stop" pauses speech only; "stop listening" disables Always Listen
+        assertTrue(BasicActions90kEngine.isEmergencyStop("Goldy stop"))
+        assertFalse(BasicActions90kEngine.isStopListeningCompletely("Goldy stop"))
+        assertTrue(BasicActions90kEngine.isStopListeningCompletely("Goldy stop listening"))
     }
 }

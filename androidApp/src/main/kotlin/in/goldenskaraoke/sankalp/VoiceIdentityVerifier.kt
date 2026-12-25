@@ -1,6 +1,7 @@
 package `in`.goldenskaraoke.sankalp
 
 import android.content.Context
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -17,8 +18,9 @@ object VoiceIdentityVerifier {
 
     private const val PREF_NAME = "goldy_v4_voice_bio"
     private const val KEY_PRINT = "owner_voiceprint_20d"
-    private const val KEY_LOCK = "owner_only_lock"
+    private const val KEY_LOCK = "owner_only_lock_v42"
     private const val KEY_REF_B64 = "owner_ref_wav_b64"
+    private const val REF_FILE_NAME = "owner_ref_voice.b64"
     private const val SAMPLE_RATE = 16000
 
     fun isEnrolled(context: Context): Boolean {
@@ -34,14 +36,25 @@ object VoiceIdentityVerifier {
     }
 
     fun saveReferenceWavBase64(context: Context, b64: String) {
-        // Keep compact reference sample if <= 750 KB b64 (so /voices/clone fallback works seamlessly)
-        if (b64.length <= 750_000) {
+        // Persist up to ~3 MB base64 in app-private file so 12-15s voice clone samples never get dropped
+        if (b64.length in 200..3_000_000) {
+            runCatching {
+                File(context.filesDir, REF_FILE_NAME).writeText(b64)
+            }
+        }
+        if (b64.length in 200..750_000) {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putString(KEY_REF_B64, b64).apply()
         }
     }
 
-    fun getReferenceWavBase64(context: Context): String =
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_REF_B64, "").orEmpty()
+    fun getReferenceWavBase64(context: Context): String {
+        val fileRef = runCatching {
+            val f = File(context.filesDir, REF_FILE_NAME)
+            if (f.exists() && f.length() > 200) f.readText() else ""
+        }.getOrDefault("")
+        if (fileRef.isNotBlank()) return fileRef
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_REF_B64, "").orEmpty()
+    }
 
     fun getOwnerPrintJson(context: Context): String =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_PRINT, "").orEmpty()
@@ -50,14 +63,14 @@ object VoiceIdentityVerifier {
         val pcm = wavToPcm16(wavBytes) ?: return null
         val vec = extractVoiceprint(pcm) ?: return null
         val serialized = vec.joinToString(",") { "%.5f".format(it) }
+        // Do NOT force owner_only_lock ON automatically — user toggles it explicitly if desired
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_PRINT, "[$serialized]")
-            .putBoolean(KEY_LOCK, true)
             .apply()
         return vec
     }
 
-    fun verifyIsOwner(context: Context, wavBytes: ByteArray, minSimilarity: Float = 0.78f): Pair<Boolean, Float> {
+    fun verifyIsOwner(context: Context, wavBytes: ByteArray, minSimilarity: Float = 0.58f): Pair<Boolean, Float> {
         if (!isOwnerLockEnabled(context) || !isEnrolled(context)) return true to 1.0f
         val stored = loadStoredPrint(context) ?: return true to 1.0f
         val pcm = wavToPcm16(wavBytes) ?: return false to 0f
@@ -164,11 +177,15 @@ object VoiceIdentityVerifier {
         vec[2] = ((zcrSum / frames) * 4.0).toFloat()
         vec[3] = ((centroidSum / frames) / 4000.0).toFloat()
         vec[4] = (highE / lowE).coerceIn(0.0, 4.0).toFloat()
+        val meanBand = (0 until binCount).sumOf { bandEnergy[it] / frames } / binCount
         var bandNorm = 1e-6
-        for (b in 0 until binCount) bandNorm += (bandEnergy[b] / frames) * (bandEnergy[b] / frames)
+        for (b in 0 until binCount) {
+            val c = (bandEnergy[b] / frames) - meanBand
+            bandNorm += c * c
+        }
         val bn = sqrt(bandNorm)
         for (b in 0 until binCount) {
-            vec[5 + b] = ((bandEnergy[b] / frames) / bn).toFloat()
+            vec[5 + b] = (((bandEnergy[b] / frames) - meanBand) / bn).toFloat()
         }
         return vec
     }

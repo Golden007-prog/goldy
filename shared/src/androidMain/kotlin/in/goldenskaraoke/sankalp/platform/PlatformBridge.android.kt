@@ -55,6 +55,8 @@ interface AndroidNativeHost {
     fun executeLocalVoiceCommand(transcript: String, locale: String): String?
     fun armDictationWindow()
     fun getVoiceLiveStatus(): String
+    fun getOwnerReferenceWavBase64(): String
+    fun setActiveVoiceLocale(locale: String, strictLanguage: Boolean)
     fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String)
     fun triggerSimulatedIncomingCall(source: String, callerName: String, callerSampleSpeech: String, locale: String)
     fun launchTouchlessCameraVision(spokenQuestion: String, locale: String)
@@ -91,6 +93,12 @@ object AndroidAudioCoordinator {
     var isManualRecording: Boolean = false
 
     @Volatile
+    var lastPlaybackEndedAtMs: Long = 0L
+
+    @Volatile
+    var muteVadUntilMs: Long = 0L
+
+    @Volatile
     var isBackgroundVadRunning: Boolean = false
 
     @Volatile
@@ -111,6 +119,9 @@ object AndroidAudioCoordinator {
     @Volatile
     var onArmDictationWindow: ((Long) -> Unit)? = null
 
+    @Volatile
+    var onUpdateVoiceLocale: ((String, Boolean) -> Unit)? = null
+
     private var mediaPlayer: MediaPlayer? = null
     private var localTts: TextToSpeech? = null
     private var localTtsReady: Boolean = false
@@ -126,14 +137,17 @@ object AndroidAudioCoordinator {
 
     fun playWakeAckTone() {
         val wasPlaying = isPlayingAudio
+        val now = System.currentTimeMillis()
+        muteVadUntilMs = now + 420L
         if (!wasPlaying) isPlayingAudio = true
         Thread {
             runCatching {
                 val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60)
-                tg.startTone(ToneGenerator.TONE_PROP_ACK, 100)
-                Thread.sleep(160)
+                tg.startTone(ToneGenerator.TONE_PROP_ACK, 90)
+                Thread.sleep(150)
                 tg.release()
             }
+            lastPlaybackEndedAtMs = System.currentTimeMillis()
             if (!wasPlaying && mediaPlayer == null) {
                 isPlayingAudio = false
             }
@@ -157,10 +171,12 @@ object AndroidAudioCoordinator {
                                     isPlayingAudio = true
                                 }
                                 override fun onDone(utteranceId: String?) {
+                                    lastPlaybackEndedAtMs = System.currentTimeMillis()
                                     if (mediaPlayer == null) isPlayingAudio = false
                                 }
                                 @Deprecated("Deprecated in Java")
                                 override fun onError(utteranceId: String?) {
+                                    lastPlaybackEndedAtMs = System.currentTimeMillis()
                                     if (mediaPlayer == null) isPlayingAudio = false
                                 }
                             })
@@ -219,6 +235,7 @@ object AndroidAudioCoordinator {
                         if (mediaPlayer === it) {
                             mediaPlayer = null
                             isPlayingAudio = false
+                            lastPlaybackEndedAtMs = System.currentTimeMillis()
                         }
                     }
                     runCatching { it.release() }
@@ -228,6 +245,7 @@ object AndroidAudioCoordinator {
                         if (mediaPlayer === failed) {
                             mediaPlayer = null
                             isPlayingAudio = false
+                            lastPlaybackEndedAtMs = System.currentTimeMillis()
                         }
                     }
                     runCatching { failed.release() }
@@ -253,10 +271,25 @@ object AndroidAudioCoordinator {
         pendingQuickSpeech = null
         runCatching { localTts?.stop() }
         isPlayingAudio = false
+        lastPlaybackEndedAtMs = System.currentTimeMillis()
         if (mp != null) {
             runCatching { mp.stop() }
             runCatching { mp.release() }
         }
+    }
+
+    /**
+     * Stops active spoken output & TTS WITHOUT turning off Always Listen ("Hey Goldy").
+     */
+    fun pauseActiveSpeechOnly() {
+        stopAudio()
+        resolveContext()?.let { ctx ->
+            runCatching {
+                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.isMicrophoneMute = false
+            }
+        }
+        lastActionSummary = "Stopped speaking — still ready for 'Hey Goldy'."
     }
 
     @Suppress("MissingPermission")
@@ -359,6 +392,7 @@ object AndroidAudioCoordinator {
             }
             ctx.getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE)
                 .edit()
+                .putBoolean("always_listen_v43", false)
                 .putBoolean("always_listen_v42", false)
                 .putBoolean("always_listen_v41", false)
                 .putBoolean("always_listen", false)
@@ -614,6 +648,16 @@ actual class PlatformBridge {
 
     actual fun getVoiceLiveStatus(): String =
         AndroidBridgeHolder.host?.getVoiceLiveStatus() ?: "false\n\n"
+
+    actual fun getOwnerReferenceWavBase64(): String =
+        AndroidBridgeHolder.host?.getOwnerReferenceWavBase64().orEmpty()
+
+    actual fun setActiveVoiceLocale(locale: String, strictLanguage: Boolean) {
+        setLocalPref("active_voice_locale", locale)
+        setLocalPref("voice_strict_lang", strictLanguage.toString())
+        AndroidAudioCoordinator.onUpdateVoiceLocale?.invoke(locale, strictLanguage)
+        AndroidBridgeHolder.host?.setActiveVoiceLocale(locale, strictLanguage)
+    }
 
     actual fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String) {
         AndroidBridgeHolder.host?.setCallAutopilotConfig(enabled, mode, clonedVoiceId)

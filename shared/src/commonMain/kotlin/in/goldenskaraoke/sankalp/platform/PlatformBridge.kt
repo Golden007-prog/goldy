@@ -91,4 +91,6 @@ expect class PlatformBridge {
     fun executeLocalVoiceCommand(transcript: String, locale: String): String?
     fun armDictationWindow()
     fun getVoiceLiveStatus(): String
+    fun getOwnerReferenceWavBase64(): String
+    fun setActiveVoiceLocale(locale: String, strictLanguage: Boolean)
 }

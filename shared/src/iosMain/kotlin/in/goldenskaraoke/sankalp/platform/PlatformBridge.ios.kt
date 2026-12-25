@@ -324,4 +324,11 @@ actual class PlatformBridge {
     actual fun armDictationWindow() {}
 
     actual fun getVoiceLiveStatus(): String = "false\n\n"
+
+    actual fun getOwnerReferenceWavBase64(): String = ""
+
+    actual fun setActiveVoiceLocale(locale: String, strictLanguage: Boolean) {
+        stdPrefs.setObject(locale, forKey = "goldy_active_voice_locale")
+        stdPrefs.setBool(strictLanguage, forKey = "goldy_voice_strict_lang")
+    }
 }

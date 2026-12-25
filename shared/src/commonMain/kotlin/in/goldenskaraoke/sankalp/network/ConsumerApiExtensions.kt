@@ -8,6 +8,7 @@ import `in`.goldenskaraoke.sankalp.model.FamilyGreetingDraftResult
 import `in`.goldenskaraoke.sankalp.model.RoleGoalNextStepResult
 import `in`.goldenskaraoke.sankalp.model.SmartBuyAdviceResult
 import `in`.goldenskaraoke.sankalp.model.UserOnboardingProfile
+import `in`.goldenskaraoke.sankalp.model.VoiceCloneCreateResult
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -192,7 +193,13 @@ class ConsumerRepository {
         profileContext: String,
         screenText: String,
         locale: String,
-        wantTts: Boolean = true
+        wantTts: Boolean = true,
+        dialectLabel: String = "",
+        speakerId: String = "",
+        ttsModel: String = "",
+        voiceId: String = "",
+        refAudioBase64: String = "",
+        pace: Float = 1.0f
     ): AssistantChatResult = runCatching {
         val raw = client.post(routerUrl()) {
             header(HttpHeaders.Authorization, authHeaderValue())
@@ -204,6 +211,12 @@ class ConsumerRepository {
                 put("screenText", screenText)
                 put("locale", locale)
                 put("wantTts", wantTts)
+                if (dialectLabel.isNotBlank()) put("dialectLabel", dialectLabel)
+                if (speakerId.isNotBlank()) put("speakerId", speakerId)
+                if (ttsModel.isNotBlank()) put("ttsModel", ttsModel)
+                if (voiceId.isNotBlank()) put("voiceId", voiceId)
+                if (refAudioBase64.isNotBlank()) put("refAudioBase64", refAudioBase64)
+                put("pace", pace.toDouble())
             }.toString())
         }.bodyAsText()
         json.decodeFromString(AssistantChatResult.serializer(), raw)
@@ -360,7 +373,12 @@ class ConsumerRepository {
         }
     }
 
-    suspend fun createSarvamVoiceClone(wavBytes: ByteArray, voiceName: String, language: String): Triple<Boolean, String, String?> {
+    suspend fun createSarvamVoiceClone(
+        wavBytes: ByteArray,
+        voiceName: String,
+        language: String,
+        previewText: String = ""
+    ): VoiceCloneCreateResult {
         return runCatching {
             val b64 = bytesToBase64(wavBytes)
             val raw = client.post("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker") {
@@ -371,17 +389,33 @@ class ConsumerRepository {
                     put("audioBase64", b64)
                     put("voiceName", voiceName)
                     put("language", language)
+                    if (previewText.isNotBlank()) put("previewText", previewText)
                 }.toString())
             }.bodyAsText()
             val obj = json.parseToJsonElement(raw).jsonObject
-            val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull == true
-            val voiceId = obj["voiceId"]?.jsonPrimitive?.content.orEmpty()
-            val previewAudio = obj["previewAudioBase64"]?.jsonPrimitive?.content
-            Triple(ok, voiceId, previewAudio)
-        }.getOrElse { Triple(false, "", null) }
+            VoiceCloneCreateResult(
+                ok = obj["ok"]?.jsonPrimitive?.booleanOrNull == true,
+                voiceId = obj["voiceId"]?.jsonPrimitive?.content.orEmpty(),
+                previewAudioBase64 = obj["previewAudioBase64"]?.jsonPrimitive?.content?.takeIf { it.length > 100 && it != "null" },
+                usedClonedVoice = obj["usedClonedVoice"]?.jsonPrimitive?.booleanOrNull == true,
+                useRefFallback = obj["useRefAudioFallback"]?.jsonPrimitive?.booleanOrNull == true,
+                note = obj["note"]?.jsonPrimitive?.content.orEmpty()
+            )
+        }.getOrElse {
+            VoiceCloneCreateResult(ok = false, note = "Network issue while cloning voice — please try again.")
+        }
     }
 
-    suspend fun explainKindleSentence(spokenUtterance: String, viewportParagraph: String, locale: String): Triple<String, String, String?> {
+    suspend fun explainKindleSentence(
+        spokenUtterance: String,
+        viewportParagraph: String,
+        locale: String,
+        speakerId: String = "",
+        ttsModel: String = "",
+        voiceId: String = "",
+        refAudioBase64: String = "",
+        pace: Float = 1.0f
+    ): Triple<String, String, String?> {
         return runCatching {
             val raw = client.post(routerUrl()) {
                 header(HttpHeaders.Authorization, authHeaderValue())
@@ -391,6 +425,11 @@ class ConsumerRepository {
                     put("spokenUtterance", spokenUtterance)
                     put("viewportParagraph", viewportParagraph)
                     put("locale", locale)
+                    if (speakerId.isNotBlank()) put("speakerId", speakerId)
+                    if (ttsModel.isNotBlank()) put("ttsModel", ttsModel)
+                    if (voiceId.isNotBlank()) put("voiceId", voiceId)
+                    if (refAudioBase64.isNotBlank()) put("refAudioBase64", refAudioBase64)
+                    put("pace", pace.toDouble())
                 }.toString())
             }.bodyAsText()
             val obj = json.parseToJsonElement(raw).jsonObject
@@ -401,7 +440,11 @@ class ConsumerRepository {
         }.getOrElse { Triple("Could not explain right now. Please try again.", "", null) }
     }
 
-    suspend fun transcribeVoiceWav(wavBytes: ByteArray, locale: String): String {
+    suspend fun transcribeVoiceWav(
+        wavBytes: ByteArray,
+        locale: String,
+        strictLanguage: Boolean = true
+    ): String {
         if (wavBytes.size < 1600) return ""
         return runCatching {
             val raw = client.post("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker") {
@@ -411,6 +454,7 @@ class ConsumerRepository {
                     put("action", "saaras_transcribe")
                     put("audioBase64", bytesToBase64(wavBytes))
                     put("locale", locale)
+                    put("strictLanguage", strictLanguage)
                 }.toString())
             }.bodyAsText()
             val obj = json.parseToJsonElement(raw).jsonObject
@@ -418,7 +462,15 @@ class ConsumerRepository {
         }.getOrDefault("")
     }
 
-    suspend fun speakWithClonedVoice(text: String, locale: String, voiceId: String, refAudioBase64: String = ""): String? {
+    suspend fun speakWithClonedVoice(
+        text: String,
+        locale: String,
+        voiceId: String,
+        refAudioBase64: String = "",
+        speakerId: String = "",
+        ttsModel: String = "",
+        pace: Float = 1.0f
+    ): Pair<String?, Boolean> {
         return runCatching {
             val raw = client.post("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker") {
                 header(HttpHeaders.Authorization, authHeaderValue())
@@ -429,11 +481,16 @@ class ConsumerRepository {
                     put("locale", locale)
                     if (voiceId.isNotBlank()) put("voiceId", voiceId)
                     if (refAudioBase64.isNotBlank()) put("refAudioBase64", refAudioBase64)
+                    if (speakerId.isNotBlank()) put("speakerId", speakerId)
+                    if (ttsModel.isNotBlank()) put("ttsModel", ttsModel)
+                    put("pace", pace.toDouble())
                 }.toString())
             }.bodyAsText()
             val obj = json.parseToJsonElement(raw).jsonObject
-            obj["audioBase64"]?.jsonPrimitive?.content?.takeIf { it.length > 100 && it != "null" }
-        }.getOrNull()
+            val audio = obj["audioBase64"]?.jsonPrimitive?.content?.takeIf { it.length > 100 && it != "null" }
+            val usedClone = obj["usedClonedVoice"]?.jsonPrimitive?.booleanOrNull == true
+            audio to usedClone
+        }.getOrDefault(null to false)
     }
 }
 
