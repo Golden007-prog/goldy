@@ -1,0 +1,16 @@
+.gradle/
+.git/
+shared/
+androidApp/
+iosApp/
+keystore/
+keystore.properties
+local.properties
+docs/
+supabase/
+gradle/
+gradlew
+gradlew.bat
+build.gradle.kts
+settings.gradle.kts
+gradle.properties

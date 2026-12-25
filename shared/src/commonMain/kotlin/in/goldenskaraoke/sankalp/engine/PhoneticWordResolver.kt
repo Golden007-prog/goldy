@@ -71,7 +71,7 @@ object PhoneticWordResolver {
                 val skelS = phoneticSkeleton(st)
                 val skelDist = levenshtein(skelV, skelS).toDouble() / maxOf(skelV.length, 1)
                 val exactDist = levenshtein(vw.word.lowercase(), st.lowercase()).toDouble() / vw.word.length
-                if (skelDist <= 0.42 && exactDist >= 0.22 && exactDist > worstSurface) {
+                if (skelDist <= 0.42 && exactDist >= 0.12 && exactDist > worstSurface) {
                     worstSurface = exactDist
                     best = StumbleMatch(vw, st, skelDist, exactDist)
                 }
