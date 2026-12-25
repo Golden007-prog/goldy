@@ -556,22 +556,26 @@ private fun SkydiveScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Box(modifier = Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.size(124.dp), contentAlignment = Alignment.Center) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val ringCount = 8
-                        val step = size.minDimension / (ringCount * 2f + 2f)
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val maxRadius = size.minDimension / 2f - 4f
+                        val minInnerRadius = maxRadius * 0.46f
+                        val band = (maxRadius - minInnerRadius) / 8f
+                        val strokeW = (band * 0.72f).coerceAtLeast(3.5f)
                         TrackRing.ALL.forEachIndexed { idx, track ->
                             val xp = (ringXp[track.xpKey] ?: 0).coerceIn(0, 100)
-                            val inset = idx * step + 4f
-                            val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
+                            val radius = maxRadius - idx * band
+                            val topLeft = Offset(center.x - radius, center.y - radius)
+                            val arcSize = Size(radius * 2f, radius * 2f)
                             drawArc(
                                 color = SankalpColors.Border,
                                 startAngle = -90f,
                                 sweepAngle = 360f,
                                 useCenter = false,
-                                topLeft = Offset(inset, inset),
+                                topLeft = topLeft,
                                 size = arcSize,
-                                style = Stroke(width = (step * 0.65f).coerceAtLeast(3f), cap = StrokeCap.Round)
+                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
                             )
                             val sweep = 360f * (xp / 100f)
                             if (sweep > 0f) {
@@ -580,16 +584,16 @@ private fun SkydiveScreen(
                                     startAngle = -90f,
                                     sweepAngle = sweep,
                                     useCenter = false,
-                                    topLeft = Offset(inset, inset),
+                                    topLeft = topLeft,
                                     size = arcSize,
-                                    style = Stroke(width = (step * 0.65f).coerceAtLeast(3f), cap = StrokeCap.Round)
+                                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
                                 )
                             }
                         }
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("${ringXp.values.count { it >= 100 }}/8", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SankalpColors.Text)
-                        Text("${streakDays}d streak", fontSize = 10.sp, color = SankalpColors.Muted)
+                        Text("${ringXp.values.count { it >= 100 }}/8", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = SankalpColors.Text)
+                        Text("${streakDays}d", fontSize = 10.sp, color = SankalpColors.Muted)
                     }
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -641,12 +645,12 @@ private fun SkydiveScreen(
                 }
             }
             if (bridge.isAndroid && (!overlayGranted || !accessGranted)) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { bridge.requestAccessibilityPermission() }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton(onClick = { bridge.requestAccessibilityPermission() }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
                         Text("Enable Accessibility", fontSize = 12.sp, color = SankalpColors.Accent)
                     }
-                    TextButton(onClick = { bridge.requestBatteryOptimizationExemption() }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                    TextButton(onClick = { bridge.requestBatteryOptimizationExemption() }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
                         Text("Battery Guard", fontSize = 12.sp, color = SankalpColors.Muted)
                     }
                 }
