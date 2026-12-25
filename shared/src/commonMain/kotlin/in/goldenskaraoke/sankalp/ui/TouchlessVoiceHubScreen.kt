@@ -1,0 +1,400 @@
+package `in`.goldenskaraoke.sankalp.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import `in`.goldenskaraoke.sankalp.brain.Touchless40kRegistry
+import `in`.goldenskaraoke.sankalp.model.IndicLanguage
+import `in`.goldenskaraoke.sankalp.model.UserOnboardingProfile
+import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
+import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
+import kotlinx.coroutines.launch
+
+/**
+ * Goldy v4.0 Touchless Voice Hub:
+ * 1. One-tap All Phone Permissions Checklist (Mic, Camera, SIM Auto-Answer, Call Screening, WhatsApp Listener, Overlay, Accessibility)
+ * 2. 12-Second Voice Clone Studio + On-Device Owner-Only Voice Lock ("Recognize Only My Voice")
+ * 3. SIM & WhatsApp Cloned-Voice Call Autopilot ("Give Me 1 Min" / "Talk For Me" + 1-Tap Live Test Takeover)
+ * 4. Kindle / Browser Sentence Explainer + Touchless Auto-Snap CameraX Vision
+ * 5. Searchable 41,600+ Touchless Scenarios Explorer
+ */
+@Composable
+fun TouchlessVoiceHubScreen(
+    profile: UserOnboardingProfile,
+    selectedLang: IndicLanguage,
+    repo: ConsumerRepository,
+    bridge: PlatformBridge,
+    onFeedback: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var permRefresh by remember { mutableStateOf(0) }
+    val permissions = remember(permRefresh) { bridge.getPermissionChecklist() }
+
+    var alwaysListen by remember { mutableStateOf(bridge.getLocalPref("always_listen", "true") == "true") }
+    var ownerLock by remember { mutableStateOf(bridge.isOwnerVoiceLockEnabled()) }
+    var ownerEnrolled by remember { mutableStateOf(bridge.isOwnerVoiceEnrolled()) }
+    var clonedVoiceId by remember { mutableStateOf(bridge.getLocalPref("cloned_voice_id", "")) }
+    var isRecordingClone by remember { mutableStateOf(false) }
+    var cloneBusy by remember { mutableStateOf(false) }
+    var cloneStatus by remember { mutableStateOf(if (ownerEnrolled) "Voiceprint ready · Locked to your voice" else "Record 10–12 seconds clearly to clone your voice & lock Goldy to you.") }
+
+    var callAutopilot by remember { mutableStateOf(bridge.getLocalPref("call_autopilot", "true") == "true") }
+    var callMode by remember { mutableStateOf(bridge.getLocalPref("call_mode", "give_minute")) }
+
+    var kindleSentence by remember { mutableStateOf("Despite the unforeseen macroeconomic volatility, their conviction remained unwavering.") }
+    var kindleMeaning by remember { mutableStateOf("") }
+    var kindleBusy by remember { mutableStateOf(false) }
+
+    var scenarioQuery by remember { mutableStateOf("") }
+    val matchedDomains = remember(scenarioQuery) { Touchless40kRegistry.searchScenarios(scenarioQuery) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(bottom = 116.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Touchless Voice Control", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                Text("Say \"Hey Goldy\" to control everything. Say \"Goldy stop\" to halt immediately.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+            }
+            Surface(
+                onClick = { bridge.stopAllVoiceNow(); onFeedback("Goldy stopped immediately.") },
+                shape = RoundedCornerShape(999.dp),
+                color = GoldyTokens.AuraCoral.copy(alpha = 0.2f),
+                border = BorderStroke(1.dp, GoldyTokens.AuraCoral)
+            ) {
+                Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.Stop, null, tint = GoldyTokens.AuraCoral, modifier = Modifier.size(14.dp))
+                    Text("Stop", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.AuraCoral)
+                }
+            }
+        }
+
+        // 1. Voice Clone & Owner-Only Voice Lock Studio
+        SmokedGlassCard(cornerRadius = 22.dp, borderBrush = GoldyTokens.AuraBrush) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.RecordVoiceOver, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(20.dp))
+                Text("Clone My Voice & Owner Lock", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+            }
+            Text(cloneStatus, fontSize = 12.sp, color = if (ownerEnrolled) GoldyTokens.PrismEmerald else GoldyTokens.TextMuted, lineHeight = 17.sp)
+            if (clonedVoiceId.isNotBlank()) {
+                GoldyGlassBadge(if (clonedVoiceId.startsWith("svc-")) "Saved Voice Ready" else "Reference Voice Active", GoldyTokens.PrismEmerald)
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    if (!isRecordingClone) {
+                        bridge.requestMicAndCameraPermissions()
+                        val started = bridge.startMicRecording()
+                        if (started) {
+                            isRecordingClone = true
+                            cloneStatus = "Recording... Read: \"Hey, just give me a minute, I will talk to you shortly.\""
+                        } else {
+                            cloneStatus = "Grant Microphone permission first below."
+                        }
+                    } else {
+                        isRecordingClone = false
+                        val wav = bridge.stopMicRecordingWav()
+                        if (wav != null && wav.size > 4000) {
+                            val bioMsg = bridge.enrollOwnerVoice(wav)
+                            ownerEnrolled = bridge.isOwnerVoiceEnrolled()
+                            ownerLock = bridge.isOwnerVoiceLockEnabled()
+                            cloneStatus = bioMsg
+                            cloneBusy = true
+                            scope.launch {
+                                val (ok, vid, previewAudio) = repo.createSarvamVoiceClone(wav, "${profile.fullName.ifBlank { "Owner" }} Voice", selectedLang.code)
+                                if (ok && vid.isNotBlank()) {
+                                    clonedVoiceId = vid
+                                    bridge.setLocalPref("cloned_voice_id", vid)
+                                    bridge.setCallAutopilotConfig(callAutopilot, callMode, vid)
+                                    cloneStatus = "Voice cloned & locked to your voice! Say 'Goldy stop' anytime."
+                                }
+                                previewAudio?.let { bridge.playBase64Wav(it) }
+                                cloneBusy = false
+                            }
+                        } else {
+                            cloneStatus = "Too short — please record at least 5 seconds clearly."
+                        }
+                    }
+                },
+                enabled = !cloneBusy,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isRecordingClone) GoldyTokens.AuraCoral else GoldyTokens.AuraCyan,
+                    contentColor = GoldyTokens.ObsidianBg
+                )
+            ) {
+                if (cloneBusy) FourPetalThinkingSpinner(size = 18.dp, color = GoldyTokens.ObsidianBg)
+                else {
+                    Icon(if (isRecordingClone) Icons.Rounded.Stop else Icons.Rounded.Mic, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isRecordingClone) "Finish & Clone My Voice" else "Record 10s Voice Sample", fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            ToggleRow("Always Listen (\"Hey Goldy\")", "Low-lag hands-free wake & 0ms \"Goldy stop\"", alwaysListen) {
+                alwaysListen = it
+                bridge.setLocalPref("always_listen", it.toString())
+                bridge.setTouchlessAlwaysListening(it, selectedLang.code)
+            }
+            ToggleRow("Recognize Only My Voice", "Ignores other speakers & TV background audio", ownerLock) {
+                ownerLock = it
+                bridge.setOwnerVoiceOnlyLock(it)
+            }
+        }
+
+        // 2. WhatsApp & SIM Cloned-Voice Call Autopilot
+        SmokedGlassCard(cornerRadius = 22.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.PhoneInTalk, null, tint = GoldyTokens.PrismEmerald, modifier = Modifier.size(20.dp))
+                Text("WhatsApp & SIM Call Autopilot", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+            }
+            Text("Picks up, blocks your mic, talks in your cloned voice in their native language, and lets you tap Start Talking when ready.", fontSize = 12.sp, color = GoldyTokens.TextMuted, lineHeight = 17.sp)
+            ToggleRow("Auto-Pick & Block My Mic", "Keeps room audio muted until you tap Start Talking", callAutopilot) {
+                callAutopilot = it
+                bridge.setLocalPref("call_autopilot", it.toString())
+                bridge.setCallAutopilotConfig(it, callMode, clonedVoiceId)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SelectPill("Give Me 1 Min", callMode == "give_minute", onClick = {
+                    callMode = "give_minute"
+                    bridge.setLocalPref("call_mode", callMode)
+                    bridge.setCallAutopilotConfig(callAutopilot, callMode, clonedVoiceId)
+                }, modifier = Modifier.weight(1f))
+                SelectPill("Busy Assistant", callMode == "busy_converse", onClick = {
+                    callMode = "busy_converse"
+                    bridge.setLocalPref("call_mode", callMode)
+                    bridge.setCallAutopilotConfig(callAutopilot, callMode, clonedVoiceId)
+                }, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        bridge.triggerSimulatedIncomingCall("WhatsApp Voice", "Rahul", "Hey bhai, free ho kya? Ek minute baat karni thi.", selectedLang.code)
+                        onFeedback("Simulated WhatsApp call — tap Start Talking on the floating card!")
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.PrismEmerald, contentColor = GoldyTokens.ObsidianBg)
+                ) { Text("Test WhatsApp Call", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                OutlinedButton(
+                    onClick = {
+                        bridge.triggerSimulatedIncomingCall("SIM Call", "Maa", "Kothay acho? Ektu phone koro.", selectedLang.code)
+                        onFeedback("Simulated SIM call — mic blocked, speaking in your voice!")
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, GoldyTokens.AuraCyan)
+                ) { Text("Test SIM Call", fontSize = 11.sp, color = GoldyTokens.TextPrimary) }
+            }
+        }
+
+        // 3. Touchless Camera Auto-Snap & Kindle Sentence Helper
+        SmokedGlassCard(cornerRadius = 22.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.CameraAlt, null, tint = GoldyTokens.AuraGold, modifier = Modifier.size(18.dp))
+                Text("Touchless Camera Product & How-To", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+            }
+            Text("Just say \"Hey Goldy, open camera — what is this product and how to use it?\" Auto-captures with zero tap.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { bridge.launchTouchlessCameraVision("What is this product and how do I use it step by step?", selectedLang.code) },
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraGold, contentColor = GoldyTokens.ObsidianBg)
+            ) { Text("Open Auto-Snap Camera Now", fontWeight = FontWeight.Bold) }
+        }
+
+        SmokedGlassCard(cornerRadius = 22.dp) {
+            Text("Kindle / Browser Sentence Explainer", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+            Text("Say \"Hey Goldy, I can't understand this sentence...\" while reading any book or browser tab.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = kindleSentence,
+                onValueChange = { kindleSentence = it },
+                label = { Text("Sentence you heard or read") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = GoldyTokens.AuraCyan,
+                    unfocusedBorderColor = GoldyTokens.HairlineBorder,
+                    focusedTextColor = GoldyTokens.TextPrimary,
+                    unfocusedTextColor = GoldyTokens.TextPrimary
+                )
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    kindleBusy = true
+                    scope.launch {
+                        val (meaning, words, audio) = repo.explainKindleSentence(kindleSentence, kindleSentence, selectedLang.code)
+                        kindleMeaning = if (words.isNotBlank()) "$meaning\nKey words: $words" else meaning
+                        audio?.let { bridge.playBase64Wav(it) }
+                        kindleBusy = false
+                    }
+                },
+                enabled = !kindleBusy,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraIndigo, contentColor = Color.White)
+            ) {
+                if (kindleBusy) FourPetalThinkingSpinner(size = 18.dp, color = Color.White)
+                else Text("Explain in ${selectedLang.nativeName}", fontWeight = FontWeight.Bold)
+            }
+            if (kindleMeaning.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(kindleMeaning, fontSize = 13.sp, lineHeight = 19.sp, color = GoldyTokens.TextPrimary)
+            }
+        }
+
+        // 4. All Phone Permissions Setup Checklist
+        SmokedGlassCard(cornerRadius = 22.dp) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Security, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(18.dp))
+                    Text("Phone Permissions", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                }
+                Text("Refresh", fontSize = 12.sp, color = GoldyTokens.AuraCyan, modifier = Modifier.clickable { permRefresh++ })
+            }
+            permissions.forEach { (label, ok) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        null,
+                        tint = if (ok) GoldyTokens.PrismEmerald else GoldyTokens.AuraGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(label, fontSize = 12.sp, color = GoldyTokens.TextPrimary, modifier = Modifier.weight(1f))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { bridge.requestAllTouchlessPermissions(); permRefresh++ },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraCyan, contentColor = GoldyTokens.ObsidianBg)
+                ) { Text("Grant Permissions", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                OutlinedButton(
+                    onClick = { bridge.openNotificationListenerSettings(); permRefresh++ },
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, GoldyTokens.HairlineBright)
+                ) { Text("WhatsApp Access", fontSize = 11.sp, color = GoldyTokens.TextPrimary) }
+            }
+        }
+
+        // 5. Searchable 41,600+ Touchless Scenarios Explorer
+        SmokedGlassCard(cornerRadius = 22.dp) {
+            Text("41,600+ Touchless Voice Scenarios", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+            Text("Search anything Goldy can do hands-free across 16 daily domains.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = scenarioQuery,
+                onValueChange = { scenarioQuery = it },
+                placeholder = { Text("Search: WhatsApp, Kindle, camera, bill, drive...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(999.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = GoldyTokens.AuraCyan,
+                    unfocusedBorderColor = GoldyTokens.HairlineBorder,
+                    focusedTextColor = GoldyTokens.TextPrimary,
+                    unfocusedTextColor = GoldyTokens.TextPrimary
+                )
+            )
+            Spacer(Modifier.height(8.dp))
+            matchedDomains.take(6).forEach { dom ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0x55141B2D),
+                    border = BorderStroke(1.dp, GoldyTokens.HairlineBorder)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(dom.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary, modifier = Modifier.weight(1f))
+                            GoldyGlassBadge("${dom.scenarioCount}+", GoldyTokens.AuraCyan)
+                        }
+                        Text(dom.sampleWake, fontSize = 11.sp, color = GoldyTokens.AuraGold)
+                        Text(dom.sampleResult, fontSize = 11.sp, color = GoldyTokens.TextMuted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = GoldyTokens.TextPrimary)
+            Text(subtitle, fontSize = 11.sp, color = GoldyTokens.TextMuted)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GoldyTokens.PrismEmerald)
+        )
+    }
+}

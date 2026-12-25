@@ -73,4 +73,17 @@ expect class PlatformBridge {
     fun placePhoneCall(phoneNumber: String)
     fun openWhatsAppChat(phoneNumber: String, message: String)
     fun scheduleLocalReminder(id: Int, title: String, body: String, delayMinutes: Int)
+    // Goldy v4.0 Touchless Voice, Permissions, Cloned-Voice Call Autopilot & Auto-Snap CameraX
+    fun getPermissionChecklist(): List<Pair<String, Boolean>>
+    fun requestAllTouchlessPermissions()
+    fun openNotificationListenerSettings()
+    fun enrollOwnerVoice(wavBytes: ByteArray): String
+    fun isOwnerVoiceEnrolled(): Boolean
+    fun isOwnerVoiceLockEnabled(): Boolean
+    fun setOwnerVoiceOnlyLock(enabled: Boolean)
+    fun setTouchlessAlwaysListening(enabled: Boolean, locale: String)
+    fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String)
+    fun triggerSimulatedIncomingCall(source: String, callerName: String, callerSampleSpeech: String, locale: String)
+    fun stopAllVoiceNow()
+    fun launchTouchlessCameraVision(spokenQuestion: String, locale: String)
 }

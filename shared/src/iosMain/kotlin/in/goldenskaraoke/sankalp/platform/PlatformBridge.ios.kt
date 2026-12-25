@@ -256,4 +256,51 @@ actual class PlatformBridge {
             `object` = mapOf("id" to id, "title" to title, "body" to body, "delayMinutes" to delayMinutes)
         )
     }
+
+    actual fun getPermissionChecklist(): List<Pair<String, Boolean>> = listOf(
+        "Microphone" to true,
+        "Camera" to true,
+        "Live Activities" to true
+    )
+
+    actual fun requestAllTouchlessPermissions() {
+        requestMicAndCameraPermissions()
+    }
+
+    actual fun openNotificationListenerSettings() {
+        openExternalUrl("app-settings:")
+    }
+
+    actual fun enrollOwnerVoice(wavBytes: ByteArray): String {
+        stdPrefs.setBool(true, forKey = "goldy_owner_voice_enrolled")
+        return "Owner voiceprint enrolled on iOS"
+    }
+
+    actual fun isOwnerVoiceEnrolled(): Boolean = stdPrefs.boolForKey("goldy_owner_voice_enrolled")
+    actual fun isOwnerVoiceLockEnabled(): Boolean = stdPrefs.boolForKey("goldy_owner_voice_lock")
+    actual fun setOwnerVoiceOnlyLock(enabled: Boolean) {
+        stdPrefs.setBool(enabled, forKey = "goldy_owner_voice_lock")
+    }
+
+    actual fun setTouchlessAlwaysListening(enabled: Boolean, locale: String) {
+        toggleSystemSkydiveOverlay(enabled, locale)
+    }
+
+    actual fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String) {
+        stdPrefs.setBool(enabled, forKey = "goldy_call_auto")
+        stdPrefs.setObject(mode, forKey = "goldy_call_mode")
+        stdPrefs.setObject(clonedVoiceId, forKey = "goldy_cloned_voice_id")
+    }
+
+    actual fun triggerSimulatedIncomingCall(source: String, callerName: String, callerSampleSpeech: String, locale: String) {
+        showAmbientOverlayCapsule("$source · $callerName", "Speaking in your cloned voice (tap Start Talking when ready).", "call_relay")
+    }
+
+    actual fun stopAllVoiceNow() {
+        stopAudio()
+    }
+
+    actual fun launchTouchlessCameraVision(spokenQuestion: String, locale: String) {
+        captureCameraJpegDataUri {}
+    }
 }

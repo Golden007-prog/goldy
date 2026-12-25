@@ -7,6 +7,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.content.pm.PackageManager
+import android.provider.Settings
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -127,6 +129,10 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         val perms = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             add(Manifest.permission.CAMERA)
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.ANSWER_PHONE_CALLS)
+            add(Manifest.permission.CALL_PHONE)
+            add(Manifest.permission.READ_CONTACTS)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -174,6 +180,92 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     override fun postReminderNotification(id: Int, title: String, body: String) {
         NotificationHelper.postReminder(this, id, title, body)
+    }
+
+    override fun getPermissionChecklist(): List<Pair<String, Boolean>> {
+        fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+        val notifListenerEnabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+            .orEmpty()
+            .contains(packageName)
+        val accEnabled = SankalpAccessibilityService.instance != null ||
+            Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                .orEmpty()
+                .contains(packageName)
+        return listOf(
+            "Microphone (Hey Goldy & Voice Clone)" to granted(Manifest.permission.RECORD_AUDIO),
+            "Camera (Auto-Scan Products & Labels)" to granted(Manifest.permission.CAMERA),
+            "Phone & Auto-Answer SIM Calls" to (granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.ANSWER_PHONE_CALLS)),
+            "Call Assistant Role (Busy Replies)" to isCallScreeningEnabled(),
+            "WhatsApp Call Detection" to notifListenerEnabled,
+            "Display Over Other Apps" to Settings.canDrawOverlays(this),
+            "Touchless Screen Control" to accEnabled
+        )
+    }
+
+    override fun requestAllTouchlessPermissions() {
+        requestMicAndCameraPermissions()
+        if (!Settings.canDrawOverlays(this)) {
+            bridge.requestOverlayPermission()
+        } else if (SankalpAccessibilityService.instance == null) {
+            bridge.requestAccessibilityPermission()
+        } else if (!isCallScreeningEnabled()) {
+            requestCallScreeningRole()
+        } else {
+            openNotificationListenerSettings()
+        }
+    }
+
+    override fun openNotificationListenerSettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    override fun enrollOwnerVoice(wavBytes: ByteArray): String {
+        val vec = VoiceIdentityVerifier.enrollFromWavBytes(this, wavBytes)
+        val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        VoiceIdentityVerifier.saveReferenceWavBase64(this, b64)
+        return if (vec != null) "Voice ready · Locked to your voice"
+        else "Please speak loudly for 8-12 seconds and try again."
+    }
+
+    override fun isOwnerVoiceEnrolled(): Boolean = VoiceIdentityVerifier.isEnrolled(this)
+    override fun isOwnerVoiceLockEnabled(): Boolean = VoiceIdentityVerifier.isOwnerLockEnabled(this)
+    override fun setOwnerVoiceOnlyLock(enabled: Boolean) {
+        VoiceIdentityVerifier.setOwnerLockEnabled(this, enabled)
+    }
+
+    override fun setTouchlessAlwaysListening(enabled: Boolean, locale: String) {
+        if (enabled && !SkydiveOverlayService.isRunning && Settings.canDrawOverlays(this)) {
+            toggleOverlayService(true, locale)
+        }
+        SkydiveOverlayService.instance?.setAlwaysListeningEnabled(enabled, locale)
+    }
+
+    override fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String) {
+        GoldyClonedCallAutopilot.saveConfig(this, enabled, mode, clonedVoiceId)
+    }
+
+    override fun triggerSimulatedIncomingCall(source: String, callerName: String, callerSampleSpeech: String, locale: String) {
+        if (!SkydiveOverlayService.isRunning && Settings.canDrawOverlays(this)) {
+            toggleOverlayService(true, locale)
+        }
+        GoldyClonedCallAutopilot.handleIncomingCall(
+            context = this,
+            source = source,
+            callerName = callerName,
+            callerSampleSpeech = callerSampleSpeech,
+            locale = locale,
+            simulateOnly = true
+        )
+    }
+
+    override fun launchTouchlessCameraVision(spokenQuestion: String, locale: String) {
+        val camIntent = Intent(this, TouchlessCameraVisionActivity::class.java).apply {
+            putExtra(TouchlessCameraVisionActivity.EXTRA_QUESTION, spokenQuestion)
+            putExtra(TouchlessCameraVisionActivity.EXTRA_LOCALE, locale)
+        }
+        runCatching { startActivity(camIntent) }
     }
 
     override fun onDestroy() {

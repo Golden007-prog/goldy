@@ -1,6 +1,8 @@
 package `in`.goldenskaraoke.sankalp
 
 import `in`.goldenskaraoke.sankalp.brain.BixbySkydiveBrain
+import `in`.goldenskaraoke.sankalp.brain.Touchless40kRegistry
+import `in`.goldenskaraoke.sankalp.network.bytesToBase64
 import `in`.goldenskaraoke.sankalp.catalog.Catalog440
 import `in`.goldenskaraoke.sankalp.engine.FrameDeltaGate
 import `in`.goldenskaraoke.sankalp.engine.PhoneticWordResolver
@@ -132,5 +134,16 @@ class SankalpCoreTest {
         assertEquals("919876543210", normalizeWhatsAppDigits("9876543210"))
         assertEquals("919876543210", normalizeWhatsAppDigits("+91 98765-43210"))
         assertEquals("Hello%20Maa%21", encodeUrlParam("Hello Maa!"))
+    }
+
+    @Test
+    fun touchless40kRegistryCoversAllDomainsAndStopCommand() {
+        assertEquals(16, Touchless40kRegistry.DOMAINS.size)
+        assertEquals(208, Touchless40kRegistry.TOTAL_SUBAGENTS)
+        assertTrue(Touchless40kRegistry.totalScenarioCount() >= 40_000)
+        assertTrue(Touchless40kRegistry.isEmergencyStopPhrase("Hey Goldy stop right now"))
+        assertTrue(Touchless40kRegistry.searchScenarios("whatsapp").isNotEmpty())
+        assertTrue(Touchless40kRegistry.searchScenarios("kindle").isNotEmpty())
+        assertEquals("SGVsbG8=", bytesToBase64("Hello".encodeToByteArray()))
     }
 }

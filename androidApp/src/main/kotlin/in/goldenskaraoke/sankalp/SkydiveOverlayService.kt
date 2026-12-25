@@ -42,6 +42,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -120,6 +123,12 @@ class SkydiveOverlayService : Service() {
     private var capsuleView: ComposeView? = null
     private var capsuleParams: WindowManager.LayoutParams? = null
     private var autoFadeJob: Job? = null
+    private var voiceEngine: GoldyTouchlessVoiceEngine? = null
+
+    private var callTakeoverVisible by mutableStateOf(false)
+    private var callSourceLabel by mutableStateOf("WhatsApp Voice")
+    private var callCallerName by mutableStateOf("")
+    private var callStatusText by mutableStateOf("")
 
     private val activeInkOps = mutableStateListOf<InkOverlayOp>()
     private var capsuleVisible by mutableStateOf(false)
@@ -164,6 +173,17 @@ class SkydiveOverlayService : Service() {
 
         if (edgeCanvasView == null) {
             mountDualGlassWindows()
+        }
+        if (voiceEngine == null) {
+            voiceEngine = GoldyTouchlessVoiceEngine(
+                context = this,
+                onCommand = { handleTouchlessVoiceCommand(it) },
+                onEmergencyStop = { handleVoiceEmergencyStop() }
+            )
+        }
+        GoldyClonedCallAutopilot.loadConfig(this)
+        if (getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen", true)) {
+            voiceEngine?.start(locale)
         }
         return START_STICKY
     }
@@ -359,6 +379,75 @@ class SkydiveOverlayService : Service() {
                     }
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        // Priority Floating Cloned-Voice Call Takeover Card (SIM & WhatsApp)
+                        AnimatedVisibility(
+                            visible = callTakeoverVisible,
+                            enter = slideInVertically(spring(dampingRatio = 0.78f, stiffness = 400f)) { it / 2 } + fadeIn(tween(180)),
+                            exit = slideOutVertically(tween(220)) { it / 2 } + fadeOut(tween(180))
+                        ) {
+                            Surface(
+                                color = Color(0xFF0A101E),
+                                shadowElevation = 18.dp,
+                                shape = RoundedCornerShape(26.dp),
+                                border = BorderStroke(1.5.dp, Color(0xFF34D399)),
+                                modifier = Modifier
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .width(340.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "$callSourceLabel · $callCallerName",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF34D399),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "MIC BLOCKED",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFFBBF24)
+                                        )
+                                    }
+                                    Text(
+                                        callStatusText,
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp,
+                                        color = Color(0xFFF8FAFC)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Button(
+                                            onClick = { GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService) },
+                                            modifier = Modifier.weight(1.4f).height(44.dp),
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34D399), contentColor = Color(0xFF06080F))
+                                        ) {
+                                            Text("Start Talking", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                GoldyClonedCallAutopilot.switchModeAndSpeak(this@SkydiveOverlayService, "busy_converse", locale)
+                                            },
+                                            modifier = Modifier.weight(1f).height(44.dp),
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, Color(0xFF38BDF8))
+                                        ) {
+                                            Text("Talk For Me", fontSize = 11.sp, color = Color(0xFF38BDF8))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         AnimatedVisibility(
                             visible = capsuleVisible,
                             enter = slideInVertically(spring(dampingRatio = 0.78f, stiffness = 380f)) { it / 2 } + fadeIn(tween(220)),
@@ -370,7 +459,7 @@ class SkydiveOverlayService : Service() {
                                 else -> Color(0xFF38BDF8)
                             }
                             Surface(
-                                color = Color(0xDE0E1320),
+                                color = Color(0xFA0C1222),
                                 shape = RoundedCornerShape(26.dp),
                                 border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(rimColor, Color(0xFF818CF8), Color(0xFFFBBF24)))),
                                 modifier = Modifier
@@ -571,10 +660,100 @@ class SkydiveOverlayService : Service() {
         capsuleMode = "idle"
     }
 
+    fun presentClonedCallTakeover(source: String, caller: String, statusLine: String) {
+        serviceScope.launch {
+            callSourceLabel = source
+            callCallerName = caller
+            callStatusText = statusLine
+            callTakeoverVisible = true
+            capsuleVisible = false
+        }
+    }
+
+    fun dismissCallTakeover() {
+        serviceScope.launch {
+            callTakeoverVisible = false
+            showAmbientCapsule("Mic Live", "You are talking now. Say 'Goldy stop' anytime.", "call_relay")
+        }
+    }
+
+    private fun handleVoiceEmergencyStop() {
+        serviceScope.launch {
+            autoFadeJob?.cancel()
+            activeInkOps.clear()
+            callTakeoverVisible = false
+            bridge.stopAudio()
+            GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService)
+            showAmbientCapsule("Goldy Stopped", "All voice replies paused immediately.", "idle")
+        }
+    }
+
+    private fun handleTouchlessVoiceCommand(rawText: String) {
+        when (val out = PhoneVoiceController.executeLocalOrRoute(this, rawText)) {
+            is PhoneVoiceController.CommandOutcome.EmergencyStop -> handleVoiceEmergencyStop()
+            is PhoneVoiceController.CommandOutcome.HandledLocally -> {
+                showAmbientCapsule("Goldy", out.message, "ripple")
+            }
+            is PhoneVoiceController.CommandOutcome.NeedsCameraVision -> {
+                val camIntent = Intent(this, TouchlessCameraVisionActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(TouchlessCameraVisionActivity.EXTRA_QUESTION, out.question)
+                    putExtra(TouchlessCameraVisionActivity.EXTRA_LOCALE, locale)
+                }
+                runCatching { startActivity(camIntent) }
+            }
+            is PhoneVoiceController.CommandOutcome.NeedsKindleExplain -> {
+                val pageText = SankalpAccessibilityService.instance?.dumpActiveScreenSummary().orEmpty()
+                showAmbientCapsule("Explaining Sentence...", "Matching on-screen text in your language.", "reader")
+                serviceScope.launch {
+                    val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            val conn = (java.net.URL("${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_URL}/functions/v1/skydive-router").openConnection() as java.net.HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                connectTimeout = 10_000
+                                readTimeout = 25_000
+                                doOutput = true
+                                setRequestProperty("Content-Type", "application/json")
+                                setRequestProperty("Authorization", "Bearer ${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_REALTIME_JWT}")
+                            }
+                            val body = kotlinx.serialization.json.buildJsonObject {
+                                put("action", kotlinx.serialization.json.JsonPrimitive("kindle_sentence_explain"))
+                                put("spokenUtterance", kotlinx.serialization.json.JsonPrimitive(out.spokenSentence))
+                                put("viewportParagraph", kotlinx.serialization.json.JsonPrimitive(pageText.take(2000)))
+                                put("locale", kotlinx.serialization.json.JsonPrimitive(locale))
+                            }.toString()
+                            conn.outputStream.use { it.write(body.toByteArray()) }
+                            val raw = conn.inputStream.bufferedReader().readText()
+                            json.decodeFromString(kotlinx.serialization.json.JsonObject.serializer(), raw)
+                        }.getOrNull()
+                    }
+                    val meaning = reply?.get("simpleMeaningNative")?.toString()?.trim('"').orEmpty()
+                    val audioB64 = reply?.get("audioBase64")?.toString()?.trim('"').orEmpty()
+                    if (meaning.isNotBlank()) {
+                        showAmbientCapsule("Sentence Meaning", meaning, "reader")
+                    }
+                    if (audioB64.length > 100 && audioB64 != "null") {
+                        bridge.playBase64Wav(audioB64)
+                    }
+                }
+            }
+            is PhoneVoiceController.CommandOutcome.NeedsAssistant -> {
+                showAmbientCapsule("Goldy Listening", out.query.take(90), "listening")
+            }
+        }
+    }
+
+    fun setAlwaysListeningEnabled(enabled: Boolean, newLocale: String) {
+        locale = newLocale.ifBlank { locale }
+        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit().putBoolean("always_listen", enabled).apply()
+        if (enabled) voiceEngine?.start(locale) else voiceEngine?.stop()
+    }
+
     private fun emergencyStop() {
         autoFadeJob?.cancel()
         activeInkOps.clear()
         bridge.stopAudio()
+        voiceEngine?.stop()
         stopSelf()
     }
 
@@ -616,6 +795,8 @@ class SkydiveOverlayService : Service() {
         isRunning = false
         instance = null
         autoFadeJob?.cancel()
+        voiceEngine?.stop()
+        voiceEngine = null
         serviceScope.cancel()
         runCatching { edgeCanvasView?.let { wm.removeViewImmediate(it) } }
         runCatching { capsuleView?.let { wm.removeViewImmediate(it) } }

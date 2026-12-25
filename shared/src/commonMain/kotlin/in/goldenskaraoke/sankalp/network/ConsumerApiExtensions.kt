@@ -359,4 +359,65 @@ class ConsumerRepository {
             }
         }
     }
+
+    suspend fun createSarvamVoiceClone(wavBytes: ByteArray, voiceName: String, language: String): Triple<Boolean, String, String?> {
+        return runCatching {
+            val b64 = bytesToBase64(wavBytes)
+            val raw = client.post("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker") {
+                header(HttpHeaders.Authorization, authHeaderValue())
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("action", "create_voice_clone")
+                    put("audioBase64", b64)
+                    put("voiceName", voiceName)
+                    put("language", language)
+                }.toString())
+            }.bodyAsText()
+            val obj = json.parseToJsonElement(raw).jsonObject
+            val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull == true
+            val voiceId = obj["voiceId"]?.jsonPrimitive?.content.orEmpty()
+            val previewAudio = obj["previewAudioBase64"]?.jsonPrimitive?.content
+            Triple(ok, voiceId, previewAudio)
+        }.getOrElse { Triple(false, "", null) }
+    }
+
+    suspend fun explainKindleSentence(spokenUtterance: String, viewportParagraph: String, locale: String): Triple<String, String, String?> {
+        return runCatching {
+            val raw = client.post(routerUrl()) {
+                header(HttpHeaders.Authorization, authHeaderValue())
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("action", "kindle_sentence_explain")
+                    put("spokenUtterance", spokenUtterance)
+                    put("viewportParagraph", viewportParagraph)
+                    put("locale", locale)
+                }.toString())
+            }.bodyAsText()
+            val obj = json.parseToJsonElement(raw).jsonObject
+            val meaning = obj["simpleMeaningNative"]?.jsonPrimitive?.content.orEmpty()
+            val words = obj["keyWords"]?.jsonPrimitive?.content.orEmpty()
+            val audio = obj["audioBase64"]?.jsonPrimitive?.content
+            Triple(meaning, words, audio)
+        }.getOrElse { Triple("Could not explain right now. Please try again.", "", null) }
+    }
+}
+
+/**
+ * Pure-Kotlin Base64 encoder (100% commonMain safe across Android JVM + iOS ARM64).
+ */
+fun bytesToBase64(data: ByteArray): String {
+    val chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    val sb = StringBuilder(((data.size + 2) / 3) * 4)
+    var i = 0
+    while (i < data.size) {
+        val b0 = data[i].toInt() and 0xFF
+        val b1 = if (i + 1 < data.size) data[i + 1].toInt() and 0xFF else 0
+        val b2 = if (i + 2 < data.size) data[i + 2].toInt() and 0xFF else 0
+        sb.append(chars[(b0 shr 2) and 0x3F])
+        sb.append(chars[((b0 shl 4) or (b1 shr 4)) and 0x3F])
+        sb.append(if (i + 1 < data.size) chars[((b1 shl 2) or (b2 shr 6)) and 0x3F] else '=')
+        sb.append(if (i + 2 < data.size) chars[b2 and 0x3F] else '=')
+        i += 3
+    }
+    return sb.toString()
 }

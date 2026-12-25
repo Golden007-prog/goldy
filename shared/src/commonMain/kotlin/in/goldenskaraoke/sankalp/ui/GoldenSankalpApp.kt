@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material3.Button
@@ -145,6 +146,7 @@ fun GoldenSankalpApp(
     val destinations = remember {
         listOf(
             DockDestination("goldy", "Goldy", Icons.Rounded.AutoAwesome),
+            DockDestination("voice", "Voice", Icons.Rounded.RecordVoiceOver),
             DockDestination("life", "Life", Icons.Rounded.GridView),
             DockDestination("family", "Family", Icons.Rounded.Call),
             DockDestination("post", "Post", Icons.Rounded.Create)
@@ -165,30 +167,9 @@ fun GoldenSankalpApp(
             target == "post" -> activeTab = "post"
             target == "camera" -> {
                 bridge.requestMicAndCameraPermissions()
-                bridge.captureCameraJpegDataUri { dataUri ->
-                    if (dataUri != null) {
-                        isThinking = true
-                        scope.launch {
-                            runCatching {
-                                legacyRepo.analyzeCameraFrame(dataUri, ExclusiveCameraMode.LIVE_SIGN_MENU_AR, selectedLang.code)
-                            }.onSuccess { cam ->
-                                lastAssistantReply = AssistantChatResult(
-                                    ok = true,
-                                    replyText = cam.caption,
-                                    nativeSpokenText = cam.caption,
-                                    suggestedQuickAction = "Open Books",
-                                    targetRoute = "books",
-                                    audioBase64 = cam.audioBase64
-                                )
-                                cam.audioBase64?.let { bridge.playBase64Wav(it); playingAudio = true }
-                            }
-                            isThinking = false
-                        }
-                    } else {
-                        statusNote = "Camera ready — allow camera permission to scan labels or pages."
-                    }
-                }
+                bridge.launchTouchlessCameraVision("What is this product and how do I use it?", selectedLang.code)
             }
+            target == "voice" -> activeTab = "voice"
             target == "overlay" -> {
                 val next = !overlayActive
                 if (next && bridge.isAndroid && !bridge.canDrawSystemOverlay()) {
@@ -433,6 +414,14 @@ fun GoldenSankalpApp(
                                             if (playingAudio) { bridge.stopAudio(); playingAudio = false }
                                             else if (wav != null) { bridge.playBase64Wav(wav); playingAudio = true }
                                         }
+                                    )
+
+                                    "voice" -> TouchlessVoiceHubScreen(
+                                        profile = userProfile,
+                                        selectedLang = selectedLang,
+                                        repo = consumerRepo,
+                                        bridge = bridge,
+                                        onFeedback = { statusNote = it }
                                     )
 
                                     "life" -> LifeHubScreen(
@@ -704,7 +693,7 @@ private fun GoldyHomeTab(
         // Signature Notched Action Dock
         GoldyNotchedActionDock(
             title = if (overlayActive) "Hands-Free Screen Mode is On" else "Turn On Hands-Free Screen Mode",
-            subtitle = if (overlayActive) "Explains screens & pauses safely before payments" else "Slim edge helper over every app · Double-tap to stop",
+            subtitle = if (overlayActive) "Explains screens & pauses safely before payments" else "Slim edge helper · Double-tap to stop",
             armed = overlayActive,
             onAction = { onRoute("overlay") }
         )

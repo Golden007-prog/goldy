@@ -34,6 +34,17 @@ interface AndroidNativeHost {
     fun launchPartnerAppOrWeb(appKey: String, deepQuery: String): Boolean
     fun showAmbientCapsule(title: String, subtitle: String, mode: String, targetX: Float, targetY: Float)
     fun postReminderNotification(id: Int, title: String, body: String)
+    fun getPermissionChecklist(): List<Pair<String, Boolean>>
+    fun requestAllTouchlessPermissions()
+    fun openNotificationListenerSettings()
+    fun enrollOwnerVoice(wavBytes: ByteArray): String
+    fun isOwnerVoiceEnrolled(): Boolean
+    fun isOwnerVoiceLockEnabled(): Boolean
+    fun setOwnerVoiceOnlyLock(enabled: Boolean)
+    fun setTouchlessAlwaysListening(enabled: Boolean, locale: String)
+    fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String)
+    fun triggerSimulatedIncomingCall(source: String, callerName: String, callerSampleSpeech: String, locale: String)
+    fun launchTouchlessCameraVision(spokenQuestion: String, locale: String)
 }
 
 object AndroidBridgeHolder {
@@ -307,5 +318,50 @@ actual class PlatformBridge {
                 runCatching { host.postReminderNotification(id + 500, title, body) }
             }, safeDelayMs)
         }
+    }
+
+    actual fun getPermissionChecklist(): List<Pair<String, Boolean>> =
+        AndroidBridgeHolder.host?.getPermissionChecklist() ?: emptyList()
+
+    actual fun requestAllTouchlessPermissions() {
+        AndroidBridgeHolder.host?.requestAllTouchlessPermissions()
+    }
+
+    actual fun openNotificationListenerSettings() {
+        AndroidBridgeHolder.host?.openNotificationListenerSettings()
+    }
+
+    actual fun enrollOwnerVoice(wavBytes: ByteArray): String =
+        AndroidBridgeHolder.host?.enrollOwnerVoice(wavBytes) ?: "Recorder unavailable"
+
+    actual fun isOwnerVoiceEnrolled(): Boolean =
+        AndroidBridgeHolder.host?.isOwnerVoiceEnrolled() ?: false
+
+    actual fun isOwnerVoiceLockEnabled(): Boolean =
+        AndroidBridgeHolder.host?.isOwnerVoiceLockEnabled() ?: false
+
+    actual fun setOwnerVoiceOnlyLock(enabled: Boolean) {
+        AndroidBridgeHolder.host?.setOwnerVoiceOnlyLock(enabled)
+    }
+
+    actual fun setTouchlessAlwaysListening(enabled: Boolean, locale: String) {
+        AndroidBridgeHolder.host?.setTouchlessAlwaysListening(enabled, locale)
+    }
+
+    actual fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String) {
+        AndroidBridgeHolder.host?.setCallAutopilotConfig(enabled, mode, clonedVoiceId)
+    }
+
+    actual fun triggerSimulatedIncomingCall(source: String, callerName: String, callerSampleSpeech: String, locale: String) {
+        AndroidBridgeHolder.host?.triggerSimulatedIncomingCall(source, callerName, callerSampleSpeech, locale)
+    }
+
+    actual fun stopAllVoiceNow() {
+        stopAudio()
+        AndroidBridgeHolder.host?.showAmbientCapsule("Goldy Stopped", "Paused immediately on your command.", "idle", 0.5f, 0.5f)
+    }
+
+    actual fun launchTouchlessCameraVision(spokenQuestion: String, locale: String) {
+        AndroidBridgeHolder.host?.launchTouchlessCameraVision(spokenQuestion, locale)
     }
 }

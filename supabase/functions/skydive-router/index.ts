@@ -677,6 +677,174 @@ Return strict JSON ONLY:
     }
 
     // ------------------------------------------------------------------
+    // Goldy v4.0 Action H: Cloned-Voice SIM & WhatsApp Call Autopilot Turn
+    if (body.action === "cloned_call_agent_turn") {
+      const callerName = scrubPii(String(body.callerName || "Friend")).slice(0, 60);
+      const rawCallerSpeech = String(body.callerSpeech || "").slice(0, 600);
+      const mode = String(body.mode || "give_minute"); // give_minute | busy_converse
+      const busyContext = scrubPii(String(body.busyContext || "I am busy for a minute and will pick up right away.")).slice(0, 300);
+      const userName = scrubPii(String(body.userName || "I")).slice(0, 40);
+      const userLocale = String(body.userLocale || "hi-IN");
+      const callerLocaleHint = String(body.callerLocaleHint || "");
+      const voiceId = body.voiceId ? String(body.voiceId) : null;
+      const refAudioBase64 = body.refAudioBase64 ? String(body.refAudioBase64) : null;
+
+      const OTP_SCAM_RE = /\b(otp|cvv|upi\s*pin|kyc\s*block|cyber\s*police|digital\s*arrest|bank\s*verification|account\s*freeze|\d{6})\b/i;
+      const otpBlocked = OTP_SCAM_RE.test(`${rawCallerSpeech} ${busyContext}`);
+      const safeSpeech = rawCallerSpeech.replace(/\b\d{4,8}\b/g, "[REDACTED]");
+
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
+      if (!sarvamKey) return Response.json({ ok: false, error: "Voice service unavailable" }, { status: 503, headers: CORS });
+
+      let targetLocale = callerLocaleHint || userLocale;
+      if (safeSpeech.trim().length >= 3) {
+        try {
+          const lidRes = await fetch("https://api.sarvam.ai/text-lid", {
+            method: "POST",
+            headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+            body: JSON.stringify({ input: safeSpeech.slice(0, 350) }),
+          });
+          if (lidRes.ok) {
+            const lidJson = await lidRes.json();
+            if (lidJson?.language_code) targetLocale = String(lidJson.language_code);
+          }
+        } catch {
+          // Keep hint
+        }
+      }
+
+      const speakerLocale = BULBUL_SPEAKER_BY_LANG[targetLocale] ? targetLocale : "hi-IN";
+      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.3,
+          max_tokens: 1024,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are speaking directly ON A LIVE PHONE CALL in ${userName}'s own cloned voice.
+Mode: ${mode === "give_minute" ? "JUST GIVE ME A MINUTE — politely tell the caller in their native language to hold for just a minute while I come to the phone." : "BUSY CONVERSATION — politely handle the call briefly on my behalf, note what they need, and promise a quick callback."}
+If otp_blocked is true, refuse ANY OTP/PIN/KYC/banking request calmly and warn the user.
+Return strict JSON ONLY:
+{"spoken_to_caller":"1-2 natural human sentences in ${speakerLocale} native script","caller_summary_for_owner":"crisp 1-sentence summary in English","scam_warning":"short warning or empty string"}`,
+            },
+            {
+              role: "user",
+              content: `Caller: ${callerName}. Caller said: "${safeSpeech || "(Call just connected)"}". Busy context: "${busyContext}". otp_blocked: ${otpBlocked}`,
+            },
+          ],
+        }),
+      });
+      const llmJson = llmRes.ok ? await llmRes.json() : {};
+      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const spokenToCaller = String(
+        parsed.spoken_to_caller || (speakerLocale === "en-IN"
+          ? `Hey ${callerName}, just give me a minute — I am coming on the line.`
+          : `नमस्ते ${callerName}, बस एक मिनट रुकिए, मैं अभी बात कर रहा हूँ।`)
+      );
+
+      // Synthesize using Sarvam Content Studio Cloned Voice (with Bulbul fallback)
+      const CLONE_LANGS = new Set(["as-IN","bn-IN","en-IN","gu-IN","hi-IN","kn-IN","ml-IN","mr-IN","od-IN","pa-IN","ta-IN","te-IN"]);
+      let audioBase64: string | null = null;
+      let usedClonedVoice = false;
+      const hasVoice = Boolean(voiceId && voiceId.startsWith("svc-"));
+      const hasRef = Boolean(refAudioBase64 && refAudioBase64.length > 200);
+      if (hasVoice || hasRef) {
+        try {
+          const fd = new FormData();
+          if (hasVoice) {
+            fd.append("voice_id", String(voiceId));
+          } else {
+            const clean = String(refAudioBase64).includes(",") ? String(refAudioBase64).split(",")[1] : String(refAudioBase64);
+            const bin = atob(clean.replace(/\s+/g, ""));
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            fd.append("ref_audio", new Blob([bytes], { type: "audio/wav" }), "owner_ref.wav");
+          }
+          fd.append("text", spokenToCaller.slice(0, 800));
+          fd.append("language_code", CLONE_LANGS.has(speakerLocale) ? speakerLocale : "hi-IN");
+          fd.append("output_audio_codec", "wav");
+          const cr = await fetch("https://api.sarvam.ai/voices/clone", {
+            method: "POST",
+            headers: { "api-subscription-key": sarvamKey },
+            body: fd,
+          });
+          if (cr.ok) {
+            const cj = await cr.json();
+            audioBase64 = cj.audio_b64 ?? cj.data?.audio_b64 ?? null;
+            if (audioBase64) usedClonedVoice = true;
+          }
+        } catch {
+          // Fallback to Bulbul
+        }
+      }
+      if (!audioBase64) {
+        const tts = await callBulbulTts(sarvamKey, spokenToCaller, speakerLocale);
+        audioBase64 = tts.audioBase64;
+      }
+
+      return Response.json({
+        ok: true,
+        callerName,
+        detectedLocale: targetLocale,
+        mode,
+        otpBlocked,
+        scamWarning: String(parsed.scam_warning || (otpBlocked ? "OTP / Scam call detected — blocked." : "")),
+        spokenToCaller,
+        callerSummaryForOwner: String(parsed.caller_summary_for_owner || `${callerName} is on the line — tap Start Talking when ready.`),
+        usedClonedVoice,
+        audioBase64,
+      }, { headers: CORS });
+    }
+
+    // Goldy v4.0 Action I: Kindle / Browser / PDF Touchless Sentence Explainer
+    if (body.action === "kindle_sentence_explain") {
+      const spokenUtterance = scrubPii(String(body.spokenUtterance || "")).slice(0, 600);
+      const viewportParagraph = scrubPii(String(body.viewportParagraph || "")).slice(0, 2500);
+      const locale = String(body.locale || "hi-IN");
+      const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
+      if (!sarvamKey) return Response.json({ ok: false, error: "Service unavailable" }, { status: 503, headers: CORS });
+
+      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
+        method: "POST",
+        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "sarvam-105b-conversations",
+          temperature: 0.25,
+          max_tokens: 1200,
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: `You are Goldy's Touchless Reading Helper for Kindle, Chrome, and PDFs.
+The user said a sentence they could not understand (may have slight speech errors). Match it with the visible book/page context if provided, then explain its EXACT meaning warmly in simple everyday ${locale} native script (zero academic jargon).
+Return strict JSON ONLY:
+{"matched_sentence":"clean reconstructed sentence in English/original","simple_meaning_native":"clear 1-2 sentence explanation in ${locale} native script","key_words":"2-3 hard words explained simply in ${locale}","spoken_explanation":"short natural spoken explanation in ${locale} native script (max 30 words)"}`,
+            },
+            {
+              role: "user",
+              content: `User spoke: "${spokenUtterance}"\n\nVisible page text:\n"${viewportParagraph}"`,
+            },
+          ],
+        }),
+      });
+      const llmJson = llmRes.ok ? await llmRes.json() : {};
+      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
+      const spokenExplanation = String(parsed.spoken_explanation || parsed.simple_meaning_native || "I could not catch the sentence clearly. Try reading it once more.");
+      const tts = await callBulbulTts(sarvamKey, spokenExplanation, locale);
+      return Response.json({
+        ok: true,
+        matchedSentence: String(parsed.matched_sentence || spokenUtterance),
+        simpleMeaningNative: String(parsed.simple_meaning_native || spokenExplanation),
+        keyWords: String(parsed.key_words || ""),
+        spokenExplanation,
+        audioBase64: tts.audioBase64,
+      }, { headers: CORS });
+    }
+
     // Goldy v3.0 Action B: Consumer Gemini / Bixby Conversational Assistant
     // ------------------------------------------------------------------
     if (body.action === "assistant_chat") {
