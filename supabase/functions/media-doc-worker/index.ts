@@ -234,7 +234,17 @@ Deno.serve(async (req: Request) => {
       fd.append("model", "saaras:v4");
       fd.append("mode", "codemix");
       fd.append("language_code", "unknown");
-      fd.append("keyterms", JSON.stringify(["Hey Goldy", "Goldy stop", "Start talking", "WhatsApp", "Kindle", "Camera", "explain this sentence"]));
+      const defaultKeyterms = [
+        "Hey Goldy", "Goldy", "Goldy stop", "Start talking",
+        "open YouTube", "open YouTube for me", "open WhatsApp", "open Chrome", "open Instagram", "open Spotify", "open Maps",
+        "type for me", "write for me", "dictate for me", "press enter", "clear text", "paste",
+        "scroll down", "scroll up", "go back", "go home", "take screenshot",
+        "flashlight on", "flashlight off", "set alarm", "set timer", "battery percentage",
+        "Wi-Fi settings", "Bluetooth", "Kindle", "Camera", "explain this sentence",
+        "call Maa", "call Papa", "play on YouTube"
+      ];
+      const customKeyterms = Array.isArray(body.keyterms) ? body.keyterms.map(String).slice(0, 40) : defaultKeyterms;
+      fd.append("keyterms", JSON.stringify(customKeyterms));
       const r = await fetch("https://api.sarvam.ai/speech-to-text", {
         method: "POST",
         headers: { "api-subscription-key": apiKey },

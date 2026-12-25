@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     private var pendingCameraCallback: ((String?) -> Unit)? = null
     private lateinit var bridge: PlatformBridge
+    private var fallbackVoiceEngine: GoldyTouchlessVoiceEngine? = null
 
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -67,12 +68,65 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         bridge = PlatformBridge()
         AndroidBridgeHolder.host = this
         intent?.dataString?.let { AndroidBridgeHolder.onOAuthDeepLink?.invoke(it) }
+        ensureHandsFreeListenerActive("en-IN")
 
         setContent {
             GoldenSankalpApp(
                 bridge = bridge,
                 onRequestNativeGoogleSignIn = { callback -> launchGoogleCredentialManager(callback) }
             )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ensureHandsFreeListenerActive("en-IN")
+    }
+
+    override fun onPause() {
+        fallbackVoiceEngine?.stop()
+        super.onPause()
+    }
+
+    private fun ensureHandsFreeListenerActive(locale: String) {
+        val wantsListen = isTouchlessAlwaysListening()
+        val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!wantsListen || !hasMic) {
+            fallbackVoiceEngine?.stop()
+            return
+        }
+        if (Settings.canDrawOverlays(this)) {
+            fallbackVoiceEngine?.stop()
+            if (!SkydiveOverlayService.isRunning) {
+                runCatching { toggleOverlayService(true, locale) }
+            } else {
+                SkydiveOverlayService.instance?.ensureListeningIfArmed(locale)
+            }
+        } else if (!SkydiveOverlayService.isRunning) {
+            if (fallbackVoiceEngine == null) {
+                fallbackVoiceEngine = GoldyTouchlessVoiceEngine(
+                    context = applicationContext,
+                    onCommand = { cmd ->
+                        val res = executeLocalVoiceCommand(cmd, locale)
+                        if (res != null && !res.startsWith("__")) {
+                            AndroidAudioCoordinator.lastActionSummary = res
+                            AndroidAudioCoordinator.speakQuickLocal(res)
+                        }
+                    },
+                    onEmergencyStop = { AndroidAudioCoordinator.stopAllVoiceNow() },
+                    onWakeListening = { AndroidAudioCoordinator.speakQuickLocal("Yes, I'm listening.") },
+                    onDictationText = { spoken ->
+                        val res = PhoneVoiceController.executeDictatedPayload(this, spoken)
+                        AndroidAudioCoordinator.lastActionSummary = res
+                        AndroidAudioCoordinator.speakQuickLocal("Typed it.")
+                    }
+                )
+            }
+            AndroidAudioCoordinator.onPauseBackgroundVoice = { fallbackVoiceEngine?.pauseTemporarily() }
+            AndroidAudioCoordinator.onResumeBackgroundVoice = { fallbackVoiceEngine?.resumeIfActive() }
+            AndroidAudioCoordinator.onEmergencyStopAll = { fallbackVoiceEngine?.stop() }
+            AndroidAudioCoordinator.onArmDictationWindow = { ms -> fallbackVoiceEngine?.armDictationWindow(ms) }
+            fallbackVoiceEngine?.start(locale)
         }
     }
 
@@ -243,17 +297,23 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     override fun setTouchlessAlwaysListening(enabled: Boolean, locale: String) {
         getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+            .putBoolean("always_listen_v42", enabled)
             .putBoolean("always_listen_v41", enabled)
             .putBoolean("always_listen", enabled)
             .apply()
         if (enabled && !SkydiveOverlayService.isRunning && Settings.canDrawOverlays(this)) {
+            fallbackVoiceEngine?.stop()
             toggleOverlayService(true, locale)
+        } else if (enabled && !SkydiveOverlayService.isRunning) {
+            ensureHandsFreeListenerActive(locale)
+        } else if (!enabled) {
+            fallbackVoiceEngine?.stop()
         }
         SkydiveOverlayService.instance?.setAlwaysListeningEnabled(enabled, locale)
     }
 
     override fun isTouchlessAlwaysListening(): Boolean =
-        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen_v41", false)
+        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen_v42", true)
 
     override fun openAppInfoSettings() {
         runCatching {
@@ -267,14 +327,40 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     override fun executeLocalVoiceCommand(transcript: String, locale: String): String? {
         return when (val out = PhoneVoiceController.executeLocalOrRoute(this, transcript)) {
             is PhoneVoiceController.CommandOutcome.EmergencyStop -> "__STOP__"
+            is PhoneVoiceController.CommandOutcome.ArmDictationMode -> {
+                armDictationWindow()
+                AndroidAudioCoordinator.lastActionSummary = "Typing mode ready — speak now!"
+                AndroidAudioCoordinator.speakQuickLocal("Go ahead, I am typing what you say.")
+                "Typing mode ready for 15 seconds — speak now!"
+            }
             is PhoneVoiceController.CommandOutcome.NeedsKindleExplain -> "__KINDLE__"
             is PhoneVoiceController.CommandOutcome.NeedsCameraVision -> {
                 launchTouchlessCameraVision(out.question, locale)
                 "Opening hands-free camera..."
             }
-            is PhoneVoiceController.CommandOutcome.HandledLocally -> out.message
+            is PhoneVoiceController.CommandOutcome.HandledLocally -> {
+                AndroidAudioCoordinator.lastActionSummary = out.message
+                out.message
+            }
             is PhoneVoiceController.CommandOutcome.NeedsAssistant -> null
         }
+    }
+
+    override fun armDictationWindow() {
+        val svc = SkydiveOverlayService.instance
+        if (svc != null) {
+            svc.armDictationWindow(15_000L)
+        } else {
+            fallbackVoiceEngine?.armDictationWindow(15_000L)
+            AndroidAudioCoordinator.onArmDictationWindow?.invoke(15_000L)
+        }
+    }
+
+    override fun getVoiceLiveStatus(): String {
+        val running = AndroidAudioCoordinator.isBackgroundVadRunning || AndroidAudioCoordinator.isManualRecording
+        val heard = AndroidAudioCoordinator.lastHeardTranscript.replace("\n", " ").take(120)
+        val act = AndroidAudioCoordinator.lastActionSummary.replace("\n", " ").take(140)
+        return "$running\n$heard\n$act"
     }
 
     override fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String) {
@@ -304,6 +390,8 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     }
 
     override fun onDestroy() {
+        fallbackVoiceEngine?.stop()
+        fallbackVoiceEngine = null
         if (AndroidBridgeHolder.host === this) AndroidBridgeHolder.host = null
         super.onDestroy()
     }

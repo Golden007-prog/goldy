@@ -89,4 +89,6 @@ expect class PlatformBridge {
     fun isTouchlessAlwaysListening(): Boolean
     fun openAppInfoSettings()
     fun executeLocalVoiceCommand(transcript: String, locale: String): String?
+    fun armDictationWindow()
+    fun getVoiceLiveStatus(): String
 }

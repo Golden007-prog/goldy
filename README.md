@@ -1,12 +1,40 @@
-# Goldy v4.0.1 — Fully Touchless Voice-Controlled AI Companion (`Golden007-prog/goldy`)
+# Goldy v4.1.0 — Fully Touchless Voice-Controlled AI Companion (`Golden007-prog/goldy`)
 
 **Native Kotlin Multiplatform Mobile Application for Android & iOS** — A zero-cycling, fully touchless Gemini / Bixby + Skydive personal AI companion named **`Goldy`**, built for everyday life **and** accessibility users (hands-busy cooking/driving, elders, blind/low-vision, motor/tremor, one-handed, ADHD/fatigue). Powered by **Supabase Auth + Postgres (`rxtwlaxkkmbhjfrldchi`)**, **GCP Google Sign-In (`goldy-518810`)**, and **all 11 Sarvam AI products** operating invisibly across **22 scheduled Indian languages + `en-IN`**.
 
 > **Pure Native Mobile App (Android Kotlin APK + iOS KMP/Swift ARM64 IPA)** — not a webapp. `https://goldenskaraoke.in` strictly serves the mobile installer card, App Links (`assetlinks.json`), iOS Universal Links (`apple-app-site-association`), OAuth deep-link bounce (`goldensankalp://auth/callback`), and dynamic OpenGraph share cards (`/api/og`).
 
 ## Download & Install
-- **Latest Native Releases (v4.0.1 APK + iOS IPA):** [github.com/Golden007-prog/goldy/releases/latest](https://github.com/Golden007-prog/goldy/releases/latest)
+- **Latest Native Releases (v4.1.0 APK + iOS IPA):** [github.com/Golden007-prog/goldy/releases/latest](https://github.com/Golden007-prog/goldy/releases/latest)
 - **Installer Portal:** [https://goldenskaraoke.in](https://goldenskaraoke.in)
+
+## What's New in v4.1.0 (`92,160` Instant Basic Actions + `"Hey Goldy"` Wake & Voice Typing Fix)
+- **Bulletproof `"Hey Goldy"` Always-On Listening (`GoldyTouchlessVoiceEngine` v3 + `SkydiveOverlayService`)**:
+  - Uses `MediaRecorder.AudioSource.MIC` (full AGC gain on Samsung Galaxy A23) with `VOICE_RECOGNITION` fallback, tuned adaptive RMS threshold (`max(noiseFloor * 2.1, 250.0)`), 600ms pre-roll, single-slot `pendingWav` queue, and deadlock-free `stopWorkerAndRelease()`.
+  - Runs as `microphone | specialUse` foreground service (`types=40000080`) on Android 14+ so `"Hey Goldy"` stays live even while YouTube, Kindle, or other apps are in the foreground (`always_listen_v42` enabled by default).
+  - Phonetic & Indic native-script `WakeWordMatcher` (`"Hey Goldie"`, `"Goldi"`, `"गोल्डी"`, `"গোল্ডি"`, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi, Odia) + instant ACK chime & crisp local TTS reply.
+- **`92,160` Instant Basic Phone Actions (`BasicActions90kEngine` + Supabase `007_basic_90k_actions.sql`)**:
+  - Exported to [`docs/GOLDY_90000_BASIC_ACTIONS.md`](docs/GOLDY_90000_BASIC_ACTIONS.md) (`18` families × `10` clusters × `512` = **`92,160`** actions) and seeded into Supabase `public.basic_voice_action_clusters` (`180` clusters, `92,160` total actions).
+  - Combined with `41,577` touchless life scenarios (`Touchless40kRegistry`) = **`133,737` total touchless capabilities** searchable right inside the **Voice** tab with one-tap **`Try It`** buttons.
+  - **`media-doc-worker` v3**: Expanded `saaras:v4` basic-action keyterms (`"Hey Goldy"`, `"open YouTube for me"`, `"type for me"`, `"press enter"`, `"scroll down"`, `"flashlight on"`, `"set alarm"`, etc.).
+- **3-Tier App Launcher & Polite Wrapper Normalizer (`PhoneVoiceController` v2)**:
+  - Strips `"can you"`, `"could you"`, `"please"`, `"for me"`, `"right now"`, `"mere liye"` so `"Hey Goldy, open YouTube for me"` opens YouTube (`com.google.android.youtube` + fuzzy launcher label + web fallback) in `<5ms` locally.
+  - Covers YouTube search/play/shorts, Amazon/Flipkart/Spotify/Play Store search, Google Maps navigation, contact calls & speakerphone, WhatsApp/SMS drafts, alarms & countdown timers, reminders/notes/calendar, global keys, scrolling/reels, volume & media keys, flashlight/selfie/video camera, quick settings panels, battery/time/date/network readouts, and `PAYMENT_GUARD_STOP` safety.
+- **Hands-Free Voice Typing & Field Editing (`SankalpAccessibilityService` v2)**:
+  - Say *"type for me Hello from Goldy"* or tap **`Type For Me Now (15s)`** to type directly into any focused or visible text box (`ACTION_SET_TEXT` + clipboard fallback + API 30+ `ACTION_IME_ENTER`), plus `clear`, `delete last word`, `select all`, `copy`, `cut`, `paste`, `press enter`, and `hide keyboard`. Refuses password, PIN, CVV, and OTP fields.
+- **Live Home & Voice Hub Sync**:
+  - Home Ask bar routes typed phrases through `executeLocalVoiceCommand` first, syncs live `Hands-Free: On` status, and uses a crisp 1-line placeholder.
+  - **Voice** tab features the live **`"Hey Goldy"` Status Card** (`Listening` / `Armed`, last heard phrase, last action summary), Quick Action Chips (`Open YouTube for me`, `Type: Hello!`, `Battery %`, `Current Time`, `Wi-Fi Panel`, `Scroll Down`), and `133,700+ Voice Actions` explorer.
+
+## Physical Hardware Verification (v4.1.0)
+- **Device**: Samsung Galaxy A23 (`SM_A235F`, Android 14 / SDK 34, `RZ8T50YNPMF`)
+- **Build**: Signed V2/V3 release APK (`versionCode = 6`, `versionName = "4.1.0"`), **12/12 KMP unit tests passing**, **`0` `AndroidRuntime:E` crashes**, **`0` monitor contention warnings**.
+- **Cloud STT Verification (`media-doc-worker` v3, Bulbul -> Saaras v4)**: `ALL_PASSED` (`'Hey Goldy!'`, `'Hey, Goldy, open YouTube for me.'`, `'Hey Goldy, type for me, Hello from Goldy.'`).
+- **Live Device QA (`RZ8T50YNPMF`)**:
+  - `SkydiveOverlayService` auto-started `isForeground=true` with `types=40000080` (`specialUse | microphone`) and **1 single steady `AudioRecord` (`source=1`)**.
+  - Live multilingual wake recognition worked across English, Bengali, Hindi, and Kannada while ignoring non-wake room chatter; overlay capsule stayed live right over YouTube.
+  - **`"Open YouTube for me"`** opened `com.google.android.youtube` into foreground with **0 `AudioRecord` closes**.
+  - **`"Type: Hello!"`** cleanly copied `"Hello from Goldy!"` to clipboard with prompt to enable Touchless Screen Control (Accessibility is toggled off by Android 14 Restricted Settings on the phone).
 
 ## What's Fixed in v4.0.1 (Mic Cycling & End-to-End Usability)
 - **Zero Mic ON/OFF Cycling (`GoldyTouchlessVoiceEngine` v2)**: Replaced Android's cyclic `SpeechRecognizer` restart loop with a **single steady `AudioRecord` VAD stream** (`VOICE_RECOGNITION` with `MIC` fallback, 100ms frames, 500ms pre-roll, adaptive noise floor, self-trigger mute during TTS/manual recording) calling Sarvam `saaras:v4`. Off by default until explicitly enabled in **Voice**.

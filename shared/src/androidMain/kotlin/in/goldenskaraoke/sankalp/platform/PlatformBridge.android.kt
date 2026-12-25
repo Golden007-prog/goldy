@@ -8,18 +8,24 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
+import java.util.UUID
 
 interface AndroidNativeHost {
     fun getContext(): Context
@@ -47,6 +53,8 @@ interface AndroidNativeHost {
     fun isTouchlessAlwaysListening(): Boolean
     fun openAppInfoSettings()
     fun executeLocalVoiceCommand(transcript: String, locale: String): String?
+    fun armDictationWindow()
+    fun getVoiceLiveStatus(): String
     fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String)
     fun triggerSimulatedIncomingCall(source: String, callerName: String, callerSampleSpeech: String, locale: String)
     fun launchTouchlessCameraVision(spokenQuestion: String, locale: String)
@@ -83,6 +91,15 @@ object AndroidAudioCoordinator {
     var isManualRecording: Boolean = false
 
     @Volatile
+    var isBackgroundVadRunning: Boolean = false
+
+    @Volatile
+    var lastHeardTranscript: String = ""
+
+    @Volatile
+    var lastActionSummary: String = ""
+
+    @Volatile
     var onPauseBackgroundVoice: (() -> Unit)? = null
 
     @Volatile
@@ -91,13 +108,87 @@ object AndroidAudioCoordinator {
     @Volatile
     var onEmergencyStopAll: (() -> Unit)? = null
 
+    @Volatile
+    var onArmDictationWindow: ((Long) -> Unit)? = null
+
     private var mediaPlayer: MediaPlayer? = null
+    private var localTts: TextToSpeech? = null
+    private var localTtsReady: Boolean = false
+    private var pendingQuickSpeech: String? = null
     private var recorder: AudioRecord? = null
     private var recordingThread: Thread? = null
     private var pcmBuffer = ByteArrayOutputStream()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun initContext(ctx: Context) {
         appContext = ctx.applicationContext
+    }
+
+    fun playWakeAckTone() {
+        val wasPlaying = isPlayingAudio
+        if (!wasPlaying) isPlayingAudio = true
+        Thread {
+            runCatching {
+                val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60)
+                tg.startTone(ToneGenerator.TONE_PROP_ACK, 100)
+                Thread.sleep(160)
+                tg.release()
+            }
+            if (!wasPlaying && mediaPlayer == null) {
+                isPlayingAudio = false
+            }
+        }.apply { isDaemon = true; name = "GoldyAckTone" }.start()
+    }
+
+    fun speakQuickLocal(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || clean.length > 220) return
+        val ctx = resolveContext() ?: return
+        mainHandler.post {
+            if (localTts == null) {
+                pendingQuickSpeech = clean
+                runCatching {
+                    localTts = TextToSpeech(ctx.applicationContext) { status ->
+                        localTtsReady = status == TextToSpeech.SUCCESS
+                        if (localTtsReady) {
+                            localTts?.language = Locale("en", "IN")
+                            localTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                override fun onStart(utteranceId: String?) {
+                                    isPlayingAudio = true
+                                }
+                                override fun onDone(utteranceId: String?) {
+                                    if (mediaPlayer == null) isPlayingAudio = false
+                                }
+                                @Deprecated("Deprecated in Java")
+                                override fun onError(utteranceId: String?) {
+                                    if (mediaPlayer == null) isPlayingAudio = false
+                                }
+                            })
+                            pendingQuickSpeech?.let { msg ->
+                                pendingQuickSpeech = null
+                                speakQuickInternal(msg)
+                            }
+                        }
+                    }
+                }
+            } else if (localTtsReady) {
+                speakQuickInternal(clean)
+            } else {
+                pendingQuickSpeech = clean
+            }
+        }
+    }
+
+    private fun speakQuickInternal(text: String) {
+        runCatching {
+            val params = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+            }
+            isPlayingAudio = true
+            localTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "goldy_${UUID.randomUUID()}")
+        }.onFailure {
+            if (mediaPlayer == null) isPlayingAudio = false
+        }
     }
 
     fun resolveContext(): Context? = AndroidBridgeHolder.host?.getContext() ?: appContext
@@ -159,6 +250,8 @@ object AndroidAudioCoordinator {
     private fun stopAudioInternal() {
         val mp = mediaPlayer
         mediaPlayer = null
+        pendingQuickSpeech = null
+        runCatching { localTts?.stop() }
         isPlayingAudio = false
         if (mp != null) {
             runCatching { mp.stop() }
@@ -266,9 +359,11 @@ object AndroidAudioCoordinator {
             }
             ctx.getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE)
                 .edit()
+                .putBoolean("always_listen_v42", false)
                 .putBoolean("always_listen_v41", false)
                 .putBoolean("always_listen", false)
                 .apply()
+            lastActionSummary = "Stopped immediately."
         }
         // NEVER start SkydiveOverlayService from a Stop button!
         onEmergencyStopAll?.invoke()
@@ -512,6 +607,13 @@ actual class PlatformBridge {
 
     actual fun executeLocalVoiceCommand(transcript: String, locale: String): String? =
         AndroidBridgeHolder.host?.executeLocalVoiceCommand(transcript, locale)
+
+    actual fun armDictationWindow() {
+        AndroidBridgeHolder.host?.armDictationWindow()
+    }
+
+    actual fun getVoiceLiveStatus(): String =
+        AndroidBridgeHolder.host?.getVoiceLiveStatus() ?: "false\n\n"
 
     actual fun setCallAutopilotConfig(enabled: Boolean, mode: String, clonedVoiceId: String) {
         AndroidBridgeHolder.host?.setCallAutopilotConfig(enabled, mode, clonedVoiceId)

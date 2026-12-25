@@ -1,7 +1,10 @@
 package `in`.goldenskaraoke.sankalp
 
+import `in`.goldenskaraoke.sankalp.brain.BasicActions90kEngine
+import `in`.goldenskaraoke.sankalp.brain.BasicVoiceIntent
 import `in`.goldenskaraoke.sankalp.brain.BixbySkydiveBrain
 import `in`.goldenskaraoke.sankalp.brain.Touchless40kRegistry
+import `in`.goldenskaraoke.sankalp.brain.WakeWordMatcher
 import `in`.goldenskaraoke.sankalp.network.bytesToBase64
 import `in`.goldenskaraoke.sankalp.catalog.Catalog440
 import `in`.goldenskaraoke.sankalp.engine.FrameDeltaGate
@@ -145,5 +148,60 @@ class SankalpCoreTest {
         assertTrue(Touchless40kRegistry.searchScenarios("whatsapp").isNotEmpty())
         assertTrue(Touchless40kRegistry.searchScenarios("kindle").isNotEmpty())
         assertEquals("SGVsbG8=", bytesToBase64("Hello".encodeToByteArray()))
+    }
+
+    @Test
+    fun basicActions90kCoversWakeVariantsOpenForMeTypeForMeAnd90kCount() {
+        assertTrue(BasicActions90kEngine.totalBasicActionCount() >= 90_000)
+        assertEquals(92_160, BasicActions90kEngine.totalBasicActionCount())
+        assertEquals(18, BasicActions90kEngine.FAMILIES.size)
+
+        // Wake word phonetic & Indic native-script variants
+        val (m1, r1) = WakeWordMatcher.extractAfterWake("Hey Goldie, open YouTube for me.")
+        assertTrue(m1)
+        assertEquals("open youtube for me", r1)
+        assertTrue(WakeWordMatcher.extractAfterWake("गोल्डी").first)
+        assertTrue(WakeWordMatcher.extractAfterWake("গোল্ডি").first)
+
+        // Core user-reported basic actions
+        val openYt = BasicActions90kEngine.parseBasicIntent("Hey Goldy, open YouTube for me")
+        assertTrue(openYt is BasicVoiceIntent.OpenApp)
+        assertEquals("com.google.android.youtube", openYt.packageHint)
+
+        val bareType = BasicActions90kEngine.parseBasicIntent("type for me")
+        assertTrue(bareType is BasicVoiceIntent.StartDictationMode)
+
+        val typeHello = BasicActions90kEngine.parseBasicIntent("Hey Goldy, type for me hello how are you")
+        assertTrue(typeHello is BasicVoiceIntent.TypeText)
+        assertEquals("hello how are you", typeHello.text.lowercase())
+
+        // Exact Saaras v4 transcript punctuation case ("type for me. Hello from Goldy.")
+        val typeSaarasPunct = BasicActions90kEngine.parseBasicIntent("Hey Goldy, type for me. Hello from Goldy.")
+        assertTrue(typeSaarasPunct is BasicVoiceIntent.TypeText)
+        assertEquals("Hello from Goldy", typeSaarasPunct.text)
+
+        val ytPlay = BasicActions90kEngine.parseBasicIntent("play arijit singh on youtube")
+        assertTrue(ytPlay is BasicVoiceIntent.YouTubeSearchOrPlay)
+        assertEquals("arijit singh", ytPlay.query)
+
+        val alarm = BasicActions90kEngine.parseBasicIntent("set alarm for 6:30 am")
+        assertTrue(alarm is BasicVoiceIntent.SetAlarmOrTimer)
+        assertEquals(6, alarm.hour)
+        assertEquals(30, alarm.minute)
+
+        val timer = BasicActions90kEngine.parseBasicIntent("set timer for 5 minutes")
+        assertTrue(timer is BasicVoiceIntent.SetAlarmOrTimer)
+        assertTrue(timer.isTimer)
+        assertEquals(300, timer.durationSeconds)
+
+        assertTrue(BasicActions90kEngine.parseBasicIntent("wifi settings") is BasicVoiceIntent.OpenSettingsPanel)
+        assertTrue(BasicActions90kEngine.parseBasicIntent("battery percentage") is BasicVoiceIntent.ReadDeviceStatus)
+        assertTrue(BasicActions90kEngine.parseBasicIntent("scroll down") is BasicVoiceIntent.GestureMove)
+        assertTrue(BasicActions90kEngine.parseBasicIntent("press enter") is BasicVoiceIntent.EditFieldAction)
+
+        // Hard financial guard on sensitive taps
+        val payTap = BasicActions90kEngine.parseBasicIntent("tap pay now")
+        assertTrue(payTap is BasicVoiceIntent.ClickOnScreen)
+        assertTrue(payTap.paymentBlocked)
     }
 }

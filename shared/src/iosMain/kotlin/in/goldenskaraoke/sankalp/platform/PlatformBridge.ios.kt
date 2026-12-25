@@ -304,7 +304,7 @@ actual class PlatformBridge {
         captureCameraJpegDataUri {}
     }
 
-    actual fun isTouchlessAlwaysListening(): Boolean = stdPrefs.boolForKey("goldy_always_listen_v41")
+    actual fun isTouchlessAlwaysListening(): Boolean = stdPrefs.boolForKey("goldy_always_listen_v42")
 
     actual fun openAppInfoSettings() {
         openExternalUrl("app-settings:")
@@ -320,4 +320,8 @@ actual class PlatformBridge {
         }
         return null
     }
+
+    actual fun armDictationWindow() {}
+
+    actual fun getVoiceLiveStatus(): String = "false\n\n"
 }

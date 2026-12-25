@@ -1,10 +1,13 @@
 package `in`.goldenskaraoke.sankalp
 
+import android.Manifest
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import androidx.core.content.ContextCompat
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
@@ -162,11 +165,17 @@ class SkydiveOverlayService : Service() {
             "Goldy Hands-Free active · Double-tap edge handle to stop"
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NotificationHelper.NOTIF_ID,
-                notif,
+            val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val fgsType = if (hasMic) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            }
+            try {
+                startForeground(NotificationHelper.NOTIF_ID, notif, fgsType)
+            } catch (_: Throwable) {
+                startForeground(NotificationHelper.NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            }
         } else {
             startForeground(NotificationHelper.NOTIF_ID, notif)
         }
@@ -180,7 +189,16 @@ class SkydiveOverlayService : Service() {
                 context = this,
                 onCommand = { handleTouchlessVoiceCommand(it) },
                 onEmergencyStop = { handleVoiceEmergencyStop(turnOffAlwaysListen = true) },
-                onWakeListening = { showAmbientCapsule("Listening...", "Speak your command now.", "listening") }
+                onWakeListening = {
+                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal("Yes, I'm listening.")
+                    showAmbientCapsule("Listening...", "Speak your command now.", "listening")
+                },
+                onDictationText = { spoken ->
+                    val res = PhoneVoiceController.executeDictatedPayload(this, spoken)
+                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary = res
+                    showAmbientCapsule("Typed for You", res, "ripple")
+                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal("Typed it.")
+                }
             )
         }
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onPauseBackgroundVoice = {
@@ -192,9 +210,12 @@ class SkydiveOverlayService : Service() {
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onEmergencyStopAll = {
             handleVoiceEmergencyStop(turnOffAlwaysListen = true)
         }
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onArmDictationWindow = { ms ->
+            voiceEngine?.armDictationWindow(ms)
+        }
         GoldyClonedCallAutopilot.loadConfig(this)
         val shouldListen = getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
-            .getBoolean("always_listen_v41", false)
+            .getBoolean("always_listen_v42", true)
         if (shouldListen) {
             voiceEngine?.start(locale)
         } else {
@@ -699,6 +720,7 @@ class SkydiveOverlayService : Service() {
             callTakeoverVisible = false
             if (turnOffAlwaysListen) {
                 getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+                    .putBoolean("always_listen_v42", false)
                     .putBoolean("always_listen_v41", false)
                     .putBoolean("always_listen", false)
                     .apply()
@@ -713,8 +735,17 @@ class SkydiveOverlayService : Service() {
     private fun handleTouchlessVoiceCommand(rawText: String) {
         when (val out = PhoneVoiceController.executeLocalOrRoute(this, rawText)) {
             is PhoneVoiceController.CommandOutcome.EmergencyStop -> handleVoiceEmergencyStop()
+            is PhoneVoiceController.CommandOutcome.ArmDictationMode -> {
+                voiceEngine?.armDictationWindow(15_000L)
+                `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal("Go ahead, I will type what you say.")
+                showAmbientCapsule("Typing Mode Ready", "Speak now — Goldy will type into the active box.", "listening")
+            }
             is PhoneVoiceController.CommandOutcome.HandledLocally -> {
+                `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary = out.message
                 showAmbientCapsule("Goldy", out.message, "ripple")
+                if (out.message.length <= 120) {
+                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal(out.message)
+                }
             }
             is PhoneVoiceController.CommandOutcome.NeedsCameraVision -> {
                 val camIntent = Intent(this, TouchlessCameraVisionActivity::class.java).apply {
@@ -807,10 +838,24 @@ class SkydiveOverlayService : Service() {
     fun setAlwaysListeningEnabled(enabled: Boolean, newLocale: String) {
         locale = newLocale.ifBlank { locale }
         getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
+            .putBoolean("always_listen_v42", enabled)
             .putBoolean("always_listen_v41", enabled)
             .putBoolean("always_listen", enabled)
             .apply()
         if (enabled) voiceEngine?.start(locale) else voiceEngine?.stop()
+    }
+
+    fun armDictationWindow(durationMs: Long = 15_000L) {
+        voiceEngine?.armDictationWindow(durationMs)
+    }
+
+    fun ensureListeningIfArmed(newLocale: String) {
+        locale = newLocale.ifBlank { locale }
+        val shouldListen = getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
+            .getBoolean("always_listen_v42", true)
+        if (shouldListen && !`in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.isManualRecording) {
+            voiceEngine?.start(locale)
+        }
     }
 
     private fun emergencyStop() {
@@ -862,6 +907,7 @@ class SkydiveOverlayService : Service() {
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onPauseBackgroundVoice = null
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onResumeBackgroundVoice = null
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onEmergencyStopAll = null
+        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.onArmDictationWindow = null
         voiceEngine?.stop()
         voiceEngine = null
         serviceScope.cancel()

@@ -151,6 +151,14 @@ fun GoldenSankalpApp(
         }
     }
 
+    LaunchedEffect(activeTab) {
+        while (activeTab == "goldy") {
+            overlayActive = bridge.isOverlayRunning()
+            kotlinx.coroutines.delay(1500L)
+        }
+        overlayActive = bridge.isOverlayRunning()
+    }
+
     val destinations = remember {
         listOf(
             DockDestination("goldy", "Goldy", Icons.Rounded.AutoAwesome),
@@ -209,6 +217,50 @@ fun GoldenSankalpApp(
     fun sendQueryToGoldy(queryText: String) {
         val clean = queryText.trim()
         if (clean.isEmpty()) return
+
+        // Execute all 92,160+ basic phone voice/text actions locally first (<2ms!)
+        when (val local = bridge.executeLocalVoiceCommand(clean, selectedLang.code)) {
+            "__STOP__" -> {
+                bridge.stopAllVoiceNow()
+                playingAudio = false
+                isThinking = false
+                statusNote = "Stopped immediately."
+                return
+            }
+            "__KINDLE__" -> {
+                isThinking = true
+                scope.launch {
+                    val pageText = bridge.latestBackgroundScreenContext()
+                    val (meaning, words, audio) = consumerRepo.explainKindleSentence(clean, pageText, selectedLang.code)
+                    val body = if (words.isNotBlank()) "$meaning\nKey words: $words" else meaning
+                    lastAssistantReply = AssistantChatResult(
+                        ok = true,
+                        replyText = body,
+                        nativeSpokenText = meaning,
+                        suggestedQuickAction = "Open Books",
+                        targetRoute = "life:books",
+                        audioBase64 = audio
+                    )
+                    audio?.let { bridge.playBase64Wav(it); playingAudio = true }
+                    isThinking = false
+                }
+                return
+            }
+            null -> { /* Fall through to cloud assistant */ }
+            else -> {
+                statusNote = local
+                lastAssistantReply = AssistantChatResult(
+                    ok = true,
+                    replyText = local,
+                    nativeSpokenText = local,
+                    suggestedQuickAction = "Open Voice Hub",
+                    targetRoute = "voice",
+                    audioBase64 = null
+                )
+                return
+            }
+        }
+
         val localMatch = BixbySkydiveBrain.matchIntent(clean)
         if (localMatch != null && (clean.lowercase().contains("call maa") || clean.lowercase().contains("call mom") || clean.lowercase().contains("call papa"))) {
             val targetContact = familyList.firstOrNull { clean.contains(it.name, ignoreCase = true) } ?: familyList.firstOrNull()
@@ -726,7 +778,7 @@ private fun GoldyHomeTab(
             OutlinedTextField(
                 value = askInput,
                 onValueChange = { askInput = it },
-                placeholder = { Text("Ask anything, or say 'Call Maa', 'Missed gym'...") },
+                placeholder = { Text("Say 'Open YouTube for me' or 'Type for me'...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(999.dp),
