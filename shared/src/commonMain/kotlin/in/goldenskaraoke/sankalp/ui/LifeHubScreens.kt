@@ -1,55 +1,20 @@
 package `in`.goldenskaraoke.sankalp.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.ShoppingBag
-import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.automirrored.rounded.TrendingUp
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,34 +22,37 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import `in`.goldenskaraoke.sankalp.model.AdaptiveGymResult
-import `in`.goldenskaraoke.sankalp.brain.LifeCommands
-import `in`.goldenskaraoke.sankalp.brain.LifeProgress
-import `in`.goldenskaraoke.sankalp.brain.LifeState
-import `in`.goldenskaraoke.sankalp.brain.lifeToday
-import `in`.goldenskaraoke.sankalp.model.ConsumerHelpers
-import `in`.goldenskaraoke.sankalp.model.IndicLanguage
-import `in`.goldenskaraoke.sankalp.model.OfferReminderItem
-import `in`.goldenskaraoke.sankalp.model.RoleGoalNextStepResult
-import `in`.goldenskaraoke.sankalp.model.SmartBuyAdviceResult
-import `in`.goldenskaraoke.sankalp.model.UpcomingLifeEvent
-import `in`.goldenskaraoke.sankalp.model.UserOnboardingProfile
+import `in`.goldenskaraoke.sankalp.brain.*
+import `in`.goldenskaraoke.sankalp.model.*
 import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
 import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-
-@Composable
-private fun lifeFieldColors() = goldyFieldColors()
+import kotlinx.datetime.Clock
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
 
 private val lifeNumbers = TextStyle(fontFeatureSettings = "tnum")
+private const val privateNote = "Keep passwords, banking details and verification codes private."
+
+private fun PlatformBridge.alertKey(id: Int) = "life_alert_${getLocalPref("auth_user_id")}_$id"
+
+private fun PlatformBridge.cancelLifeAlert(id: Int, onlyOn: String? = null) {
+    val key = alertKey(id)
+    if (onlyOn != null && getLocalPref(key).substringBefore('T') != onlyOn) return
+    cancelGoalReminder(id)
+    setLocalPref(key, "")
+}
 
 @Composable
-private fun rememberLifeState(): LifeState {
+internal fun rememberLifeState(): LifeState {
     val ledger = LifeCommands.ledger
     val revision by ledger.revision.collectAsState()
     var date by remember { mutableStateOf(lifeToday()) }
+    var tick by remember { mutableIntStateOf(0) }
+    val state = remember(revision, date, tick) { ledger.snapshot() }
     LaunchedEffect(ledger) {
         ledger.refresh()
         while (true) {
@@ -96,7 +64,14 @@ private fun rememberLifeState(): LifeState {
             }
         }
     }
-    return remember(revision, date) { ledger.snapshot() }
+    // Foreground updates are only for display. The ledger reconciles elapsed time after an absence.
+    LaunchedEffect(state.focusStartedAt != null) {
+        if (state.focusStartedAt != null) while (true) {
+            delay(1000)
+            tick++
+        }
+    }
+    return state
 }
 
 @Composable
@@ -116,832 +91,747 @@ fun LifeHubScreen(
     onFeedback: (String) -> Unit,
     onSectionChange: (String) -> Unit = {}
 ) {
-    val sections = remember {
-        listOf(
-            "books" to "Books",
-            "gym" to "Gym",
-            "money" to "Save",
-            "skills" to "Skills",
-            "focus" to "Focus"
-        )
-    }
-    var activeSection by remember(initialSection) {
-        mutableStateOf(initialSection.takeIf { key -> sections.any { it.first == key } } ?: "gym")
-    }
+    val sections = remember { linkedMapOf("books" to "Books", "gym" to "Gym", "money" to "Save", "skills" to "Skills", "focus" to "Focus") }
+    var active by remember(initialSection) { mutableStateOf(initialSection.takeIf { it in sections } ?: "gym") }
     val contentScroll = rememberScrollState()
-    LaunchedEffect(activeSection) { contentScroll.scrollTo(0) }
-
-    Column(modifier = Modifier.fillMaxSize()) {
+    LaunchedEffect(active) { contentScroll.scrollTo(0) }
+    Column(Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            sections.forEach { (id, label) ->
-                SelectPill(
-                    label = label,
-                    selected = activeSection == id,
-                    onClick = { activeSection = id; onSectionChange(id) }
-                )
+            sections.forEach { (id, title) ->
+                SelectPill(title, active == id, { active = id; onSectionChange(id) })
             }
         }
-
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(contentScroll)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(contentScroll)
+                .padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            when (activeSection) {
+            when (active) {
                 "books" -> BooksSection(selectedLang, legacyRepo, bridge, onFeedback)
-                "gym" -> GymAdaptiveSection(profile, selectedLang, repo, bridge, onFeedback)
-                "money" -> SaveMoneySection(profile, selectedLang, repo, bridge, onFeedback)
-                "skills" -> LearnSkillsSection(profile, bridge, onFeedback)
-                "focus" -> FocusAndGoalsSection(profile, selectedLang, repo, bridge, onFeedback)
+                "gym" -> GymSection(profile, selectedLang, repo, bridge, onFeedback)
+                "money" -> MoneySection(profile, selectedLang, repo, bridge, onFeedback)
+                "skills" -> SkillsSection(profile, bridge, onFeedback)
+                "focus" -> FocusSection(profile, selectedLang, repo, bridge, onFeedback)
             }
         }
     }
 }
 
 @Composable
-private fun BooksSection(
-    selectedLang: IndicLanguage,
-    legacyRepo: SarvamSupabaseRepository,
-    bridge: PlatformBridge,
-    onFeedback: (String) -> Unit
+private fun Heading(title: String, detail: String) {
+    val p = LocalGoldyPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = p.text)
+        Note(detail)
+    }
+}
+
+@Composable
+private fun Note(text: String) {
+    if (text.isNotBlank()) Text(text, style = lifeNumbers, fontSize = 13.sp, lineHeight = 19.sp, color = LocalGoldyPalette.current.muted)
+}
+
+@Composable
+private fun Label(text: String) {
+    Text(text, style = lifeNumbers, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = LocalGoldyPalette.current.text)
+}
+
+@Composable
+private fun LifeCard(content: @Composable ColumnScope.() -> Unit) {
+    SmokedGlassCard {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+@Composable
+private fun Expand(title: String, open: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val p = LocalGoldyPalette.current
+    var expanded by remember { mutableStateOf(open) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .goldyClick { expanded = !expanded }.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.text, modifier = Modifier.weight(1f))
+            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = p.muted)
+        }
+        if (expanded) LifeCard(content)
+    }
+}
+
+@Composable
+private fun Strip(content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(end = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+}
+
+@Composable
+private fun Action(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val p = LocalGoldyPalette.current
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk, disabledContainerColor = p.surfaceSubtle, disabledContentColor = p.muted)) {
+        Text(label, style = lifeNumbers, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String, modifier: Modifier = Modifier, type: KeyboardType = KeyboardType.Text, onEdit: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = { input ->
+            when (type) {
+                KeyboardType.Number -> if (input.all(Char::isDigit)) onEdit(input.take(9))
+                KeyboardType.Decimal -> if (input.all { it.isDigit() || it == '.' } && input.count { it == '.' } <= 1) onEdit(input.take(11))
+                else -> onEdit(input.take(250))
+            }
+        },
+        singleLine = true, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        keyboardOptions = KeyboardOptions(keyboardType = type), modifier = modifier.fillMaxWidth(),
+        colors = goldyFieldColors(), shape = RoundedCornerShape(14.dp), textStyle = lifeNumbers
+    )
+}
+
+@Composable
+private fun Meter(value: Int, target: Int) {
+    val p = LocalGoldyPalette.current
+    if (target > 0) LinearProgressIndicator(
+        progress = { (value.toFloat() / target).coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
+        color = p.ink, trackColor = p.border
+    )
+}
+
+@Composable
+private fun Reminder(
+    id: Int, title: String, body: String, section: String, bridge: PlatformBridge, onFeedback: (String) -> Unit,
+    day: LocalDate? = null, initial: String = "19:00", onScheduled: (String, Int) -> Unit = { _, _ -> }
 ) {
+    var visible by remember(id) { mutableStateOf(false) }
+    var time by remember(id, initial) { mutableStateOf(initial) }
+    val previous = if (section == "money") "" else bridge.getLocalPref(bridge.alertKey(id))
+    var confirmation by remember(id, day, previous) {
+        mutableStateOf(customReminder(previous.substringBefore('T'), previous.substringAfter('T'))?.label.orEmpty())
+    }
+    if (!visible) {
+        Strip {
+            SelectPill(if (confirmation.isBlank()) "Remind me" else confirmation, false, { visible = true })
+            if (confirmation.isNotBlank()) SelectPill("Cancel alert", false, {
+                bridge.cancelLifeAlert(id)
+                confirmation = ""
+                onFeedback("Reminder canceled.")
+            })
+        }
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Note(if (day == null) "Choose the next time for a one-off reminder." else "Reminder for ${day.brief()}")
+        Strip {
+            listOf("07:00", "13:00", "19:00", "21:30").forEach { t -> SelectPill(t, t == time, { time = t }) }
+        }
+        Field("Time · 24-hour HH:mm", time) { time = it.take(5) }
+        val parsed = runCatching { LocalTime.parse(time) }.getOrNull()
+        val plan = parsed?.let { lifeReminder(it, day) }
+        if (plan == null) Note("Choose a future time in HH:mm format.")
+        if (bridge.isAndroid && bridge.getPermissionChecklist().any { it.first == "Reminders" && !it.second }) {
+            Note("Allow notifications to receive this reminder.")
+            SelectPill("Allow reminders", false, { bridge.requestFeaturePermission("reminders") })
+        }
+        Strip {
+            SelectPill("Cancel", false, { visible = false })
+            if (plan != null) SelectPill("Set · ${plan.label}", true, {
+                val current = lifeReminder(parsed ?: return@SelectPill, day)
+                val alarmId = if (section == "money") bridge.allocateAppointment() else id
+                if (current == null || current.date != plan.date) {
+                    onFeedback("That time passed. Choose a new time.")
+                } else if (alarmId != null && bridge.scheduleGoalReminder(alarmId, title, body, current.dueAtMillis, "life:$section")) {
+                    bridge.setLocalPref(bridge.alertKey(alarmId), "${current.date}T${current.time}")
+                    confirmation = if (section == "money") "" else "${current.date} · ${current.time}"
+                    visible = false
+                    onScheduled(current.label, alarmId)
+                    onFeedback("Reminder set · ${current.label}")
+                } else {
+                    onFeedback(if (bridge.isAndroid) "Check notification permissions and try again." else "Use Reminders on your iPhone for this alert.")
+                }
+            })
+        }
+    }
+}
+
+@Composable
+private fun BooksSection(lang: IndicLanguage, repo: SarvamSupabaseRepository, bridge: PlatformBridge, feedback: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val life = rememberLifeState()
-    val books = life.books
-    val activeBook = books.indexOfFirst { it.totalPages == 0 || it.currentPage < it.totalPages }
     val ledger = LifeCommands.ledger
-    var newTitle by remember { mutableStateOf("") }
-    var newPages by remember { mutableStateOf("") }
-    var hardWord by remember { mutableStateOf("") }
+    val plan = life.todayReading()
+    val current = plan.book
+    var title by remember { mutableStateOf("") }
+    var length by remember { mutableStateOf("") }
+    var pages by remember(current?.id, plan.pagesLeftToday) { mutableStateOf(plan.pagesLeftToday.takeIf { it > 0 }?.toString().orEmpty()) }
+    var word by remember { mutableStateOf("") }
     var sentence by remember { mutableStateOf("") }
-    var meaningResult by remember { mutableStateOf<String?>(null) }
+    var meaning by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
-    Text("Reading shelf", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-    Text("${life.pagesToday} pages today · Daily goal 10", style = lifeNumbers, fontSize = 13.sp, color = LocalGoldyPalette.current.muted)
-    if (books.isEmpty()) {
-        Text("Add your first book or say “Read 15 pages” to start a reading log.", fontSize = 14.sp, color = LocalGoldyPalette.current.text)
+    Heading("Read more books", "${life.pagesToday} of ${life.readingGoal} pages today")
+    LifeCard {
+        Meter(life.pagesToday, life.readingGoal)
+        if (current != null) {
+            Label(current.title)
+            val page = current.currentPage + 1
+            Note(when {
+                plan.pagesLeftToday == 0 -> "Goal reached. Pick up at page $page tomorrow."
+                plan.pagesLeftToday == 1 -> "Read page $page next."
+                else -> "Next up · pages $page–${page + plan.pagesLeftToday - 1}"
+            })
+            if (plan.finish != null) Note("${current.currentPage} of ${current.totalPages} pages · Finish by ${plan.finish.brief()} at this pace")
+        } else {
+            Label(if (life.books.isEmpty()) "Start with a few pages" else "Your shelf is complete")
+            Note("Log pages here or say “Read 15 pages”. Add a title below for a finish date.")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Field("Pages read", pages, Modifier.weight(1f), KeyboardType.Number) { pages = it.take(5) }
+            SelectPill("Log pages", true, {
+                val n = pages.toIntOrNull()
+                if (n == null || n !in 1..10000) feedback("Enter a page count.") else {
+                    feedback(ledger.read(n, current?.id))
+                    if (ledger.snapshot().pagesToday >= life.readingGoal) bridge.cancelLifeAlert(10000, life.date.toString())
+                    pages = ""
+                }
+            })
+        }
+        Reminder(10000, "Reading time", "Open Books to continue reading.", "books", bridge, feedback, initial = "21:30")
     }
-
-    books.forEachIndexed { idx, book ->
-        val progress = (book.currentPage.toFloat() / book.totalPages.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-        SmokedGlassCard(cornerRadius = 22.dp) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(book.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-                    if (idx == activeBook) {
-                        Text("Current read", fontSize = 12.sp, color = LocalGoldyPalette.current.muted)
-                    }
-                }
-                GoldyGlassBadge(if (book.totalPages > 0) "${book.currentPage}/${book.totalPages}p" else "${book.currentPage} pages")
+    Expand("Add a book", open = life.books.isEmpty()) {
+        Field("Book title", title) { title = it.take(100) }
+        Field("Total pages (optional)", length, type = KeyboardType.Number) { length = it.take(6) }
+        Action("Add to shelf", title.isNotBlank() && (length.isEmpty() || (length.toIntOrNull() ?: 0) in 1..100000)) {
+            feedback(ledger.addBook(title, length.toIntOrNull() ?: 0))
+            if (ledger.snapshot().books.size > life.books.size) {
+                title = ""
+                length = ""
             }
-            Spacer(Modifier.height(8.dp))
-            if (book.totalPages > 0) LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
-                color = LocalGoldyPalette.current.ink,
-                trackColor = LocalGoldyPalette.current.border
-            )
-            if (book.takeaway.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text("Key takeaway: ${book.takeaway}", fontSize = 12.sp, color = LocalGoldyPalette.current.muted, lineHeight = 17.sp)
+        }
+    }
+    Expand("Daily reading goal · ${life.readingGoal} pages") {
+        Strip {
+            listOf(5, 10, 15, 20, 30).forEach { n ->
+                SelectPill("$n pages", n == life.readingGoal, { feedback(ledger.setReadingGoal(n)) })
             }
-            Spacer(Modifier.height(8.dp))
-            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (book.totalPages == 0 || book.currentPage < book.totalPages) {
-                    SelectPill("+10 pages", false, onClick = { onFeedback(ledger.read(10, book.id)) })
-                }
-                SelectPill("Remind me", false, onClick = {
-                    val plan = ReminderSlot.Reading.plan()
-                    bridge.scheduleLocalReminder(10_000 + idx, "Reading time", "Open Books to continue reading.", plan.delayMinutes)
-                    onFeedback("Reading reminder · ${plan.label}")
+        }
+        Note("For a custom target, say “Set reading goal to 12 pages”.")
+    }
+    if (life.books.isNotEmpty()) Expand("Your shelf · ${life.books.size}") {
+        life.books.forEach { book ->
+            Label(book.title)
+            if (book.totalPages > 0) Meter(book.currentPage, book.totalPages)
+            Note(if (book.totalPages > 0) "${book.currentPage} / ${book.totalPages} pages" else "${book.currentPage} pages")
+            if (book.takeaway.isNotBlank()) Note(book.takeaway)
+            if (book.totalPages == 0 || book.currentPage < book.totalPages) Strip {
+                if (current != book) SelectPill("Read next", false, { feedback(ledger.makeCurrent(book.id)) })
+                SelectPill("+10 pages", false, {
+                    feedback(ledger.read(10, book.id))
+                    if (ledger.snapshot().pagesToday >= life.readingGoal) bridge.cancelLifeAlert(10000, life.date.toString())
                 })
             }
         }
     }
-
-    SmokedGlassCard(cornerRadius = 22.dp) {
-        Text("Add a Book", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = newTitle,
-            onValueChange = { newTitle = it.take(100) },
-            placeholder = { Text("Book title", maxLines = 1) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = lifeFieldColors()
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = newPages,
-                onValueChange = { newPages = it.filter(Char::isDigit).take(6) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                placeholder = { Text("Pages (optional)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                colors = lifeFieldColors()
-            )
-            Button(
-                onClick = {
-                    val feedback = ledger.addBook(newTitle, newPages.toIntOrNull() ?: 0)
-                    if (ledger.snapshot().books.size > books.size) {
-                        newTitle = ""
-                        newPages = ""
+    Expand("Explain a word aloud") {
+        Field("Word", word) { word = it }
+        Field("Sentence from your book", sentence) { sentence = it }
+        Note("Goldy sends the word and sentence for an online explanation and reads the answer aloud.")
+        Action(if (busy) "Reading…" else "Explain in ${lang.nativeName}", !busy && word.isNotBlank() && sentence.isNotBlank()) {
+            val target = word.trim()
+            val excerpt = sentence.trim()
+            if (!ReminderPolicy.cloudSafe(target, excerpt)) {
+                feedback(privateNote)
+                return@Action
+            }
+            busy = true
+            scope.launch {
+                val result = runCatching { repo.runZeroTouchRead(target, excerpt, target, lang.code) }.getOrNull()
+                ensureActive()
+                busy = false
+                if (word.trim() != target || sentence.trim() != excerpt) return@launch
+                meaning = when {
+                    result == null -> "Try again when connected."
+                    !ReminderPolicy.cloudSafe(result.contextualMeaning, result.englishGloss, result.whisperLine,
+                        result.targetWord, result.fullSentence, result.nativeSyllables, result.romanPhonetic) -> privateNote
+                    else -> {
+                        if (result.whisperLine.isNotBlank() || result.contextualMeaning.isNotBlank()) {
+                            result.audioBase64?.let { bridge.playBase64Wav(it) }
+                        }
+                        "${result.contextualMeaning}\n${result.englishGloss}"
                     }
-                    onFeedback(feedback)
-                },
-                enabled = newTitle.isNotBlank() && (newPages.isEmpty() || (newPages.toIntOrNull() ?: 0) in 1..100_000),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-            ) {
-                Icon(Icons.Rounded.Add, "Add book")
+                }
             }
         }
-    }
-
-    SmokedGlassCard(cornerRadius = 22.dp, borderBrush = LocalGoldyPalette.current.accentBrush) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.AutoMirrored.Rounded.MenuBook, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
-            Text("Explain Any Hard Word Aloud", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-        }
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = hardWord, onValueChange = { hardWord = it }, label = { Text("Hard word") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), colors = lifeFieldColors())
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = sentence, onValueChange = { sentence = it }, label = { Text("Sentence from your book") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), colors = lifeFieldColors())
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = {
-                busy = true
-                scope.launch {
-                    runCatching {
-                        legacyRepo.runZeroTouchRead(hardWord.trim(), sentence.trim(), hardWord.trim(), selectedLang.code)
-                    }.onSuccess { res ->
-                        meaningResult = "${res.contextualMeaning}\n${res.englishGloss}"
-                        res.audioBase64?.let { bridge.playBase64Wav(it) }
-                    }.onFailure {
-                        meaningResult = "Could not load explanation right now."
-                    }
-                    busy = false
-                }
-            },
-            enabled = !busy && hardWord.isNotBlank() && sentence.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(999.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-        ) {
-            if (busy) FourPetalThinkingSpinner(size = 18.dp, color = LocalGoldyPalette.current.onInk)
-            else Text("Explain in ${selectedLang.nativeName}", fontWeight = FontWeight.Bold)
-        }
-        if (meaningResult != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(meaningResult!!, fontSize = 13.sp, lineHeight = 19.sp, color = LocalGoldyPalette.current.text)
-        }
+        Note(meaning)
     }
 }
 
 @Composable
-private fun GymAdaptiveSection(
-    profile: UserOnboardingProfile,
-    selectedLang: IndicLanguage,
-    repo: ConsumerRepository,
-    bridge: PlatformBridge,
-    onFeedback: (String) -> Unit
+private fun GymSection(
+    profile: UserOnboardingProfile, lang: IndicLanguage, repo: ConsumerRepository,
+    bridge: PlatformBridge, feedback: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val ledger = LifeCommands.ledger
     val life = rememberLifeState()
-    val splitIndex = life.splitIndex
-    val completedThisWeek = life.completedThisWeek
-    val missedAdapted = life.missedThisWeek
-    var availableMins by remember { mutableIntStateOf(35) }
-    val hydrationGlasses = life.glasses
-    val p = LocalGoldyPalette.current
-    val events = life.events
-    var eventTitle by remember { mutableStateOf("") }
-    var eventDate by remember { mutableStateOf("") }
-    var eventType by remember { mutableStateOf("match") }
-    var coachPlan by remember { mutableStateOf<AdaptiveGymResult?>(null) }
+    val schedule = life.nextWorkout(profile.workoutDaysTarget)
+    val events = life.events.filter { it.eventDate >= life.date.toString() }
+    val next = schedule.next
+    var title by remember { mutableStateOf("") }
+    var eventDate by remember(life.date) { mutableStateOf(life.date.afterDays(1).toString()) }
+    var kind by remember { mutableStateOf("match") }
+    var coaching by remember { mutableStateOf<AdaptiveGymResult?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    Text("Your training week", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = p.text)
-
-    SmokedGlassCard(cornerRadius = 22.dp, borderBrush = LocalGoldyPalette.current.accentBrush) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(ConsumerHelpers.WORKOUT_SPLITS[splitIndex], fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
-                Text("$completedThisWeek of ${profile.workoutDaysTarget} days this week", style = lifeNumbers, fontSize = 13.sp, color = p.muted)
-                if (missedAdapted > 0) {
-                    Text("Shifted $missedAdapted · Your next session stays ready.", style = lifeNumbers, fontSize = 12.sp, color = p.muted)
+    Heading("Hit the gym", "${life.completedThisWeek} of ${profile.workoutDaysTarget} training days this week")
+    LifeCard {
+        Meter(life.completedThisWeek, profile.workoutDaysTarget)
+        Label(ConsumerHelpers.WORKOUT_SPLITS[life.splitIndex])
+        Note(when {
+            next == null -> "Your next two weeks are full. Choose a free day in Events."
+            life.gymMissedToday -> "No catch-up needed. Continue on ${next.brief()}."
+            life.completedThisWeek >= profile.workoutDaysTarget -> "Weekly goal reached. Next session · ${next.brief()}"
+            schedule.savedForNextWeek -> "Pick this session up next week on ${next.brief()}."
+            next == life.date -> "Next up · Today, whenever you have time."
+            else -> "Next open day · ${next.brief()}"
+        })
+        if (schedule.days.size > 1) Note(schedule.days.joinToString("   ·   ") { it.brief() })
+        Strip {
+            listOf(10, 20, 35, 50).forEach { m ->
+                SelectPill("$m min", m == life.workoutMinutes, { ledger.chooseWorkout(m); coaching = null })
+            }
+        }
+        if (!life.gymDoneToday) Strip {
+            SelectPill("Mark done", true, {
+                feedback(ledger.gym(true))
+                if (ledger.snapshot().gymDoneToday) bridge.cancelLifeAlert(20000, life.date.toString())
+                coaching = null
+            })
+            if (!life.gymMissedToday) SelectPill("Missed today", false, {
+                feedback(ledger.gym(false))
+                if (ledger.snapshot().gymMissedToday) bridge.cancelLifeAlert(20000, life.date.toString())
+            })
+        }
+        if (next != null) Reminder(20000, "Training time", "Open Gym for your next session.", "gym", bridge, feedback, day = next)
+    }
+    Expand("Upcoming events · ${events.size}") {
+        Note("Keep a day free for travel, work or a match. Your next session moves to an open day.")
+        events.forEach { event ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Label(event.title)
+                    Note(event.eventDate)
                 }
-            }
-            GoldyGlassBadge(if (life.gymDoneToday) "Next up" else "Today")
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            listOf(20, 35, 50).forEach { m ->
-                SelectPill("${m} min", availableMins == m, { availableMins = m }, Modifier.weight(1f))
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { onFeedback(ledger.gym(done = false)) },
-                enabled = !life.gymDoneToday && !life.gymMissedToday,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, p.border)
-            ) {
-                Text(if (life.gymMissedToday) "Shifted" else "Missed today", fontSize = 12.sp, color = p.text, fontWeight = FontWeight.SemiBold)
-            }
-            Button(
-                onClick = { onFeedback(ledger.gym(done = true)) },
-                enabled = !life.gymDoneToday,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-            ) {
-                Text(if (life.gymDoneToday) "Logged" else "Mark done", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = {
-                busy = true
-                scope.launch {
-                    val evSummary = events.joinToString("; ") { "${it.title} (${it.eventDate}, ${it.eventType})" }
-                    val res = repo.getAdaptiveGymPlan(missedAdapted > 0, availableMins, evSummary, profile.roleAmbition, selectedLang.code)
-                    coachPlan = res
-                    res.audioBase64?.let { bridge.playBase64Wav(it) }
-                    busy = false
-                }
-            },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(999.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-        ) {
-            if (busy) FourPetalThinkingSpinner(size = 18.dp, color = LocalGoldyPalette.current.onInk)
-            else Text("Build Today's Flexible Plan", fontWeight = FontWeight.Bold)
-        }
-    }
-
-    coachPlan?.let { plan ->
-        SmokedGlassCard(cornerRadius = 22.dp) {
-            Text(plan.planTitle, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-            Text(plan.guiltFreeNote, fontSize = 12.sp, color = p.muted)
-            Spacer(Modifier.height(6.dp))
-            plan.exercises.forEach { ex ->
-                Text("• $ex", fontSize = 13.sp, color = LocalGoldyPalette.current.text, lineHeight = 19.sp)
-            }
-            if (plan.eventTimeAdvice.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text("Event timing: ${plan.eventTimeAdvice}", fontSize = 12.sp, color = LocalGoldyPalette.current.muted)
-            }
-            if (plan.mealTip.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text("Protein meal: ${plan.mealTip}", fontSize = 12.sp, color = LocalGoldyPalette.current.muted)
-            }
-        }
-    }
-
-    SmokedGlassCard(cornerRadius = 22.dp) {
-        Text("Daily hydration", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
-        Text("$hydrationGlasses of 8 glasses today", style = lifeNumbers, fontSize = 13.sp, color = p.muted)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SelectPill("−1 glass", false, onClick = { onFeedback(ledger.water(-1)) })
-            SelectPill("+1 glass", true, onClick = { onFeedback(ledger.water(1)) })
-        }
-        Spacer(Modifier.height(8.dp))
-        LinearProgressIndicator(
-            progress = { (hydrationGlasses / 8f).coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
-            color = p.ink,
-            trackColor = p.border
-        )
-    }
-
-    // Upcoming Events & Time Manager
-    SmokedGlassCard(cornerRadius = 22.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Rounded.CalendarMonth, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
-            Text("Upcoming events", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
-        }
-        Text("Add matches, exams, weddings, or shifts so your workouts adapt automatically.", fontSize = 12.sp, color = LocalGoldyPalette.current.muted)
-        Spacer(Modifier.height(8.dp))
-        events.forEach { ev ->
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = LocalGoldyPalette.current.surfaceSubtle,
-                border = BorderStroke(1.dp, LocalGoldyPalette.current.border)
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(ev.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text, modifier = Modifier.weight(1f))
-                        Text(ev.eventDate, fontSize = 11.sp, color = LocalGoldyPalette.current.ink)
-                    }
-                    Text(ev.adjustmentNote, fontSize = 11.sp, color = LocalGoldyPalette.current.muted, lineHeight = 16.sp)
+                IconButton(onClick = { feedback(ledger.removeEvent(event.id)); coaching = null }) {
+                    Icon(Icons.Rounded.Delete, "Remove ${event.title}", tint = LocalGoldyPalette.current.muted)
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = eventTitle, onValueChange = { eventTitle = it.take(100) }, placeholder = { Text("Event name", maxLines = 1) }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), colors = lifeFieldColors())
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = eventDate, onValueChange = { eventDate = it.take(30) }, label = { Text("Date") }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(14.dp), colors = lifeFieldColors())
-            Button(
-                onClick = {
-                    if (eventTitle.isNotBlank()) {
-                        val note = ConsumerHelpers.buildEventGymAdjustment(eventType, eventTitle.trim())
-                        val event = UpcomingLifeEvent("ev-${events.size + 1}", eventTitle.trim(), eventDate.ifBlank { "Soon" }, eventType, note)
-                        onFeedback(ledger.addEvent(event))
-                        if (ledger.snapshot().events.firstOrNull() == event) {
-                            bridge.scheduleLocalReminder(20_000 + events.size, "Training plan", "Open Gym to review your upcoming event.", 1)
-                            eventTitle = ""
-                            eventDate = ""
-                        }
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-            ) { Text("Add", fontWeight = FontWeight.Bold) }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("match", "wedding", "exam", "travel", "shift").forEach { t ->
-                SelectPill(t.replaceFirstChar { it.uppercase() }, eventType == t, { eventType = t })
+        Strip {
+            listOf("match", "wedding", "exam", "travel", "shift").forEach { choice ->
+                SelectPill(choice.replaceFirstChar { it.uppercase() }, choice == kind, { kind = choice })
             }
+        }
+        Field("Event name (optional)", title) { title = it.take(100) }
+        Strip {
+            (0..6).forEach { d ->
+                val date = life.date.afterDays(d)
+                SelectPill(when (d) { 0 -> "Today"; 1 -> "Tomorrow"; else -> date.brief() }, date.toString() == eventDate, { eventDate = date.toString() })
+            }
+        }
+        Field("Date · YYYY-MM-DD", eventDate) { eventDate = it.take(10) }
+        val valid = runCatching { LocalDate.parse(eventDate) >= life.date }.getOrDefault(false)
+        if (!valid) Note("Choose today or a future date.")
+        Action("Keep this day free", valid) {
+            val name = title.trim().ifBlank { kind.replaceFirstChar { it.uppercase() } }
+            val event = UpcomingLifeEvent("ev-${Clock.System.now().toEpochMilliseconds()}", name, eventDate, kind, "Reserved day")
+            feedback(ledger.addEvent(event))
+            if (event in ledger.snapshot().events) {
+                bridge.cancelLifeAlert(20000, eventDate)
+                title = ""
+                coaching = null
+            }
+        }
+    }
+    Expand("Daily hydration · ${life.glasses} of 8 glasses") {
+        Meter(life.glasses, 8)
+        Strip {
+            SelectPill("−1 glass", false, { feedback(ledger.water(-1)) })
+            SelectPill("+1 glass", true, { feedback(ledger.water(1)) })
+        }
+    }
+    Expand("Build a workout") {
+        Note("For an online plan, Goldy shares your goal, available minutes, missed sessions and event types and dates. Event names stay on this device.")
+        Action(if (busy) "Preparing…" else "Build a plan", !busy) {
+            val dates = events.joinToString(", ") { "${it.eventType} on ${it.eventDate}" }
+            if (!ReminderPolicy.cloudSafe(profile.roleAmbition, dates, "Workout")) {
+                feedback(privateNote)
+                return@Action
+            }
+            busy = true
+            scope.launch {
+                val result = repo.getAdaptiveGymPlan(life.missedThisWeek > 0, life.workoutMinutes, dates, profile.roleAmbition, lang.code)
+                ensureActive()
+                busy = false
+                if (!ReminderPolicy.cloudSafe(result.planTitle, result.guiltFreeNote, result.mealTip, result.eventTimeAdvice,
+                        result.spokenCoach, *result.exercises.toTypedArray())) {
+                    feedback(privateNote)
+                    return@launch
+                }
+                coaching = result
+                if (result.spokenCoach.isNotBlank()) result.audioBase64?.let { bridge.playBase64Wav(it) }
+            }
+        }
+        coaching?.let { plan ->
+            Label(plan.planTitle)
+            Note(plan.guiltFreeNote)
+            plan.exercises.forEachIndexed { i, ex -> Note("${i + 1}. $ex") }
+            Note(plan.eventTimeAdvice)
+            Note(plan.mealTip)
         }
     }
 }
 
-private fun formatInr(amount: Int): String {
-    val s = amount.toString()
-    if (s.length <= 3) return "₹$s"
-    val last3 = s.takeLast(3)
-    val rest = s.dropLast(3).reversed().chunked(2).joinToString(",").reversed()
-    return "₹$rest,$last3"
+private fun inr(amount: Long): String {
+    val digits = (amount / 100).toString()
+    val whole = if (digits.length <= 3) digits else digits.dropLast(3).reversed().chunked(2).joinToString(",").reversed() + "," + digits.takeLast(3)
+    val tail = if (amount % 100 == 0L) "" else "." + (amount % 100).toString().padStart(2, '0')
+    return "₹$whole$tail"
 }
 
 @Composable
-private fun SaveMoneySection(
-    profile: UserOnboardingProfile,
-    selectedLang: IndicLanguage,
-    repo: ConsumerRepository,
-    bridge: PlatformBridge,
-    onFeedback: (String) -> Unit
+private fun MoneySection(
+    profile: UserOnboardingProfile, lang: IndicLanguage, repo: ConsumerRepository,
+    bridge: PlatformBridge, feedback: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var itemName by remember { mutableStateOf("") }
-    var priceText by remember { mutableStateOf("") }
-    var savedAmount by remember { mutableStateOf("") }
+    val life = rememberLifeState()
+    val ledger = LifeCommands.ledger
+    var amount by remember { mutableStateOf("") }
+    var item by remember { mutableStateOf("") }
+    var price by remember { mutableStateOf("") }
+    var shop by remember { mutableStateOf("") }
+    var shipping by remember { mutableStateOf("") }
+    var discount by remember { mutableStateOf("") }
+    var count by remember { mutableStateOf("1") }
+    var shopCount by remember { mutableStateOf("1") }
     var platform by remember { mutableStateOf("Amazon") }
-    val p = LocalGoldyPalette.current
-    val life = rememberLifeState()
-    val ledger = LifeCommands.ledger
-    val savedTotal = life.savedInr
-    var advice by remember { mutableStateOf<SmartBuyAdviceResult?>(null) }
+    var other by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    val offers = life.offers
-
-    Text("Monthly savings", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = p.text)
-
-    SmokedGlassCard(cornerRadius = 22.dp, borderBrush = LocalGoldyPalette.current.hairlineBrush) {
-        Text(formatInr(savedTotal), style = lifeNumbers, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = p.text)
-        if (profile.monthlySavingsGoalInr > 0) {
-            Text("Goal ${formatInr(profile.monthlySavingsGoalInr)}", style = lifeNumbers, fontSize = 13.sp, color = p.muted)
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { (savedTotal.toFloat() / profile.monthlySavingsGoalInr).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
-                color = p.ink, trackColor = p.border
-            )
-        }
-        Spacer(Modifier.height(16.dp))
+    var advice by remember { mutableStateOf<SmartBuyAdviceResult?>(null) }
+    val goal = profile.monthlySavingsGoalInr
+    val saved = life.savedInr
+    Heading("Save more money", if (goal > 0) "Monthly goal · ${inr(goal * 100L)}" else "Saved this month")
+    LifeCard {
+        Text(inr(saved * 100L), style = lifeNumbers, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
+        Meter(saved, goal)
+        if (goal > 0) Note(if (saved >= goal) "Goal reached this month." else "${inr((goal - saved) * 100L)} to go this month.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = savedAmount,
-                onValueChange = { savedAmount = it.filter(Char::isDigit).take(9) },
-                label = { Text("Saved (₹)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                colors = lifeFieldColors()
-            )
-            Button(
-                onClick = {
-                    val amount = savedAmount.toIntOrNull() ?: 0
-                    onFeedback(ledger.savings(amount))
-                    if (ledger.snapshot().savedInr > savedTotal) savedAmount = ""
-                },
-                enabled = (savedAmount.toIntOrNull() ?: 0) > 0,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
-            ) { Text("Add", fontWeight = FontWeight.Bold) }
+            Field("Saved ₹", amount, Modifier.weight(1f), KeyboardType.Number) { amount = it }
+            SelectPill("Log saving", true, {
+                val rupees = amount.toIntOrNull()
+                if (rupees == null || rupees <= 0) feedback("Enter a positive amount.") else {
+                    feedback(ledger.savings(rupees))
+                    if (ledger.snapshot().savedInr > saved) amount = ""
+                }
+            })
         }
     }
-
-    SmokedGlassCard(cornerRadius = 22.dp, borderBrush = LocalGoldyPalette.current.accentBrush) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Rounded.ShoppingBag, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
-            Text("Before you buy", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
+    Expand("Compare prices", open = true) {
+        Field("Item (optional)", item) { item = it.take(100); advice = null }
+        Strip {
+            listOf("Amazon", "Flipkart", "Myntra", "Blinkit", "Zepto", "Other").forEach { store ->
+                SelectPill(store, platform == store, { platform = store; advice = null })
+            }
         }
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = itemName, onValueChange = { itemName = it.take(100) }, label = { Text("Item") }, placeholder = { Text("e.g. Earbuds", maxLines = 1) }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), colors = lifeFieldColors())
-        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = priceText,
-                onValueChange = { priceText = it.filter(Char::isDigit).take(9) },
-                label = { Text("Online Price (₹)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                colors = lifeFieldColors()
-            )
+            Field("Online ₹", price, Modifier.weight(1f), KeyboardType.Decimal) { price = it; advice = null }
+            Field("Local shop ₹", shop, Modifier.weight(1f), KeyboardType.Decimal) { shop = it }
         }
-        Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Amazon", "Flipkart", "Myntra", "Blinkit/Zepto", "Swiggy/Zomato").forEach { p ->
-                SelectPill(p, platform == p, { platform = p })
+        Expand("Discount, delivery & pack size") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field("Discount %", discount, Modifier.weight(1f), KeyboardType.Decimal) { discount = it; advice = null }
+                Field("Delivery ₹", shipping, Modifier.weight(1f), KeyboardType.Decimal) { shipping = it; advice = null }
             }
+            Note("Use the same units for both prices, such as grams or pieces.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field("Online units", count, Modifier.weight(1f), KeyboardType.Number) { count = it.take(6) }
+                Field("Local units", shopCount, Modifier.weight(1f), KeyboardType.Number) { shopCount = it.take(6) }
+            }
+            Note("Compare the same online pack on a second site, including delivery.")
+            Field("Other site ₹", other, type = KeyboardType.Decimal) { other = it }
         }
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = {
-                val queryItem = itemName.trim()
-                val price = priceText.toIntOrNull() ?: return@Button
-                busy = true
-                scope.launch {
-                    val res = repo.analyzeSmartBuy(queryItem, price, platform, profile.monthlySavingsGoalInr, selectedLang.code)
-                    advice = res
-                    res.audioBase64?.let { bridge.playBase64Wav(it) }
-                    busy = false
+        val delivered = deliveredPrice(price, shipping, discount)
+        val result = compareMarket(price, shop, shipping, discount, count, shopCount)
+        val quoted = paise(other)
+        val onlineName = if (platform == "Other") "Online" else platform
+        if (result != null) {
+            val alternate = quoted?.takeIf { it > 0 }?.let { (it + result.onlineCount / 2) / result.onlineCount }
+            val offers = listOfNotNull(
+                onlineName to result.onlinePerUnit,
+                "Local shop" to result.localPerUnit,
+                alternate?.let { "Other site" to it }
+            ).sortedBy { it.second }
+            Label(if (offers[0].second == offers[1].second) "Lowest prices match" else
+                "${offers.first().first} saves ${inr(offers[1].second - offers[0].second)} per unit")
+            Note(offers.joinToString("   ·   ") { "${it.first} ${inr(it.second)}" })
+            Note("Delivered total for $onlineName · ${inr(result.delivered)}. Based on your prices.")
+        } else if (shop.isBlank() && delivered != null) {
+            Label("$onlineName · ${inr(delivered)} delivered")
+            if (quoted != null && quoted > 0) Note(when {
+                delivered == quoted -> "Both sites charge the same total."
+                delivered < quoted -> "$onlineName costs ${inr(quoted - delivered)} less for this pack."
+                else -> "The other site costs ${inr(delivered - quoted)} less for this pack."
+            }) else Note("Add a local price to compare unit costs.")
+        } else if (price.isNotBlank()) {
+            Note("Check prices, quantities and the discount (0–100%).")
+        } else Note("Enter both prices for an offline comparison.")
+        if (delivered != null && delivered > 0) {
+            val cost = ((delivered + 50) / 100).toInt()
+            if (delivered % 100L != 0L) Note("Savings are logged to the nearest rupee.")
+            Action("Skip & save ${inr(cost * 100L)}", cost > 0) {
+                val skipped = OfferReminderItem("of-${Clock.System.now().toEpochMilliseconds()}", item.ifBlank { platform }, cost, cost, "Skipped · ${inr(cost * 100L)} saved", true)
+                feedback(ledger.savings(cost, skipped))
+                if (ledger.snapshot().savedInr > saved) {
+                    price = ""
+                    shop = ""
+                    other = ""
+                    advice = null
                 }
-            },
-            enabled = !busy && itemName.isNotBlank() && (priceText.toIntOrNull() ?: 0) > 0,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(999.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-        ) {
-            if (busy) FourPetalThinkingSpinner(size = 18.dp, color = LocalGoldyPalette.current.onInk)
-            else Text("Compare prices", fontWeight = FontWeight.Bold)
-        }
-    }
-
-    advice?.let { res ->
-        val badgeColor = when {
-            res.verdictBadge.contains("Skip", true) -> LocalGoldyPalette.current.danger
-            else -> LocalGoldyPalette.current.ink
-        }
-        SmokedGlassCard(cornerRadius = 22.dp, emphasized = true) {
-            GoldyGlassBadge(res.verdictBadge, badgeColor)
-            Spacer(Modifier.height(8.dp))
-            Text(res.verdictReason, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = LocalGoldyPalette.current.text)
-            Spacer(Modifier.height(8.dp))
-            Text("Better choice: ${res.betterAlternative}", fontSize = 12.sp, color = LocalGoldyPalette.current.muted, lineHeight = 17.sp)
-            Spacer(Modifier.height(6.dp))
-            Text("Platform check: ${res.platformComparison}", fontSize = 12.sp, color = LocalGoldyPalette.current.muted, lineHeight = 17.sp)
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.Storefront, null, tint = p.ink, modifier = Modifier.size(16.dp))
-                Text(res.offlineMarketAdvice, fontSize = 12.sp, color = p.muted, lineHeight = 17.sp, modifier = Modifier.weight(1f))
             }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = {
-                        val skipped = OfferReminderItem("of-${offers.size + 1}", res.itemName, res.onlinePriceInr, res.recommendedTargetInr, "Skipped · saved ₹${res.onlinePriceInr}", true)
-                        onFeedback(ledger.savings(res.onlinePriceInr, skipped))
-                        if (ledger.snapshot().offers.firstOrNull() == skipped) advice = null
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-                ) { Text("Skip & Save ₹", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                OutlinedButton(
-                    onClick = {
-                        val offer = OfferReminderItem("of-${offers.size + 1}", res.itemName, res.onlinePriceInr, res.recommendedTargetInr, res.offlineMarketAdvice, false)
-                        onFeedback(ledger.addOffer(offer))
-                        if (ledger.snapshot().offers.firstOrNull() == offer) {
-                            val plan = ReminderSlot.TomorrowReview.plan()
-                            bridge.scheduleLocalReminder(30_000 + offers.size, "Price watch", "Open Save to check the price again.", plan.delayMinutes)
-                            onFeedback("Price reminder · ${plan.label}")
-                            advice = null
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, LocalGoldyPalette.current.ink)
-                ) { Text("Remind me", fontSize = 12.sp, color = p.ink, fontWeight = FontWeight.SemiBold) }
-            }
-        }
-    }
-
-    SmokedGlassCard(cornerRadius = 22.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Rounded.Alarm, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
-            Text("Price watch", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
-        }
-        Spacer(Modifier.height(8.dp))
-        if (offers.isEmpty()) Text("Items you skip or save for later appear here.", fontSize = 13.sp, color = p.muted)
-        offers.forEach { of ->
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = LocalGoldyPalette.current.surfaceSubtle,
-                border = BorderStroke(1.dp, p.border)
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(of.itemName, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text, modifier = Modifier.weight(1f))
-                        GoldyGlassBadge(if (of.savedFromImpulse) "Skipped" else "Alert ${formatInr(of.targetPriceInr)}")
+            if (item.isNotBlank()) {
+                Note("For online advice, Goldy shares the item, delivered price, shop and your savings goal.")
+                Action(if (busy) "Checking…" else "Ask Goldy before buying", !busy) {
+                    val product = item.trim()
+                    val store = platform
+                    if (!ReminderPolicy.cloudSafe(product)) {
+                        feedback(privateNote)
+                        return@Action
                     }
-                    Text(of.channelNote, fontSize = 11.sp, color = LocalGoldyPalette.current.muted, lineHeight = 16.sp)
+                    busy = true
+                    scope.launch {
+                        val data = repo.analyzeSmartBuy(product, cost, store, goal, lang.code)
+                        ensureActive()
+                        busy = false
+                        if (product != item.trim() || store != platform || delivered != deliveredPrice(price, shipping, discount)) return@launch
+                        if (!ReminderPolicy.cloudSafe(data.verdictBadge, data.verdictReason, data.betterAlternative,
+                                data.offlineMarketAdvice, data.platformComparison, data.spokenAdvice)) {
+                            feedback(privateNote)
+                            return@launch
+                        }
+                        advice = data
+                        if (data.spokenAdvice.isNotBlank()) data.audioBase64?.let { bridge.playBase64Wav(it) }
+                    }
                 }
+                advice?.let {
+                    Label(it.verdictBadge)
+                    Note(it.verdictReason)
+                    Note(it.betterAlternative)
+                    Note(it.platformComparison)
+                    Note(it.offlineMarketAdvice)
+                }
+            }
+            Expand("Wait for a better offer") {
+                Note("Choose when to check the price yourself. Goldy won’t place an order.")
+                Field("Target price ₹", target, type = KeyboardType.Number) { target = it }
+                val wanted = target.toIntOrNull() ?: 0
+                if (wanted > 0) Reminder(30000 + life.offers.size, "Price check", "Open Save to review your target price.",
+                    "money", bridge, feedback, initial = "09:00") { whenDue, alertId ->
+                    ledger.addOffer(OfferReminderItem("alert-$alertId", item.ifBlank { platform }, cost, wanted, "Check $platform · $whenDue", false))
+                }
+            }
+        }
+    }
+    if (life.offers.isNotEmpty()) Expand("Offers & skipped purchases · ${life.offers.size}") {
+        life.offers.forEach { offer ->
+            Label(offer.itemName)
+            if (!offer.savedFromImpulse) Note("Target ${inr(offer.targetPriceInr * 100L)}")
+            Note(offer.channelNote)
+            appointmentId(offer.id)?.let { alarmId ->
+                var active by remember(alarmId) {
+                    val due = bridge.getLocalPref(bridge.alertKey(alarmId))
+                    mutableStateOf(customReminder(due.substringBefore('T'), due.substringAfter('T')) != null)
+                }
+                if (active) SelectPill("Cancel alert", false, {
+                    bridge.cancelLifeAlert(alarmId)
+                    active = false
+                    feedback("Reminder canceled.")
+                })
             }
         }
     }
 }
 
 @Composable
-private fun LearnSkillsSection(
-    profile: UserOnboardingProfile,
-    bridge: PlatformBridge,
-    onFeedback: (String) -> Unit
-) {
-    val tracks = remember { listOf("Video Editing", "AI & Machine Learning", "Coding & Apps", "Finance & Markets", "Law & Argumentation") }
-    var selectedTrack by remember {
-        mutableStateOf(
-            when {
-                profile.roleAmbition.contains("Video", true) -> "Video Editing"
-                profile.roleAmbition.contains("AI", true) || profile.roleAmbition.contains("Scientist", true) -> "AI & Machine Learning"
-                profile.roleAmbition.contains("Finance", true) -> "Finance & Markets"
-                profile.roleAmbition.contains("Lawyer", true) -> "Law & Argumentation"
-                else -> "Video Editing"
-            }
-        )
+private fun SkillsSection(profile: UserOnboardingProfile, bridge: PlatformBridge, feedback: (String) -> Unit) {
+    val state = rememberLifeState()
+    val tracks = remember { studyLibrary.map { it.track }.distinct() }
+    val preferred = when {
+        profile.roleAmbition.contains("video", true) -> tracks[0]
+        profile.roleAmbition.contains("AI", true) || profile.roleAmbition.contains("scientist", true) -> tracks[1]
+        profile.roleAmbition.contains("finance", true) -> tracks[3]
+        profile.roleAmbition.contains("law", true) -> tracks[4]
+        else -> tracks[0]
     }
-    val completedIds = rememberLifeState().lessons
-    val lessons = remember(selectedTrack) { ConsumerHelpers.CURATED_SKILL_LESSONS.filter { it.track == selectedTrack } }
-
-    Text("Skills", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-    Text("${completedIds.size} of ${ConsumerHelpers.CURATED_SKILL_LESSONS.size} lessons completed", style = lifeNumbers, fontSize = 13.sp, color = LocalGoldyPalette.current.muted)
-
-    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        tracks.forEach { tr -> SelectPill(tr, selectedTrack == tr, { selectedTrack = tr }) }
+    val track = state.skillTrack.takeIf { it in tracks } ?: preferred
+    val lessons = studyLibrary.filter { it.track == track }
+    val done = lessons.count { it.id in state.lessons }
+    val current = lessons.firstOrNull { it.id !in state.lessons }
+    fun toggle(lesson: SkillLesson) {
+        feedback(LifeCommands.ledger.toggleLesson(lesson.id))
+        if (lesson.id in LifeCommands.ledger.snapshot().lessons) bridge.cancelLifeAlert(40000 + studyLibrary.indexOf(lesson))
     }
-
-    lessons.forEach { lesson ->
-        val done = completedIds.contains(lesson.id)
-        SmokedGlassCard(cornerRadius = 22.dp) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(
-                    if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                    contentDescription = if (done) "Reopen lesson" else "Mark lesson complete",
-                    tint = if (done) LocalGoldyPalette.current.ink else LocalGoldyPalette.current.muted,
-                    modifier = Modifier.size(48.dp).goldyClick {
-                        onFeedback(LifeCommands.ledger.toggleLesson(lesson.id))
-                    }.padding(12.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        lesson.title,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = LocalGoldyPalette.current.text,
-                        textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None
-                    )
-                    Text("${lesson.provider} · ${lesson.duration}", fontSize = 11.sp, color = LocalGoldyPalette.current.muted)
-                }
+    Heading("Learn a new skill", "$track · $done of ${lessons.size} lessons complete")
+    Strip {
+        tracks.forEach { option ->
+            SelectPill(option, option == track, { LifeCommands.ledger.chooseTrack(option) })
+        }
+    }
+    key(track, current?.id) {
+        LifeCard {
+            Meter(done, lessons.size)
+            if (current == null) {
+                Label("Track complete")
+                Note("Pick another skill above, or revisit a lesson below.")
+            } else {
+                Note("Next up · ${current.provider}")
+                Label(current.title)
+                Action("Open lesson") { bridge.openExternalUrl(current.url) }
+                SelectPill("Mark complete", false, { toggle(current) })
+                Reminder(40000 + studyLibrary.indexOf(current), "Study time", "Open Skills for your next lesson.", "skills", bridge, feedback)
             }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = { bridge.openExternalUrl(lesson.url) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Open", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    Expand("All lessons · ${lessons.size}") {
+        lessons.forEach { lesson ->
+            key(lesson.id) {
+                val complete = lesson.id in state.lessons
+                Label(lesson.title)
+                Note("${lesson.provider} · ${lesson.duration}")
+                Strip {
+                    SelectPill("Open", false, { bridge.openExternalUrl(lesson.url) })
+                    SelectPill(if (complete) "Reopen" else "Mark complete", complete, { toggle(lesson) })
                 }
-                OutlinedButton(
-                    onClick = {
-                        val plan = ReminderSlot.TomorrowReview.plan()
-                        val index = ConsumerHelpers.CURATED_SKILL_LESSONS.indexOf(lesson)
-                        bridge.scheduleLocalReminder(40_000 + index, "Study reminder", "Continue ${lesson.title}.", plan.delayMinutes)
-                        onFeedback("Study reminder · ${plan.label}")
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, LocalGoldyPalette.current.border)
-                ) {
-                    Icon(Icons.Rounded.Alarm, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Remind", fontSize = 12.sp, color = LocalGoldyPalette.current.text)
-                }
+                if (lesson != current && !complete) Reminder(40000 + studyLibrary.indexOf(lesson), "Study reminder",
+                    "Open Skills to review your lesson.", "skills", bridge, feedback)
             }
         }
     }
 }
 
 @Composable
-private fun FocusAndGoalsSection(
-    profile: UserOnboardingProfile,
-    selectedLang: IndicLanguage,
-    repo: ConsumerRepository,
-    bridge: PlatformBridge,
-    onFeedback: (String) -> Unit
+private fun FocusSection(
+    profile: UserOnboardingProfile, lang: IndicLanguage, repo: ConsumerRepository,
+    bridge: PlatformBridge, feedback: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var timerRunning by remember { mutableStateOf(false) }
-    var remainingSecs by remember { mutableIntStateOf(25 * 60) }
-    var sessionMinutes by remember { mutableIntStateOf(25) }
     val ledger = LifeCommands.ledger
     val life = rememberLifeState()
     val tasks = life.tasks
+    val next = life.nextTask()
+    val running = life.focusStartedAt != null
+    val remaining = life.focusRemaining
+    val timer = "${(remaining / 60).toString().padStart(2, '0')}:${(remaining % 60).toString().padStart(2, '0')}"
     var newTask by remember { mutableStateOf("") }
-    var selectedRole by remember { mutableStateOf(profile.roleAmbition.ifBlank { "Footballer / Athlete" }) }
-    var nextStepResult by remember { mutableStateOf<RoleGoalNextStepResult?>(null) }
+    var role by remember(profile.roleAmbition) { mutableStateOf(profile.roleAmbition) }
+    var coach by remember { mutableStateOf<RoleGoalNextStepResult?>(null) }
     var busy by remember { mutableStateOf(false) }
+    val p = LocalGoldyPalette.current
 
-    LaunchedEffect(timerRunning) {
-        while (timerRunning && remainingSecs > 0) {
-            delay(1000)
-            remainingSecs -= 1
-            if (remainingSecs % 60 == 0) ledger.completeMinute()
-        }
-        if (remainingSecs == 0 && timerRunning) {
-            timerRunning = false
-            onFeedback("Focus block complete! Great discipline.")
-        }
-    }
-
-    val mins = remainingSecs / 60
-    val secs = remainingSecs % 60
-    val timeLabel = "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
-
-    Text("Focus", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-    Text("${life.focusMinutes} minutes today · ${tasks.count { it.isDone }} of ${tasks.size} tasks done", style = lifeNumbers, fontSize = 13.sp, color = LocalGoldyPalette.current.muted)
-
-    SmokedGlassCard(cornerRadius = 22.dp, borderBrush = LocalGoldyPalette.current.accentBrush) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(timeLabel, style = lifeNumbers, fontSize = 30.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                listOf(25, 45).forEach { duration ->
-                    SelectPill("${duration}m", sessionMinutes == duration, onClick = {
-                        sessionMinutes = duration
-                        remainingSecs = duration * 60
-                        timerRunning = false
-                    })
-                }
+    Heading("Focus", "${life.focusMinutes} min focused today · ${tasks.count { it.isDone }} of ${tasks.size} tasks done")
+    LifeCard {
+        Note(if (next == null) "Next step · $role" else "Next up")
+        Label(next?.title ?: careerStep(role))
+        Text(timer, style = lifeNumbers, fontSize = 40.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, color = p.text)
+        Meter(life.focusDuration * 60 - remaining, life.focusDuration * 60)
+        if (!running) Strip {
+            listOf(5, 15, 25, 45).forEach { minutes ->
+                SelectPill("${minutes}m", minutes == life.focusDuration, { ledger.chooseDuration(minutes) })
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = {
-                if (remainingSecs == 0) remainingSecs = sessionMinutes * 60
-                timerRunning = !timerRunning
-            },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(999.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = LocalGoldyPalette.current.ink,
-                contentColor = LocalGoldyPalette.current.onInk
-            )
-        ) {
-            Icon(Icons.Rounded.Timer, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(when {
-                timerRunning -> "Pause"
-                remainingSecs in 1 until sessionMinutes * 60 -> "Resume"
-                else -> "Start focus"
-            }, fontWeight = FontWeight.Bold)
+        Action(when {
+            running -> "Pause"
+            remaining in 1 until life.focusDuration * 60 -> "Resume"
+            else -> "Start focus"
+        }) {
+            feedback(if (running) ledger.pauseFocus() else ledger.startFocus())
         }
+        if (next != null) SelectPill("Mark task done", false, { feedback(ledger.toggleTask(next.id)) })
     }
-
-    // Interactive Kinetic Monochrome Breathing Halo
-    MonochromeBreathingHalo()
-
-    // Everyday Work Checklist
-    SmokedGlassCard(cornerRadius = 22.dp) {
-        Text("My tasks", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-        Spacer(Modifier.height(8.dp))
-        if (tasks.isEmpty()) {
-            Text("Say “Add task buy groceries” or type below.", fontSize = 13.sp, color = LocalGoldyPalette.current.muted)
-        }
-        tasks.forEach { task ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .goldyClick { onFeedback(ledger.toggleTask(task.id)) },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    if (task.isDone) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                    if (task.isDone) "Completed" else "Pending",
-                    tint = if (task.isDone) LocalGoldyPalette.current.ink else LocalGoldyPalette.current.muted,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    task.title,
-                    fontSize = 13.sp,
-                    color = if (task.isDone) LocalGoldyPalette.current.muted else LocalGoldyPalette.current.text,
-                    textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    Icons.Rounded.Delete,
-                    "Remove ${task.title}",
-                    tint = LocalGoldyPalette.current.muted,
-                    modifier = Modifier.size(48.dp).goldyClick { onFeedback(ledger.removeTask(task.id)) }.padding(14.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
+    Expand("My tasks · ${tasks.count { !it.isDone }} open", open = true) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = newTask,
-                onValueChange = { newTask = it.take(120) },
-                placeholder = { Text("New task", maxLines = 1) },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                colors = lifeFieldColors()
-            )
-            Button(
-                onClick = {
-                    onFeedback(ledger.addTask(newTask))
-                    if (ledger.snapshot().tasks.size > tasks.size) newTask = ""
-                },
-                enabled = newTask.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-            ) { Icon(Icons.Rounded.Add, "Add task") }
+            Field("Add a task", newTask, Modifier.weight(1f)) { newTask = it.take(120) }
+            SelectPill("Add", true, {
+                feedback(ledger.addTask(newTask))
+                if (ledger.snapshot().tasks.size > tasks.size) newTask = ""
+            })
         }
-    }
-
-    // Role-Model Next Step Coach
-    SmokedGlassCard(cornerRadius = 22.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.AutoMirrored.Rounded.TrendingUp, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
-            Text("What Should I Do Next?", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-        }
-        Text("Get concrete next steps tailored to how top performers in your chosen path train daily.", fontSize = 12.sp, color = LocalGoldyPalette.current.muted)
-        Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Footballer / Athlete", "Scientist", "Lawyer", "Finance", "AI & ML", "Video Editor").forEach { role ->
-                SelectPill(role, selectedRole == role, { selectedRole = role })
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = {
-                busy = true
-                scope.launch {
-                    val pending = tasks.filter { !it.isDone }.joinToString(", ") { it.title }
-                    val res = repo.getRoleGoalNextAction(selectedRole, "Build mastery steadily", pending, selectedLang.code)
-                    nextStepResult = res
-                    res.audioBase64?.let { bridge.playBase64Wav(it) }
-                    busy = false
+        if (tasks.isEmpty()) Note("Try saying “Add task buy groceries”.")
+        tasks.sortedBy { it.isDone }.forEach { task ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { feedback(ledger.toggleTask(task.id)) }) {
+                    Icon(if (task.isDone) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        if (task.isDone) "Reopen ${task.title}" else "Complete ${task.title}", tint = p.ink)
                 }
-            },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(999.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = LocalGoldyPalette.current.ink, contentColor = LocalGoldyPalette.current.onInk)
-        ) {
-            if (busy) FourPetalThinkingSpinner(size = 18.dp, color = LocalGoldyPalette.current.onInk)
-            else Text("Tell Me My Next Step", fontWeight = FontWeight.Bold)
-        }
-        nextStepResult?.let { res ->
-            Spacer(Modifier.height(8.dp))
-            Text(res.immediateNextStep, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.ink)
-            Spacer(Modifier.height(4.dp))
-            Text(res.whyRoleModelsDoThis, fontSize = 12.sp, color = LocalGoldyPalette.current.muted)
-            Spacer(Modifier.height(6.dp))
-            res.threeMicroActions.forEachIndexed { i, act ->
-                Text("${i + 1}. $act", fontSize = 12.sp, color = LocalGoldyPalette.current.text, lineHeight = 18.sp)
+                Text(task.title, fontSize = 14.sp, color = if (task.isDone) p.muted else p.text,
+                    textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None, modifier = Modifier.weight(1f))
+                if (!task.isDone && task != next) IconButton(onClick = { feedback(ledger.prioritize(task.id)) }) {
+                    Icon(Icons.Rounded.ArrowUpward, "Prioritize ${task.title}", tint = p.ink)
+                }
+                IconButton(onClick = { feedback(ledger.removeTask(task.id)) }) {
+                    Icon(Icons.Rounded.Delete, "Remove ${task.title}", tint = p.muted)
+                }
             }
         }
     }
+    Expand("Career next steps") {
+        Strip {
+            ConsumerHelpers.ROLE_AMBITIONS.forEach { choice ->
+                SelectPill(choice, role == choice, { role = choice; coach = null })
+            }
+        }
+        Label(careerStep(role))
+        SelectPill("Add to tasks", false, { feedback(ledger.addTask(careerStep(role))) })
+        var includeTasks by remember { mutableStateOf(false) }
+        Note("Goldy sends your chosen role and next step for an online plan.")
+        if (tasks.any { !it.isDone }) SelectPill(
+            if (includeTasks) "Sharing up to five open tasks" else "Include up to five open tasks",
+            includeTasks, { includeTasks = !includeTasks }
+        )
+        Action(if (busy) "Preparing…" else "Ask for a step-by-step plan", !busy) {
+            val chosenRole = role
+            val pending = if (includeTasks) tasks.filterNot { it.isDone }.take(5).joinToString(", ") { it.title } else ""
+            if (!ReminderPolicy.cloudSafe(chosenRole, pending, careerStep(chosenRole))) {
+                feedback(privateNote)
+                return@Action
+            }
+            busy = true
+            scope.launch {
+                val result = repo.getRoleGoalNextAction(chosenRole, careerStep(chosenRole), pending, lang.code)
+                ensureActive()
+                busy = false
+                if (role != chosenRole) return@launch
+                if (!ReminderPolicy.cloudSafe(result.immediateNextStep, result.whyRoleModelsDoThis, result.antiScrollTip,
+                        result.spokenCoach, *result.threeMicroActions.toTypedArray())) {
+                    feedback(privateNote)
+                    return@launch
+                }
+                coach = result
+                if (result.spokenCoach.isNotBlank()) result.audioBase64?.let { bridge.playBase64Wav(it) }
+            }
+        }
+        coach?.let { result ->
+            Label(result.immediateNextStep)
+            Note(result.whyRoleModelsDoThis)
+            result.threeMicroActions.forEachIndexed { i, action -> Note("${i + 1}. $action") }
+        }
+    }
+    Expand("Take a breathing break") { MonochromeBreathingHalo() }
 }

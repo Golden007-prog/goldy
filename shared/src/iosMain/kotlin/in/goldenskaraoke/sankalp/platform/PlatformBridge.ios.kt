@@ -282,6 +282,15 @@ actual class PlatformBridge actual constructor() {
         openExternalUrl(url)
     }
 
+    // There is no notification delegate in this target yet. Never report an unscheduled alert as saved.
+    actual fun cancelGoalReminder(id: Int) = Unit
+
+    actual fun scheduleGoalReminder(id: Int, title: String, body: String, dueAtMillis: Long, route: String): Boolean = false
+
+    actual fun requestFeaturePermission(feature: String) {
+        if (feature == "microphone" || feature == "camera") requestMicAndCameraPermissions() else openAppInfoSettings()
+    }
+
     actual fun scheduleLocalReminder(id: Int, title: String, body: String, delayMinutes: Int) {
         // No native reminder scheduler is connected. Do not persist an undeliverable notification.
         LocalCommands.pendingNavigation.value =
@@ -302,10 +311,11 @@ actual class PlatformBridge actual constructor() {
         openExternalUrl("app-settings:")
     }
 
-    actual fun enrollOwnerVoice(wavBytes: ByteArray): String {
-        stdPrefs.setBool(true, forKey = "goldy_owner_voice_enrolled")
-        return "Owner voiceprint enrolled on iOS"
+    actual fun enrollOwnerVoice(wavBytes: ByteArray, keepReference: Boolean): Boolean {
+        return false
     }
+
+    actual fun verifyCommandVoice(wav: ByteArray): Boolean = false
 
     actual fun isOwnerVoiceEnrolled(): Boolean = stdPrefs.boolForKey("goldy_owner_voice_enrolled")
     actual fun isOwnerVoiceLockEnabled(): Boolean = stdPrefs.boolForKey("goldy_owner_voice_lock")

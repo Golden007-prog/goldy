@@ -5,13 +5,19 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.os.Bundle
 import android.util.Base64
+import android.util.Size
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
@@ -24,10 +30,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -42,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,10 +58,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import `in`.goldenskaraoke.sankalp.brain.CommandSafety
 import `in`.goldenskaraoke.sankalp.network.SankalpConfig
 import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,58 +76,107 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * Goldy v4.0 Touchless Live CameraX Auto-Snap Vision.
- * Triggered by "Hey Goldy, open camera — what is this product and how to use it?"
- * Opens live rear viewfinder, auto-captures after 1.1s with ZERO shutter tap,
- * identifies the item + 3 "How to use it" steps in native language, and speaks aloud.
- */
+/** Product questions can auto-scan. Book pages always require a separate, explicit review. */
 class TouchlessCameraVisionActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_QUESTION = "spoken_question"
         const val EXTRA_LOCALE = "locale"
+        const val BOOK_PAGE = "__BOOK_PAGE__"
     }
 
     private var imageCapture: ImageCapture? = null
-    private var statusText by mutableStateOf("Aim at any product — auto-scanning in 1s...")
+    private var statusText by mutableStateOf("")
     private var explanationText by mutableStateOf("")
     private var isScanning by mutableStateOf(false)
+    private var bookMode by mutableStateOf(false)
+    private var pendingPage by mutableStateOf<ReviewedPage?>(null)
+    private var pageReader: BookPageReader? = null
+    private var pageJob: Job? = null
+    private var ready by mutableStateOf(false)
+    private var autoPending by mutableStateOf(false)
+    private var retry by mutableStateOf(false)
+    private var bindingAttempt by mutableStateOf(0)
+    private var darkFrame by mutableStateOf(false)
+    private var torch by mutableStateOf(false)
+    private var camera: Camera? = null
+    private var previewView: PreviewView? = null
+    private var captureGeneration = 0
     private val bridge = PlatformBridge()
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AndroidAudioCoordinator.initContext(applicationContext)
-        val spokenQuestion = intent.getStringExtra(EXTRA_QUESTION).orEmpty()
-            .ifBlank { "What is this product and how do I use it?" }
+        lifecycleScope.launch {
+            `in`.goldenskaraoke.sankalp.brain.VoiceLevel.stops.collect {
+                autoPending = false
+                discardPage()
+                bridge.stopAudio()
+                finish()
+            }
+        }
+        val original = intent.getStringExtra(EXTRA_QUESTION).orEmpty()
+        bookMode = original == BOOK_PAGE ||
+            Regex("""(?i)\b(?:book|page|document|chapter|textbook|handwriting)\b""").containsMatchIn(original)
+        val spokenQuestion = if (bookMode || original.isBlank()) "What is this product and how do I use it?" else original
         val locale = intent.getStringExtra(EXTRA_LOCALE).orEmpty().ifBlank { "en-IN" }
 
-        val autoScan = !intent.getStringExtra(EXTRA_QUESTION).isNullOrBlank()
-        isScanning = autoScan
-        if (!autoScan) statusText = "Frame a label. Tap Scan to send a photo for an explanation."
+        val privateQuestion = CommandSafety.isSensitiveLabel(original) || CommandSafety.redactOtp(original).second ||
+            Regex("""(?i)\b(?:a+dha+r|passport|identity|id|pan card|voter card|licen[cs]e|banking|statement|atm|ssn|invoice|receipt|cheque)\b""")
+                .containsMatchIn(original)
+        autoPending = savedInstanceState == null && !bookMode && original.isNotBlank() && !privateQuestion
         val palette = if (bridge.getLocalPref("ui_monochrome_light") == "true")
             `in`.goldenskaraoke.sankalp.ui.GoldyLightMonochromePalette
         else `in`.goldenskaraoke.sankalp.ui.GoldyDarkMonochromePalette
         setContent {
-            LaunchedEffect(Unit) {
-                delay(1250L)
-                if (isScanning && explanationText.isBlank()) {
+            BackHandler(enabled = pendingPage != null) { discardPage() }
+            LaunchedEffect(bindingAttempt, ready, autoPending) {
+                if (!ready) {
+                    delay(5000)
+                    if (!ready) retry = true
+                    return@LaunchedEffect
+                }
+                delay(1250)
+                // A streaming surface can precede the first exposed frame on slower cameras.
+                for (attempt in 0..3) {
+                    if (!ready || isFinishing || isDestroyed || isScanning || pendingPage != null || explanationText.isNotEmpty()) {
+                        return@LaunchedEffect
+                    }
+                    darkFrame = previewIsDark()
+                    if (!darkFrame || attempt == 3) break
+                    delay(850)
+                }
+                if (autoPending && !bookMode && !privateQuestion && !darkFrame && !isScanning && pendingPage == null) {
+                    autoPending = false
+                    isScanning = true
                     captureAndExplain(spokenQuestion, locale)
                 }
+                if (darkFrame) autoPending = false
             }
 
             Box(modifier = Modifier.fillMaxSize().background(Color(0xFF050505))) {
+                key(bindingAttempt) {
+                val attempt = bindingAttempt
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         PreviewView(ctx).also { previewView ->
-                            previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            this@TouchlessCameraVisionActivity.previewView = previewView
+                            previewView.implementationMode = if (attempt % 2 == 0) PreviewView.ImplementationMode.COMPATIBLE
+                                else PreviewView.ImplementationMode.PERFORMANCE
+                            previewView.previewStreamState.observe(this@TouchlessCameraVisionActivity) { state ->
+                                if (attempt == bindingAttempt) {
+                                    ready = state == PreviewView.StreamState.STREAMING
+                                    if (ready) retry = false
+                                }
+                            }
                             val providerFuture = ProcessCameraProvider.getInstance(ctx)
                             providerFuture.addListener({
-                                if (isFinishing || isDestroyed) return@addListener
+                                if (attempt != bindingAttempt || isFinishing || isDestroyed) return@addListener
                                 val provider = runCatching { providerFuture.get() }.getOrElse {
                                     isScanning = false
+                                    retry = true
                                     statusText = "Couldn’t start the camera. Close and try again."
                                     return@addListener
                                 }
@@ -129,11 +185,14 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                                 }
                                 val cap = ImageCapture.Builder()
                                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                    .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(
+                                        ResolutionStrategy(Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+                                    ).build())
                                     .build()
                                 imageCapture = cap
                                 runCatching {
                                     provider.unbindAll()
-                                    provider.bindToLifecycle(
+                                    camera = provider.bindToLifecycle(
                                         this@TouchlessCameraVisionActivity,
                                         CameraSelector.DEFAULT_BACK_CAMERA,
                                         preview,
@@ -142,13 +201,16 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                                 }.onFailure {
                                     imageCapture = null
                                     isScanning = false
+                                    retry = true
                                     statusText = "Allow camera access, then reopen the camera."
                                 }
                             }, ContextCompat.getMainExecutor(ctx))
                         }
                     }
                 )
+                }
 
+                if (pendingPage == null) {
                 // Precision Monochrome 4-Corner Auto-Snap Viewfinder Reticle
                 Canvas(
                     modifier = Modifier
@@ -191,7 +253,11 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                         .padding(top = 14.dp, start = 16.dp, end = 16.dp)
                 ) {
                     Text(
-                        if (autoScan) "Goldy Camera · Auto-Scan" else "Goldy Camera",
+                        when {
+                            bookMode -> "Goldy Camera · Book page"
+                            autoPending -> "Goldy Camera · Auto-scan"
+                            else -> "Goldy Camera"
+                        },
                         color = palette.text,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -211,11 +277,40 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                     Column(
                         modifier = Modifier
                             .navigationBarsPadding()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (!isScanning && !privateQuestion && explanationText.isBlank()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for (book in listOf(false, true)) {
+                                    val selected = book == bookMode
+                                    Button(
+                                        onClick = {
+                                            autoPending = false
+                                            bookMode = book
+                                            statusText = ""
+                                        },
+                                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                        border = BorderStroke(1.dp, if (selected) palette.ink else palette.border),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (selected) palette.ink else palette.surface,
+                                            contentColor = if (selected) palette.onInk else palette.text)
+                                    ) { Text(if (book) "Book page" else "Product") }
+                                }
+                            }
+                        }
                         Text(
-                            if (explanationText.isBlank()) statusText else "What I see & how to use it",
+                            when {
+                                privateQuestion -> "Keep IDs and payment details private. Close the camera."
+                                explanationText.isNotBlank() -> if (bookMode) statusText else "What I see & how to use it"
+                                statusText.isNotBlank() -> statusText
+                                retry -> "The camera hasn’t started. Check camera access or retry."
+                                !ready -> "Starting camera…"
+                                darkFrame -> "If the preview is dark, check the lens or turn on the light."
+                                bookMode -> "Frame one printed book page. Review it before sharing."
+                                autoPending -> "Hold steady. Goldy will send a product photo."
+                                else -> "Frame a label. Scan sends a photo for an explanation."
+                            },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = palette.text
@@ -235,34 +330,212 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
+                        if ((darkFrame || torch) && ready && explanationText.isBlank() && !isScanning) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (camera?.cameraInfo?.hasFlashUnit() == true) {
+                                    OutlinedButton(onClick = {
+                                        val light = !torch
+                                        val future = camera?.cameraControl?.enableTorch(light)
+                                        if (future != null) future.addListener({
+                                            runCatching { future.get() }.onSuccess {
+                                                torch = light
+                                                darkFrame = false
+                                            }.onFailure { statusText = "The light is unavailable." }
+                                        }, ContextCompat.getMainExecutor(this@TouchlessCameraVisionActivity))
+                                    }, modifier = Modifier.weight(1f).heightIn(min = 44.dp)) {
+                                        Text(if (torch) "Light off" else "Light on", color = palette.text)
+                                    }
+                                }
+                                OutlinedButton(onClick = { restartCamera() }, modifier = Modifier.weight(1f).heightIn(min = 44.dp)) {
+                                    Text("Restart", color = palette.text)
+                                }
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(
                                 onClick = {
-                                    isScanning = true
-                                    explanationText = ""
-                                    statusText = "Scanning again..."
-                                    captureAndExplain(spokenQuestion, locale)
+                                    autoPending = false
+                                    when {
+                                        retry -> restartCamera()
+                                        bookMode && explanationText.isNotBlank() -> discardPage()
+                                        bookMode -> capturePage()
+                                        else -> {
+                                            isScanning = true
+                                            explanationText = ""
+                                            captureAndExplain(spokenQuestion, locale)
+                                        }
+                                    }
                                 },
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(999.dp),
-                                enabled = !isScanning,
-                                colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = palette.onInk)
-                            ) { Text(if (isScanning) "Scanning…" else if (explanationText.isEmpty()) "Scan" else "Scan again", fontWeight = FontWeight.Bold) }
+                                enabled = !isScanning && !privateQuestion && (ready || retry),
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = palette.onInk,
+                                    disabledContainerColor = palette.subtle, disabledContentColor = palette.muted)
+                            ) { Text(when {
+                                retry -> "Retry"
+                                isScanning -> "Scanning…"
+                                bookMode -> if (explanationText.isBlank()) "Capture" else "New page"
+                                explanationText.isBlank() -> "Scan"
+                                else -> "Scan again"
+                            }, fontWeight = FontWeight.Bold) }
                             OutlinedButton(
                                 onClick = { bridge.stopAudio(); finish() },
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(999.dp),
                                 border = BorderStroke(1.dp, palette.danger)
                             ) { Text("Stop & Close", color = palette.danger, fontWeight = FontWeight.SemiBold) }
                         }
                     }
                 }
+                }
+                pendingPage?.let { page ->
+                    BookPageReview(page, palette, isScanning, locale.startsWith("en"), ::discardPage) { english ->
+                        readPage(page, english)
+                    }
+                }
             }
         }
     }
 
+    private fun previewIsDark(): Boolean {
+        val preview = previewView ?: return true
+        val bitmap = runCatching {
+            val texture = preview.getChildAt(0) as? android.view.TextureView
+            if (texture != null) texture.getBitmap(32, 32) else preview.bitmap
+        }.getOrNull() ?: return true
+        return try {
+            var sum = 0
+            for (x in 1..8) for (y in 1..8) {
+                val pixel = bitmap.getPixel(bitmap.width * x / 9, bitmap.height * y / 9)
+                sum += (54 * android.graphics.Color.red(pixel) + 183 * android.graphics.Color.green(pixel) +
+                    19 * android.graphics.Color.blue(pixel)) / 256
+            }
+            sum / 64 < 18
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun restartCamera() {
+        previewView?.previewStreamState?.removeObservers(this)
+        camera?.cameraControl?.enableTorch(false)
+        ready = false
+        retry = false
+        torch = false
+        darkFrame = false
+        autoPending = false
+        statusText = ""
+        imageCapture = null
+        bindingAttempt++
+    }
+
+    private fun discardPage() {
+        captureGeneration++
+        pageReader?.cancel()
+        pageReader = null
+        pageJob?.cancel()
+        pageJob = null
+        pendingPage = null
+        explanationText = ""
+        statusText = ""
+        isScanning = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun readPage(page: ReviewedPage, english: Boolean) {
+        if (page !== pendingPage || isScanning || !bookMode) return
+        val reader = BookPageReader()
+        pageReader = reader
+        isScanning = true
+        pageJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { reader.read(applicationContext, page, english) }
+            if (page.owner != ReminderReceiver.currentOwner(applicationContext)) {
+                discardPage()
+                return@launch
+            }
+            if (reader !== pageReader || pendingPage !== page) return@launch
+            pendingPage = null
+            pageReader = null
+            statusText = if (result.partial) "Book page · Partial text" else "Book page"
+            explanationText = result.text
+            isScanning = false
+        }
+    }
+
+    private fun capturePage() {
+        if (!ready || isScanning || !bookMode || pendingPage != null) return
+        val owner = ReminderReceiver.currentOwner(this) ?: run {
+            statusText = "Sign in before reading a book page."
+            return
+        }
+        val cap = imageCapture ?: return
+        val generation = ++captureGeneration
+        isScanning = true
+        statusText = "Preparing a private preview…"
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        cap.takePicture(ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(image: ImageProxy) {
+                val rotation = image.imageInfo.rotationDegrees
+                val bytes = try {
+                    val src = image.planes[0].buffer
+                    if (src.remaining() in 1..12_000_000) ByteArray(src.remaining()).also { src.get(it) } else null
+                } finally {
+                    image.close()
+                }
+                if (generation != captureGeneration || isFinishing || isDestroyed) return
+                pageJob = lifecycleScope.launch {
+                    val reviewed = withContext(Dispatchers.Default) {
+                        bytes?.let { preparePage(it, rotation, owner) }
+                    }
+                    if (generation != captureGeneration) return@launch
+                    if (owner != ReminderReceiver.currentOwner(applicationContext)) {
+                        discardPage()
+                        return@launch
+                    }
+                    isScanning = false
+                    if (reviewed == null) {
+                        statusText = "Couldn’t capture this page. Check the lighting and try again."
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    } else {
+                        pendingPage = reviewed
+                    }
+                }
+            }
+
+            override fun onError(exception: ImageCaptureException) {
+                if (generation != captureGeneration) return
+                discardPage()
+                statusText = "Camera busy. Try again."
+            }
+        })
+    }
+
+    private fun preparePage(bytes: ByteArray, rotation: Int, owner: String): ReviewedPage? = runCatching {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        val longEdge = maxOf(opts.outWidth, opts.outHeight)
+        if (longEdge !in 200..16_000 || opts.outMimeType != "image/jpeg") return null
+        opts.inJustDecodeBounds = false
+        while (longEdge / opts.inSampleSize.coerceAtLeast(1) > 2400) {
+            opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
+        }
+        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        val scale = minOf(1f, 1800f / maxOf(source.width, source.height))
+        val matrix = Matrix().apply { postRotate(rotation.toFloat()); postScale(scale, scale) }
+        val straight = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        if (source !== straight) source.recycle()
+        val out = ByteArrayOutputStream()
+        val ok = straight.compress(Bitmap.CompressFormat.JPEG, 87, out)
+        straight.recycle()
+        if (!ok || out.size() !in 1024..1_500_000) return null
+        val jpeg = out.toByteArray()
+        val preview = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
+        ReviewedPage(jpeg, preview, owner)
+    }.getOrNull()
+
     private fun captureAndExplain(question: String, locale: String) {
+        if (bookMode || pendingPage != null) return
+        val generation = ++captureGeneration
         val cap = imageCapture ?: run {
             statusText = "Camera starting — tap Scan Again in a second."
             isScanning = false
@@ -273,8 +546,10 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageCapturedCallback() {
                 override fun onCaptureSuccess(image: ImageProxy) {
-                    val dataUri = imageProxyToBase64Jpeg(image)
-                    image.close()
+                    val dataUri = try {
+                        if (generation != captureGeneration || isDestroyed || isFinishing || bookMode) return
+                        imageProxyToBase64Jpeg(image)
+                    } finally { image.close() }
                     if (dataUri == null) {
                         statusText = "Could not capture frame. Tap Scan Again."
                         isScanning = false
@@ -284,6 +559,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                         val (text, wav) = withContext(Dispatchers.IO) {
                             callProductHowTo(dataUri, question, locale)
                         }
+                        if (generation != captureGeneration || isFinishing || bookMode) return@launch
                         explanationText = text
                         isScanning = false
                         wav?.let { bridge.playBase64Wav(it) }
@@ -291,6 +567,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                 }
 
                 override fun onError(exception: ImageCaptureException) {
+                    if (generation != captureGeneration) return
                     statusText = "Camera busy — tap Scan Again."
                     isScanning = false
                 }
@@ -361,12 +638,15 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         SkydiveOverlayService.appForeground = true
-        SkydiveOverlayService.instance?.pauseVoiceTemporarily(true)
+        // A still-camera preview does not acquire audio. Leave the owner's Stop command available.
     }
 
     override fun onPause() {
+        autoPending = false
+        if (bookMode || isScanning) discardPage()
+        if (torch) camera?.cameraControl?.enableTorch(false)
+        torch = false
         SkydiveOverlayService.appForeground = false
-        SkydiveOverlayService.instance?.pauseVoiceTemporarily(false)
         super.onPause()
     }
 

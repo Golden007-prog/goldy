@@ -42,11 +42,15 @@ interface AndroidNativeHost {
     fun requestCallScreeningRole()
     fun launchPartnerAppOrWeb(appKey: String, deepQuery: String): Boolean
     fun showAmbientCapsule(title: String, subtitle: String, mode: String, targetX: Float, targetY: Float)
+    fun cancelGoalReminder(id: Int)
+    fun scheduleGoalReminder(id: Int, title: String, body: String, dueAtMillis: Long, route: String): Boolean
+    fun requestFeaturePermission(feature: String)
     fun scheduleReminder(id: Int, title: String, body: String, delayMinutes: Int)
     fun getPermissionChecklist(): List<Pair<String, Boolean>>
     fun requestAllTouchlessPermissions()
     fun openNotificationListenerSettings()
-    fun enrollOwnerVoice(wavBytes: ByteArray): String
+    fun enrollOwnerVoice(wavBytes: ByteArray, keepReference: Boolean): Boolean
+    fun verifyCommandVoice(wav: ByteArray): Boolean
     fun isOwnerVoiceEnrolled(): Boolean
     fun isOwnerVoiceLockEnabled(): Boolean
     fun setOwnerVoiceOnlyLock(enabled: Boolean)
@@ -383,6 +387,7 @@ object AndroidAudioCoordinator {
     }
 
     fun stopAllVoiceNow() {
+        VoiceLevel.stops.tryEmit(Unit)
         stopAudio()
         synchronized(this) {
             if (isManualRecording) {
@@ -606,6 +611,15 @@ actual class PlatformBridge actual constructor() {
         openExternalUrl(url)
     }
 
+    actual fun cancelGoalReminder(id: Int) { AndroidBridgeHolder.host?.cancelGoalReminder(id) }
+
+    actual fun scheduleGoalReminder(id: Int, title: String, body: String, dueAtMillis: Long, route: String): Boolean =
+        AndroidBridgeHolder.host?.scheduleGoalReminder(id, title, body, dueAtMillis, route) ?: false
+
+    actual fun requestFeaturePermission(feature: String) {
+        AndroidBridgeHolder.host?.requestFeaturePermission(feature)
+    }
+
     actual fun scheduleLocalReminder(id: Int, title: String, body: String, delayMinutes: Int) {
         AndroidBridgeHolder.host?.scheduleReminder(id, title, body, delayMinutes)
     }
@@ -621,8 +635,10 @@ actual class PlatformBridge actual constructor() {
         AndroidBridgeHolder.host?.openNotificationListenerSettings()
     }
 
-    actual fun enrollOwnerVoice(wavBytes: ByteArray): String =
-        AndroidBridgeHolder.host?.enrollOwnerVoice(wavBytes) ?: "Recorder unavailable"
+    actual fun enrollOwnerVoice(wavBytes: ByteArray, keepReference: Boolean): Boolean =
+        AndroidBridgeHolder.host?.enrollOwnerVoice(wavBytes, keepReference) == true
+
+    actual fun verifyCommandVoice(wav: ByteArray): Boolean = AndroidBridgeHolder.host?.verifyCommandVoice(wav) == true
 
     actual fun isOwnerVoiceEnrolled(): Boolean =
         AndroidBridgeHolder.host?.isOwnerVoiceEnrolled() ?: false

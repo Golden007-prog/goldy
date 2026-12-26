@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -72,7 +72,7 @@ function safeJson(raw: string): Record<string, unknown> {
   }
 }
 
-function b64ToBytes(b64: string): Uint8Array {
+function b64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   const clean = b64.includes(",") ? b64.split(",")[1] : b64;
   const bin = atob(clean.replace(/\s+/g, ""));
   const out = new Uint8Array(bin.length);
@@ -80,7 +80,7 @@ function b64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-async function getKey(supaAdmin: ReturnType<typeof createClient>, userId: string): Promise<string | null> {
+async function getKey(supaAdmin: SupabaseClient, userId: string): Promise<string | null> {
   const { data } = await supaAdmin.rpc("consume_quota_and_get_key", { p_user_id: userId, p_est_tokens: 1200 });
   const row = Array.isArray(data) ? data[0] : data;
   return row?.decrypted_key || Deno.env.get("SARVAM_MASTER_API_KEY") || null;
@@ -256,91 +256,84 @@ Deno.serve(async (req: Request) => {
       return Response.json({ ok: true, service: "media-doc-worker-v4" }, { headers: CORS });
     }
     const body = await req.json();
-    const userId = JUDGE_USER_ID;
+    const action = String(body.action || "");
+    let userId = JUDGE_USER_ID;
+    if (action === "create_voice_clone") {
+      const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+      const verified = token ? await supaAdmin.auth.getUser(token).catch(() => null) : null;
+      const owner = verified?.data.user;
+      if (!owner?.id || owner.is_anonymous || verified?.error) {
+        return Response.json({ ok: false, note: "Sign in again to save your voice." }, {
+          status: 401, headers: { ...CORS, "Cache-Control": "no-store" },
+        });
+      }
+      userId = owner.id;
+    }
     const apiKey = await getKey(supaAdmin, userId);
     if (!apiKey) return Response.json({ ok: false, error: "Sarvam API key unavailable" }, { status: 503, headers: CORS });
 
-    const action = String(body.action || "");
-
-    // Goldy v4.2: Create Persistent Cloned Voice (Content Studio POST /voices/create with 403 auto-evict + native previews)
     if (action === "create_voice_clone") {
+      const headers = { ...CORS, "Cache-Control": "no-store" };
       const audioBase64 = String(body.audioBase64 || "");
       const voiceName = String(body.voiceName || "Goldy Owner Voice").slice(0, 80);
       const baseLang = normalizeBaseLang(String(body.language || "en-IN"));
       const safeLang = CLONE_LANGS.has(baseLang) ? baseLang : "en-IN";
-      if (audioBase64.length < 200) {
-        return Response.json({ ok: false, error: "Please record 8-15 seconds of clear speech." }, { status: 400, headers: CORS });
-      }
-      const bytes = b64ToBytes(audioBase64);
-      const callCreate = async () => {
-        const fd = new FormData();
-        fd.append("file", new Blob([bytes], { type: "audio/wav" }), "owner_enroll.wav");
-        fd.append("name", voiceName);
-        fd.append("language", safeLang);
-        fd.append("remove_background_noise", "true");
-        return await fetch("https://api.sarvam.ai/voices/create", {
-          method: "POST",
-          headers: { "api-subscription-key": apiKey },
-          body: fd,
-        });
-      };
-
-      let res = await callCreate();
-      // Auto-free an old Goldy probe/voice if org 50-voice cap is reached (403)
-      if (res.status === 403) {
-        try {
-          const lr = await fetch("https://api.sarvam.ai/voices?limit=50", { headers: { "api-subscription-key": apiKey } });
-          if (lr.ok) {
-            const lj = await lr.json();
-            const list = Array.isArray(lj?.data) ? lj.data : (Array.isArray(lj?.voices) ? lj.voices : []);
-            const candidate = list.find((v: Record<string, unknown>) => String(v?.name || "").startsWith("Goldy"));
-            const oldId = String(candidate?.voice_id || candidate?.id || "");
-            if (oldId) {
-              await fetch(`https://api.sarvam.ai/voices/delete/${encodeURIComponent(oldId)}`, {
-                method: "DELETE",
-                headers: { "api-subscription-key": apiKey },
-              });
-              res = await callCreate();
-            }
-          }
-        } catch { /* Proceed to fallback */ }
-      }
-
-      const rJson = await res.json().catch(() => ({}));
-      const voiceId = String(rJson?.data?.voice_id || rJson?.voice_id || "");
-      const referenceText = String(rJson?.data?.reference_text || rJson?.reference_text || "");
       const previewLine = String(body.previewText || PREVIEW_BY_LANG[safeLang] || PREVIEW_BY_LANG["en-IN"]).slice(0, 400);
-
-      if (res.ok && voiceId) {
-        const preview = await speakClonedOrBulbul(apiKey, previewLine, safeLang, voiceId, audioBase64);
-        return Response.json({
-          ok: true,
-          voiceId,
-          useRefAudioFallback: false,
-          createStatus: res.status,
-          referenceText,
-          previewAudioBase64: preview.audioBase64,
-          usedClonedVoice: preview.usedClonedVoice,
-          note: "Permanent cloned voice created and verified.",
-        }, { headers: CORS });
+      const invalid = () => Response.json({ ok: false, note: "Record 8–15 seconds of clear speech and try again." }, {
+        status: 400, headers,
+      });
+      if (audioBase64.length < 200 || audioBase64.length > 3_000_000) return invalid();
+      let bytes: Uint8Array<ArrayBuffer>;
+      try {
+        bytes = b64ToBytes(audioBase64);
+      } catch {
+        return invalid();
       }
-      // Graceful ad-hoc reference voice clone fallback (keeps real user voice!)
-      const adhoc = await speakClonedOrBulbul(apiKey, previewLine, safeLang, null, audioBase64);
+
+      const fd = new FormData();
+      fd.append("file", new Blob([bytes], { type: "audio/wav" }), "owner_enroll.wav");
+      fd.append("name", voiceName);
+      fd.append("language", safeLang);
+      fd.append("remove_background_noise", "true");
+      // A provider error never authorizes listing or deleting another person's saved voice.
+      const res = await fetch("https://api.sarvam.ai/voices/create", {
+        method: "POST",
+        headers: { "api-subscription-key": apiKey },
+        body: fd,
+      }).catch(() => null);
+
+      const result = res?.ok ? await res.json().catch(() => null) : null;
+      const id = result?.data?.voice_id ?? result?.voice_id;
+      const voiceId = typeof id === "string" ? id.trim() : "";
+      const referenceText = String(result?.data?.reference_text || result?.reference_text || "");
+      const createStatus = res?.status ?? 503;
+
+      // Use only the owner's sample for a reference preview. Do not replay it on an
+      // authorization failure or after an uncertain network outcome.
+      const canPreview = res && ![401, 403].includes(createStatus);
+      const preview = canPreview
+        ? await callCloneOnce(apiKey, previewLine, safeLang, voiceId || null, voiceId ? null : audioBase64).catch(() => null)
+        : null;
+      const audio = preview?.audioBase64;
+      const usedClone = typeof audio === "string" && audio.length > 100;
+      const referenceOnly = !voiceId && usedClone;
+      const note = voiceId
+        ? (usedClone ? "Voice saved. Listen to the preview." : "Voice saved. Try the preview again later.")
+        : referenceOnly
+        ? "Preview made from your recording. No permanent voice was saved."
+        : "Could not confirm a saved voice. Use a built-in voice for now and try again later.";
       return Response.json({
-        ok: Boolean(voiceId || adhoc.usedClonedVoice),
-        voiceId: adhoc.usedClonedVoice ? "adhoc_ref_audio" : "",
-        useRefAudioFallback: true,
-        createStatus: res.status,
+        ok: Boolean(voiceId || referenceOnly),
+        voiceId: referenceOnly ? "adhoc_ref_audio" : voiceId,
+        useRefAudioFallback: referenceOnly,
+        createStatus,
         referenceText,
-        note: adhoc.usedClonedVoice
-          ? "Using live reference voice clone mode (speak 10-15s matching selected language for permanent ID)."
-          : "Sample was too quiet or language mismatched — please select the matching language and read clearly for 10-12s.",
-        previewAudioBase64: adhoc.audioBase64,
-        usedClonedVoice: adhoc.usedClonedVoice,
-      }, { headers: CORS });
+        previewAudioBase64: usedClone ? audio : null,
+        usedClonedVoice: usedClone,
+        note,
+      }, { headers });
     }
 
-    // Goldy v4.2: Speak Any Text in User's Cloned Voice or Any of 259 Studio Voices
     if (action === "cloned_voice_speak") {
       const text = String(body.text || PREVIEW_BY_LANG[normalizeBaseLang(String(body.locale || "en-IN"))] || PREVIEW_BY_LANG["en-IN"]);
       const locale = String(body.locale || "en-IN");
@@ -495,25 +488,67 @@ Respond warmly and clearly in locale ${locale} native script (max 120 words, pla
     }
 
     if (action === "cowork_execute") {
-      const taskTitle = String(body.taskTitle || "Break down my daily checklist into 2-minute steps");
-      const locale = String(body.locale || "hi-IN");
-      const t0 = performance.now();
-      const resp = await fetch("https://api.sarvam.ai/v2/responses", {
-        method: "POST",
-        headers: { "api-subscription-key": apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "sarvam-105b",
-          reasoning: { effort: "low" },
-          max_output_tokens: 1536,
-          instructions: `Produce a crisp 4-step plan in ${locale} as JSON: {"summary":"...","steps":[{"step":1,"title":"...","duration":"2 min","owner":"user","artifact":"..."}]}`,
-          input: taskTitle,
-          text: { format: { type: "json_object" } },
-        }),
+      const task = typeof body.taskTitle === "string" ? body.taskTitle.trim() : "";
+      const language = normalizeBaseLang(String(body.locale || "hi-IN"));
+      const locale = /^[a-z]{2,3}-IN$/.test(language) ? language : "en-IN";
+      const headers = { ...CORS, "Cache-Control": "no-store" };
+      const unavailable = () => Response.json({ ok: false, error: "plan_unavailable" }, { status: 502, headers });
+      if (!task || task.length > 1200 || /\b(?:password|otp|cvv|pin)\b|\p{Nd}{4,}/iu.test(task)) {
+        return Response.json({ ok: false, error: "private_or_empty" }, { status: 400, headers });
+      }
+      const instructions = [
+        "Create a practical personal plan for the goal in the input. Give exactly four different concrete actions in order.",
+        "Use the requested language for all prose. Respect the time available in the goal.",
+        "Return JSON only. The root object must contain a short summary and a steps array.",
+        "Each step is an object with title (an imperative action), duration (estimated time) and artifact (what to finish).",
+        "Fill every field with meaningful, specific text. Never use placeholders, ellipses or filler.",
+        "Do not perform actions or request passwords, addresses, account details or payments.",
+      ].join(" ");
+      const input = "Language: " + locale + "\nGoal: " + task + "\nReturn the complete four-step JSON plan.";
+      const usable = (raw: unknown) => {
+        if (typeof raw !== "string") return null;
+        const parsed = safeJson(raw);
+        if (!parsed || !Array.isArray(parsed.steps) || parsed.steps.length !== 4) return null;
+        const steps = [];
+        const seen = new Set<string>();
+        for (const s of parsed.steps) {
+          const title = typeof s?.title === "string" ? s.title.trim() : "";
+          if (title.length < 3 || !/\p{L}/u.test(title) || title.length > 180 || seen.has(title.toLowerCase())) return null;
+          seen.add(title.toLowerCase());
+          const duration = typeof s.duration === "string" && /\p{Nd}/u.test(s.duration) ? s.duration.slice(0, 32) : "";
+          const artifact = typeof s.artifact === "string" && /\p{L}/u.test(s.artifact) ? s.artifact.slice(0, 180) : "";
+          if (/\b(?:password|otp|cvv|pin)\b|\p{Nd}{4,}/iu.test([title, duration, artifact].join(" "))) return null;
+          steps.push({ step: steps.length + 1, title, duration, artifact });
+        }
+        return { ok: true, steps, summary: typeof parsed.summary === "string" && /\p{L}/u.test(parsed.summary)
+          ? parsed.summary.slice(0, 200) : steps[0].title };
+      };
+      const post = async (endpoint: string, payload: unknown) => {
+        const resp = await fetch("https://api.sarvam.ai/" + endpoint, {
+          method: "POST", signal: AbortSignal.timeout(18_000), redirect: "error",
+          headers: { "api-subscription-key": apiKey, "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }).catch(() => null);
+        if (!resp?.ok) return null;
+        return resp.json().catch(() => null);
+      };
+      const result = await post("v2/responses", {
+        model: "sarvam-105b", reasoning: { effort: "low" }, max_output_tokens: 2048,
+        instructions, input, text: { format: { type: "json_object" } },
       });
-      const rJson = resp.ok ? await resp.json() : {};
-      const outputText = rJson?.output?.find?.((o: Record<string, unknown>) => o.type === "message")?.content?.[0]?.text || rJson?.output_text || "{}";
-      const parsed = safeJson(String(outputText));
-      return Response.json({ ok: true, taskTitle, locale, latencyMs: Math.round(performance.now() - t0), summary: parsed.summary || "Plan ready", steps: Array.isArray(parsed.steps) ? parsed.steps : [] }, { headers: CORS });
+      if (!result) return unavailable();
+      const message = Array.isArray(result.output)
+        ? result.output.find((o: Record<string, unknown>) => o.type === "message") : null;
+      let plan = usable(message?.content?.[0]?.text || result.output_text);
+      if (!plan) {
+        const retry = await post("v2/chat/completions", {
+          model: "sarvam-105b", max_tokens: 2048, temperature: 0.25,
+          messages: [{ role: "system", content: instructions }, { role: "user", content: input }],
+          response_format: { type: "json_object" },
+        });
+        plan = usable(retry?.choices?.[0]?.message?.content);
+      }
+      return plan ? Response.json(plan, { headers }) : unavailable();
     }
 
     if (action === "camera_vision") {

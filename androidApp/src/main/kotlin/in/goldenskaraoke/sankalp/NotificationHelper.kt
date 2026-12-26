@@ -78,19 +78,27 @@ object NotificationHelper {
             nm.getNotificationChannel(REMINDER_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
+    fun dismissReminder(context: Context, id: Int) {
+        context.getSystemService(NotificationManager::class.java)?.cancel(REMINDER_CHANNEL_ID, id)
+    }
+
     fun dismissReminders(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.activeNotifications.filter { it.notification.channelId == REMINDER_CHANNEL_ID }
             .forEach { nm.cancel(it.tag, it.id) }
     }
 
-    fun postReminder(context: Context, id: Int, title: String, body: String): Boolean {
+    fun postReminder(context: Context, id: Int, title: String, body: String, route: String? = null): Boolean {
         if (!canPostReminder(context)) return false
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val openIntent = PendingIntent.getActivity(
             context,
             id,
-            Intent(context, MainActivity::class.java),
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                action = "in.goldenskaraoke.sankalp.REMINDER.$id"
+                putExtra(ReminderReceiver.ROUTE, route)
+            },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val notif = NotificationCompat.Builder(context, REMINDER_CHANNEL_ID)

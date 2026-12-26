@@ -40,7 +40,14 @@ internal data class LifeState(
     val gymMissedToday: Boolean = false,
     val activeDays: Int = 0,
     val lastActive: LocalDate? = null,
-    val streak: Int = 0
+    val streak: Int = 0,
+    val readingGoal: Int = 10,
+    val workoutMinutes: Int = 35,
+    val skillTrack: String = "",
+    val focusDuration: Int = 25,
+    val focusRemaining: Int = 25 * 60,
+    val focusStartedAt: Long? = null,
+    val focusSeconds: Int = 0
 ) {
     fun forDate(today: LocalDate): LifeState {
         if (date == today) return this
@@ -48,7 +55,7 @@ internal data class LifeState(
         val sameWeek = date.toEpochDays() - date.dayOfWeek.ordinal == today.toEpochDays() - today.dayOfWeek.ordinal
         val sameMonth = date.year == today.year && date.month == today.month
         return copy(
-            date = today, glasses = 0, pagesToday = 0, focusMinutes = 0,
+            date = today, glasses = 0, pagesToday = 0, focusMinutes = 0, focusSeconds = 0,
             gymDoneToday = false, gymMissedToday = false,
             savedInr = if (sameMonth) savedInr else 0,
             completedThisWeek = if (sameWeek) completedThisWeek else 0,
@@ -68,13 +75,13 @@ internal data class LifeState(
         val library = ConsumerHelpers.CURATED_SKILL_LESSONS
         return LifeProgress(
             linkedMapOf(
-                "r01" to percent(pagesToday, 10),
+                "r01" to percent(pagesToday, readingGoal),
                 "r02" to percent(completedThisWeek, profile.workoutDaysTarget),
                 "r03" to percent(savedInr, profile.monthlySavingsGoalInr),
                 "r04" to percent(library.count { it.id in lessons }, library.size),
                 "r05" to percent(tasks.count { it.isDone }, tasks.size),
                 "r06" to percent(glasses, 8),
-                "r07" to percent(focusMinutes, 25),
+                "r07" to percent(focusMinutes, focusDuration),
                 "r08" to percent(activeDays, 7)
             ), streak
         )
@@ -102,7 +109,10 @@ internal class LifeLedger(
             require(state.splitIndex in ConsumerHelpers.WORKOUT_SPLITS.indices)
             require(state.glasses in 0..20 && state.savedInr >= 0 && state.pagesToday in 0..100_000)
             require(state.books.all { it.currentPage in 0..10_000_000 && it.totalPages in 0..10_000_000 })
-            return state.forDate(date)
+            require(state.readingGoal in 1..500 && state.focusDuration in 1..180)
+            require(state.focusRemaining in 0..state.focusDuration * 60 && state.focusSeconds in 0..59)
+            val current = state.forDate(date)
+            return if (current.focusStartedAt == null) current else current.elapsedFocus(Clock.System.now().epochSeconds)
         }
         if (get("life_counter_owner", "").isNotEmpty()) return LifeState(date)
         // Older versions only persisted these two counters, without a date or account.
@@ -179,6 +189,20 @@ internal class LifeLedger(
         }
     }
 
+    fun setReadingGoal(pages: Int) = update {
+        if (pages !in 1..500) this to "Choose 1 to 500 pages per day."
+        else copy(readingGoal = pages) to "Daily goal set to $pages pages."
+    }
+
+    fun readingStatus() = update {
+        this to "$pagesToday of $readingGoal pages today."
+    }
+
+    fun makeCurrent(bookId: String) = update {
+        val book = books.firstOrNull { it.id == bookId } ?: return@update this to "Choose a book first."
+        copy(books = listOf(book) + books.filterNot { it.id == bookId }) to "Reading this book next."
+    }
+
     fun read(pages: Int, bookId: String? = null) = update {
         val book = if (bookId != null) books.find { it.id == bookId } else
             books.firstOrNull { it.totalPages == 0 || it.currentPage < it.totalPages }
@@ -222,6 +246,18 @@ internal class LifeLedger(
 
     fun removeTask(id: String) = update { copy(tasks = tasks.filterNot { it.id == id }) to "Task removed." }
 
+    fun prioritize(id: String) = update {
+        val first = tasks.firstOrNull { it.id == id && !it.isDone } ?: return@update this to "Choose an open task."
+        copy(tasks = listOf(first) + tasks.filterNot { it.id == id }) to "Moved to the top of your list."
+    }
+
+    fun nextAction() = update {
+        val task = nextTask()?.title?.takeIf(::safeTask)
+        val role = runCatching { json.decodeFromString<UserOnboardingProfile>(get("user_profile_json", "")).roleAmbition }
+            .getOrDefault("")
+        this to if (task == null) careerStep(role) else "Start with $task. Give it $focusDuration minutes."
+    }
+
     fun listTasks() = update {
         val open = tasks.filterNot { it.isDone }
         val titles = open.take(5).joinToString(". ") { if (safeTask(it.title)) it.title else "Private task" }
@@ -252,14 +288,62 @@ internal class LifeLedger(
 
     fun completeMinute() = update { copy(focusMinutes = (focusMinutes + 1).coerceAtMost(1440)).recordActivity() to "" }
 
+    fun chooseDuration(minutes: Int) = update {
+        when {
+            focusStartedAt != null -> this to "Pause the timer before changing its length."
+            minutes !in 1..180 -> this to "Choose 1 to 180 minutes."
+            else -> copy(focusDuration = minutes, focusRemaining = minutes * 60) to "Ready for $minutes minutes."
+        }
+    }
+
+    fun startFocus(minutes: Int? = null) = update {
+        val duration = minutes ?: focusDuration
+        when {
+            focusStartedAt != null -> this to "Your focus timer is already running."
+            duration !in 1..180 -> this to "Choose 1 to 180 minutes."
+            else -> {
+                val remaining = if (minutes != null || focusRemaining == 0) duration * 60 else focusRemaining
+                copy(focusDuration = duration, focusRemaining = remaining, focusStartedAt = Clock.System.now().epochSeconds) to
+                    "Focus started. ${(remaining + 59) / 60} minutes left."
+            }
+        }
+    }
+
+    fun pauseFocus() = update {
+        if (focusStartedAt == null) this to "No focus timer is running."
+        else copy(focusStartedAt = null) to "Paused. ${(focusRemaining + 59) / 60} minutes left."
+    }
+
+    fun focusStatus() = update {
+        this to "You focused for $focusMinutes minutes and $focusSeconds seconds today."
+    }
+
+    fun chooseWorkout(minutes: Int) = update {
+        if (minutes !in 5..180) this to "Check the workout length."
+        else copy(workoutMinutes = minutes) to "$minutes set for your next workout."
+    }
+
+    fun chooseTrack(track: String) = update {
+        if (ConsumerHelpers.CURATED_SKILL_LESSONS.none { it.track == track }) this to "Choose a listed topic."
+        else copy(skillTrack = track) to "Topic saved."
+    }
+
     fun toggleLesson(id: String) = update {
         if (id in lessons) copy(lessons = lessons - id) to "Lesson reopened."
         else copy(lessons = lessons + id).recordActivity() to "Lesson completed."
     }
 
     fun addEvent(event: UpcomingLifeEvent) = update {
-        copy(events = (listOf(event) + events).take(50)) to "Event added."
+        val day = runCatching { LocalDate.parse(event.eventDate) }.getOrNull()
+        when {
+            day == null || day < date -> this to "Choose today or a future date."
+            event.title.isBlank() -> this to "Enter an event name."
+            events.any { it.title.equals(event.title, true) && it.eventDate == event.eventDate } -> this to "Already on your calendar."
+            else -> copy(events = (listOf(event) + events).sortedBy { it.eventDate }) to "Your training days have been updated."
+        }
     }
+
+    fun removeEvent(id: String) = update { copy(events = events.filterNot { it.id == id }) to "Training days updated." }
 
     fun addOffer(offer: OfferReminderItem) = update {
         copy(offers = (listOf(offer) + offers).take(50)) to "Price watch saved."
@@ -282,6 +366,8 @@ object LifeCommands {
     private val water = Regex("""(?:i )?(?:log|drank|add) (a|one|[0-9]{1,2}) (?:glass|glasses)(?: of)? water(?: today)?""")
     private val savings = Regex("""(?:i )?(?:saved|skipped coffee) (?:₹\s*|rs\.? |inr )?([0-9]{1,9})(?: rupees?| rs| inr)?""")
     private val reading = Regex("""(?:i )?(?:read|log) ([0-9]{1,5}) pages?(?: today)?""")
+    private val readingGoal = Regex("""set (?:my )?reading goal to ([0-9]{1,3}) pages?(?: a day)?""")
+    private val focusBlock = Regex("""start focus for ([0-9]{1,3}) minutes?""")
 
     /** A parse never touches preferences. Macro callers can validate the entire sequence first. */
     private fun parse(command: String): (LifeLedger.() -> String)? {
@@ -297,6 +383,11 @@ object LifeCommands {
             "how much have i saved", "how much have i saved this month", "kitna bachaya", "कितना बचाया" ->
                 return { savings() }
             "log reading" -> return { read(10) }
+            "how many pages today", "reading progress" -> return { readingStatus() }
+            "start focus", "resume focus", "start focus timer" -> return { startFocus() }
+            "pause focus", "pause focus timer" -> return { pauseFocus() }
+            "how long have i focused", "how long have i focused today" -> return { focusStatus() }
+            "what should i do next", "what's next", "my next task" -> return { nextAction() }
             "mark task done", "complete task", "काम पूरा हुआ" -> return { toggleTask() }
             "list my tasks", "list tasks", "मेरे काम बताओ" -> return { listTasks() }
             "completed gym", "completed gym today", "workout done", "gym ho gaya", "जिम हो गया" ->
@@ -321,6 +412,14 @@ object LifeCommands {
         reading.matchEntire(q)?.let {
             val pages = it.groupValues[1].toInt()
             if (pages in 1..10_000) return { read(pages) }
+        }
+        readingGoal.matchEntire(q)?.let {
+            val pages = it.groupValues[1].toInt()
+            if (pages in 1..500) return { setReadingGoal(pages) }
+        }
+        focusBlock.matchEntire(q)?.let {
+            val minutes = it.groupValues[1].toInt()
+            if (minutes in 1..180) return { startFocus(minutes) }
         }
         return null
     }

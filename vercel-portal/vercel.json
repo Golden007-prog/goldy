@@ -1,17 +1,59 @@
 {
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/api/og/:handle", "destination": "/api/og?handle=:handle" },
-    { "source": "/u/:handle", "destination": "/api/og?handle=:handle" }
+    {
+      "source": "/api/og/:handle",
+      "destination": "/api/og?handle=:handle"
+    },
+    {
+      "source": "/u/:handle",
+      "destination": "/api/og?handle=:handle"
+    }
   ],
   "headers": [
     {
       "source": "/.well-known/apple-app-site-association",
-      "headers": [{ "key": "Content-Type", "value": "application/json" }]
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ]
     },
     {
       "source": "/.well-known/assetlinks.json",
-      "headers": [{ "key": "Content-Type", "value": "application/json" }]
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ]
+    },
+    {
+      "source": "/downloads/goldy-5.1.1.apk",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/vnd.android.package-archive"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"Goldy-5.1.1.apk\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/downloads/goldy-5.1.1.sha256",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        }
+      ]
     }
   ]
 }

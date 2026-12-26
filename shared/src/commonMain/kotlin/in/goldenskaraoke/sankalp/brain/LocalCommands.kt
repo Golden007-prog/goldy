@@ -53,6 +53,20 @@ object LocalCommands {
         val standalone = text.replace(politeEnd, "")
         if (requestsPassword.matches(standalone)) return "${NAV}sheet:password|Keep your password private."
         if (password.containsMatchIn(text) || CommandSafety.blocksCommand(text)) return BLOCKED
+        if (BasicActions90kEngine.isContextQuestion(text)) return null
+        when (standalone.lowercase()) {
+            "open goals", "my goals", "show goals", "open life", "लक्ष्य दिखाओ" -> return "${NAV}goals|"
+            "open routines", "show routines", "open reminders" -> return "${NAV}sheet:routines|"
+            "open voice setup", "set up my voice", "clone my voice" -> return "${NAV}voice:setup|"
+            "open permissions", "setup permissions" -> return "${NAV}voice:access|"
+            "open my posts", "post more online" -> return "${NAV}post|"
+            "call family more", "my family" -> return "${NAV}family|"
+            "read more books" -> return "${NAV}life:books|"
+            "hit the gym" -> return "${NAV}life:gym|"
+            "save more money" -> return "${NAV}life:money|"
+            "learn a new skill" -> return "${NAV}life:skills|"
+            "stop procrastinating" -> return "${NAV}life:focus|"
+        }
         if (standalone.equals("open emergency card", true) || standalone.equals("open phrasebook", true)) {
             val sheet = if (standalone.endsWith("phrasebook", true)) "phrases" else "travel"
             return "${NAV}sheet:$sheet|Opened offline tools."
@@ -65,6 +79,7 @@ object LocalCommands {
         if (isLiteral) return life(text)
         val parts = separator.split(text, limit = 6)
         if (parts.size == 1) {
+            EverydayScenarios.execute(standalone)?.let { return it }
             if (OfflinePlans.isReserved(text)) return "Use positive whole numbers for this estimate."
             return life(text) ?: if (standalone.lowercase() in dnd)
                 perform(BasicVoiceIntent.OpenSettingsPanel("dnd_on")).message else null

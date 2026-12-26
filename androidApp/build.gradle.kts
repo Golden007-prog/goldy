@@ -31,8 +31,8 @@ android {
         applicationId = "in.goldenskaraoke.sankalp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "5.0.0"
+        versionCode = 10
+        versionName = "5.1.1"
 
         buildConfigField(
             "String",

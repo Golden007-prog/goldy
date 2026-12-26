@@ -538,7 +538,7 @@ object PhoneVoiceController {
     private fun createReminderOrNote(context: Context, intent: BasicVoiceIntent.CreateReminderOrNote): String {
         if (!ReminderPolicy.safeText(intent.title)) return LocalCommands.BLOCKED
         return if (intent.isCalendar) {
-            val start = System.currentTimeMillis() + intent.delayMinutes * 60_000L
+            val start = intent.dueAtMillis ?: (System.currentTimeMillis() + intent.delayMinutes * 60_000L)
             val cal = Intent(Intent.ACTION_INSERT).apply {
                 data = CalendarContract.Events.CONTENT_URI
                 putExtra(CalendarContract.Events.TITLE, intent.title)
@@ -556,7 +556,8 @@ object PhoneVoiceController {
                 prefs.edit().putString("note_${owner}_$id", intent.title).apply()
                 ReminderReceiver.schedule(context, id, "Goldy Note", intent.title, 0)
                 "Saved your note."
-            } else if (ReminderReceiver.schedule(context, id, "Goldy Reminder", intent.title, intent.delayMinutes)) {
+            } else if (intent.dueAtMillis?.let { ReminderReceiver.scheduleAt(context, id, "Goldy Reminder", intent.title, it, null) }
+                ?: ReminderReceiver.schedule(context, id, "Goldy Reminder", intent.title, intent.delayMinutes)) {
                 "Reminder set for about ${intent.delayMinutes} min from now."
             } else "Couldn’t set this reminder. Check notifications and try again."
         }

@@ -8,13 +8,14 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
-import `in`.goldenskaraoke.sankalp.brain.BasicActions90kEngine
-import `in`.goldenskaraoke.sankalp.brain.WakeWordMatcher
+import `in`.goldenskaraoke.sankalp.brain.HandsFreePolicy
 import `in`.goldenskaraoke.sankalp.network.SankalpConfig
 import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import kotlinx.coroutines.CoroutineScope
@@ -34,15 +35,7 @@ import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.sqrt
 
-/**
- * Goldy v4.2.0 Bulletproof Always-On Single-Mic AudioRecord VAD Engine.
- *
- * - Locks STT to user's selected particular language (strictLanguage = true by default)
- * - Echo cooldown guard (420ms after TTS/ACK chime) so Goldy never hears itself
- * - Auto-heals if AudioFlinger briefly interrupts capture (1.5s retry)
- * - Distinguishes "Goldy stop" (pauses active speech, stays awake) from "stop listening" (turns off Always Listen)
- * - Tuned far-field wake sensitivity + single-slot pendingWav queue + deadlock-free release
- */
+/** One recorder per active listener. Local owner matching precedes every transcription. */
 class GoldyTouchlessVoiceEngine(
     private val context: Context,
     private val onCommand: (String) -> Unit,
@@ -69,7 +62,14 @@ class GoldyTouchlessVoiceEngine(
     @Volatile private var pausedTemporarily = false
     @Volatile private var loopRunning = false
     @Volatile private var transcribing = false
-    @Volatile private var pendingWav: ByteArray? = null
+    private data class Capture(
+        val wav: ByteArray, val owner: String, val generation: Long, val capturedAt: Long, val stopOnly: Boolean,
+        val callSession: Long?
+    )
+    @Volatile private var generation = 0L
+    @Volatile private var activeOwner: String? = null
+    @Volatile private var inFlight: HttpURLConnection? = null
+    private var pending: Capture? = null
     @Volatile private var followUpWindowUntilMs = 0L
     @Volatile private var dictationWindowUntilMs = 0L
     @Volatile private var localeTag = "en-IN"
@@ -87,18 +87,28 @@ class GoldyTouchlessVoiceEngine(
     }
 
     fun armDictationWindow(durationMs: Long = 15_000L) {
-        dictationWindowUntilMs = System.currentTimeMillis() + durationMs
+        dictationWindowUntilMs = SystemClock.elapsedRealtime() + durationMs
         followUpWindowUntilMs = dictationWindowUntilMs
         AndroidAudioCoordinator.lastActionSummary = "Typing mode ready — speak now!"
     }
 
+    private fun armed(): Boolean = context.getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE)
+        .getBoolean("always_listen_v43", false) && VoiceIdentityVerifier.isReadyForHandsFree(context)
+
     fun start(locale: String, strict: Boolean = strictLanguage) {
+        val owner = ReminderReceiver.currentOwner(context)
+        if (owner == null || !armed()) {
+            stop()
+            AndroidAudioCoordinator.lastActionSummary = "Set up your voice and enable hands-free listening first."
+            return
+        }
+        if (owner != activeOwner) stop()
+        activeOwner = owner
         localeTag = locale.ifBlank { "en-IN" }
         strictLanguage = strict
         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "RECORD_AUDIO not granted — skipping background listener.")
-            desiredActive = false
-            AndroidAudioCoordinator.isBackgroundVadRunning = false
+            stop()
             return
         }
         desiredActive = true
@@ -109,18 +119,27 @@ class GoldyTouchlessVoiceEngine(
     fun stop() {
         desiredActive = false
         pausedTemporarily = false
-        followUpWindowUntilMs = 0L
-        dictationWindowUntilMs = 0L
-        pendingWav = null
-        mainHandler.removeCallbacksAndMessages(null)
+        activeOwner = null
+        abandonCommands()
         stopWorkerAndRelease()
         AndroidAudioCoordinator.isBackgroundVadRunning = false
+    }
+
+    private fun abandonCommands() {
+        synchronized(this) {
+            generation++
+            pending = null
+            followUpWindowUntilMs = 0L
+            dictationWindowUntilMs = 0L
+        }
+        inFlight?.let { connection -> scope.launch { runCatching { connection.disconnect() } } }
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     fun pauseTemporarily() {
         if (!desiredActive) return
         pausedTemporarily = true
-        mainHandler.removeCallbacksAndMessages(null)
+        abandonCommands()
         stopWorkerAndRelease()
     }
 
@@ -137,8 +156,8 @@ class GoldyTouchlessVoiceEngine(
 
     @Synchronized
     private fun startWorkerIfNeeded() {
-        if (loopRunning || activeRecorder != null || !desiredActive || pausedTemporarily) return
-        if (AndroidAudioCoordinator.isManualRecording) return
+        if (loopRunning || activeRecorder != null || workerThread?.isAlive == true || !desiredActive || pausedTemporarily) return
+        if (AndroidAudioCoordinator.isManualRecording || !armed() || activeOwner != ReminderReceiver.currentOwner(context)) return
         loopRunning = true
         workerThread = Thread({ runContinuousVadLoop() }, "GoldyContinuousVAD").also {
             it.isDaemon = true
@@ -152,13 +171,10 @@ class GoldyTouchlessVoiceEngine(
         synchronized(this) {
             loopRunning = false
             rec = activeRecorder
-            activeRecorder = null
             t = workerThread
-            workerThread = null
         }
         if (rec != null) {
             runCatching { rec.stop() }
-            runCatching { rec.release() }
         }
         if (t != null && t !== Thread.currentThread()) {
             runCatching { t.join(300) }
@@ -203,9 +219,18 @@ class GoldyTouchlessVoiceEngine(
             }
             return
         }
-        synchronized(this) { activeRecorder = rec }
-        AndroidAudioCoordinator.isBackgroundVadRunning = true
-        Log.i(TAG, "Opened single steady AudioRecord stream (zero cycling).")
+        synchronized(this) {
+            if (!loopRunning || !desiredActive || pausedTemporarily || AndroidAudioCoordinator.isManualRecording) {
+                rec.release()
+                loopRunning = false
+                return
+            }
+            activeRecorder = rec
+        }
+        val echo = runCatching {
+            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId) else null
+        }.getOrNull()
+        runCatching { echo?.setEnabled(true) }
 
         val frame = ShortArray(FRAME_SAMPLES)
         val preRoll = ArrayDeque<ShortArray>(PRE_ROLL_FRAMES + 1)
@@ -216,8 +241,13 @@ class GoldyTouchlessVoiceEngine(
         var trailingSilence = 0
         var voicedFrames = 0
 
+        var stopOnly = false
+        var callSession: Long? = null
         try {
             rec.startRecording()
+            check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            AndroidAudioCoordinator.isBackgroundVadRunning = true
+            Log.i(TAG, "Opened steady AudioRecord stream.")
             while (loopRunning && desiredActive && !pausedTemporarily) {
                 val read = runCatching { rec.read(frame, 0, FRAME_SAMPLES) }.getOrDefault(-1)
                 if (read <= 0) {
@@ -226,12 +256,13 @@ class GoldyTouchlessVoiceEngine(
                 }
 
                 val nowMs = System.currentTimeMillis()
-                // Echo & manual-mic guard so Goldy never hears its own TTS or ACK chime
-                if (AndroidAudioCoordinator.isPlayingAudio ||
-                    AndroidAudioCoordinator.isManualRecording ||
+                val playing = AndroidAudioCoordinator.isPlayingAudio
+                // Audio overlapping a spoken reply may only cancel it. Never run commands from echo.
+                if (AndroidAudioCoordinator.isManualRecording ||
                     nowMs < AndroidAudioCoordinator.muteVadUntilMs ||
-                    (nowMs - AndroidAudioCoordinator.lastPlaybackEndedAtMs) < 420L
+                    (!playing && nowMs - AndroidAudioCoordinator.lastPlaybackEndedAtMs < HandsFreePolicy.COOLDOWN_MS && !stopOnly)
                 ) {
+                    stopOnly = false
                     if (!AndroidAudioCoordinator.isManualRecording) VoiceLevel.reset()
                     inSpeech = false
                     consecutiveSpeech = 0
@@ -242,6 +273,8 @@ class GoldyTouchlessVoiceEngine(
                     continue
                 }
 
+                if (playing && !inSpeech) preRoll.clear()
+                if (inSpeech && playing) stopOnly = true
                 val rms = computeRms(frame, read)
                 VoiceLevel.sample(rms)
                 val threshold = max(noiseFloor * 1.85, 190.0)
@@ -259,6 +292,8 @@ class GoldyTouchlessVoiceEngine(
                         consecutiveSpeech++
                         if (consecutiveSpeech >= 2 || rms > threshold * 1.4) {
                             inSpeech = true
+                            stopOnly = playing
+                            callSession = GoldyClonedCallAutopilot.activeSession()
                             trailingSilence = 0
                             voicedFrames = consecutiveSpeech
                             uttFrames.clear()
@@ -288,19 +323,18 @@ class GoldyTouchlessVoiceEngine(
                         uttFrames.clear()
 
                         if (hadEnoughSpeech) {
-                            val wav = framesToWav(captured)
-                            if (transcribing) {
-                                pendingWav = wav
-                            } else {
-                                dispatchUtterance(wav)
-                            }
+                            val owner = activeOwner ?: break
+                            val epoch = generation
+                            dispatchUtterance(Capture(framesToWav(captured), owner, epoch, SystemClock.elapsedRealtime(), stopOnly, callSession))
                         }
+                        stopOnly = false
                     }
                 }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "VAD loop ended: ${t.message}")
         } finally {
+            runCatching { echo?.release() }
             if (!AndroidAudioCoordinator.isManualRecording) VoiceLevel.reset()
             Log.i(TAG, "Closed steady AudioRecord stream.")
             AndroidAudioCoordinator.isBackgroundVadRunning = false
@@ -344,87 +378,97 @@ class GoldyTouchlessVoiceEngine(
         return AndroidAudioCoordinator.wrapPcmAsWav(out.toByteArray(), SAMPLE_RATE, 1, 16)
     }
 
-    private fun dispatchUtterance(wavBytes: ByteArray) {
+    private fun current(clip: Capture): Boolean =
+        desiredActive && !pausedTemporarily && clip.generation == generation && activeOwner == clip.owner &&
+            clip.owner == ReminderReceiver.currentOwner(context) && armed()
+
+    @Synchronized
+    private fun dispatchUtterance(first: Capture) {
+        if (!current(first)) return
+        if (transcribing) {
+            pending = first
+            return
+        }
         transcribing = true
         scope.launch {
-            try {
-                var currentWav: ByteArray? = wavBytes
-                while (currentWav != null) {
-                    processSingleWav(currentWav)
-                    currentWav = pendingWav
-                    pendingWav = null
+            var clip: Capture? = first
+            while (clip != null) {
+                try {
+                    processSingleWav(clip)
+                } catch (_: Exception) {
+                    Log.w(TAG, "Ignored unavailable voice input.")
                 }
-            } finally {
-                transcribing = false
+                clip = synchronized(this@GoldyTouchlessVoiceEngine) {
+                    val next = pending
+                    pending = null
+                    if (next == null) transcribing = false
+                    next
+                }
             }
         }
     }
 
-    private fun processSingleWav(wavBytes: ByteArray) {
-        val transcript = callSaarasTranscribe(wavBytes, localeTag, strictLanguage)
-        if (transcript.isBlank()) return
-        AndroidAudioCoordinator.lastHeardTranscript =
-            if (CommandSafety.blocksCommand(transcript) || CommandSafety.isSensitiveField(transcript)) "Private command"
-            else CommandSafety.redactOtp(transcript).first
-
-        // 1. Explicit "stop listening" disables Always Listen completely
-        if (BasicActions90kEngine.isStopListeningCompletely(transcript)) {
-            followUpWindowUntilMs = 0L
-            dictationWindowUntilMs = 0L
-            mainHandler.post { onEmergencyStop() }
-            return
-        }
-
-        // 2. "Goldy stop" pauses speaking/active action WITHOUT locking out future "Hey Goldy" wakes!
-        if (PhoneVoiceController.isEmergencyStop(transcript)) {
-            followUpWindowUntilMs = 0L
-            dictationWindowUntilMs = 0L
-            AndroidAudioCoordinator.pauseActiveSpeechOnly()
-            mainHandler.post { onPauseSpeechOnly?.invoke() }
-            return
-        }
-
-        val (wakeMatched, afterWake) = WakeWordMatcher.extractAfterWake(transcript)
-
-        // 3. Optional owner-only voice lock (off by default so far-field "Hey Goldy" always works)
-        if (VoiceIdentityVerifier.isOwnerLockEnabled(context) && VoiceIdentityVerifier.isEnrolled(context)) {
-            val (isOwner, sim) = VoiceIdentityVerifier.verifyIsOwner(context, wavBytes, minSimilarity = 0.58f)
-            if (!isOwner) {
-                Log.i(TAG, "Owner voice lock skipped clip (sim=$sim)")
-                if (wakeMatched) {
-                    AndroidAudioCoordinator.lastActionSummary = "Voice lock ignored clip (sim=${"%.2f".format(sim)}). Turn off 'Recognize Only My Voice' if needed."
-                }
-                return
+    private fun processSingleWav(clip: Capture) {
+        if (!current(clip)) return
+        val reference = VoiceIdentityVerifier.getOwnerPrintJson(context)
+        if (!VoiceIdentityVerifier.verifyIsOwner(context, clip.wav).first || !current(clip)) return
+        val transcript = callSaarasTranscribe(clip, localeTag, strictLanguage)
+        if (transcript.isBlank() || !current(clip)) return
+        mainHandler.post {
+            if (!current(clip) || reference != VoiceIdentityVerifier.getOwnerPrintJson(context)) return@post
+            val route = HandsFreePolicy.route(
+                transcript, verified = true, stopOnly = clip.stopOnly,
+                dictating = onDictationText != null && clip.capturedAt < dictationWindowUntilMs,
+                followUp = clip.capturedAt < followUpWindowUntilMs,
+                callActive = clip.callSession != null
+            )
+            if (route == HandsFreePolicy.Route.IGNORE) return@post
+            if (route == HandsFreePolicy.Route.STOP) {
+                context.getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE).edit()
+                    .putBoolean("always_listen_v43", false).apply()
+                stop()
+                GoldyClonedCallAutopilot.stop(context)
+                AndroidAudioCoordinator.stopAudio()
+                AndroidAudioCoordinator.lastHeardTranscript = ""
+                AndroidAudioCoordinator.lastActionSummary = "Listening paused."
+                VoiceLevel.stops.tryEmit(Unit)
+                onEmergencyStop()
+                return@post
             }
-        }
-
-        val now = System.currentTimeMillis()
-        if (now < dictationWindowUntilMs && onDictationText != null) {
-            dictationWindowUntilMs = 0L
-            followUpWindowUntilMs = now + 6_000L
-            mainHandler.post { onDictationText.invoke(transcript) }
-            return
-        }
-
-        val inFollowUp = now < followUpWindowUntilMs
-        val callTakeoverCommand = GoldyClonedCallAutopilot.isCallTakeoverActive &&
-            (transcript.lowercase().contains("start talking") || transcript.lowercase().contains("unmute my mic"))
-
-        if (wakeMatched || inFollowUp || callTakeoverCommand) {
-            if (wakeMatched && afterWake.isBlank()) {
-                AndroidAudioCoordinator.playWakeAckTone()
-                followUpWindowUntilMs = now + 10_000L
-                AndroidAudioCoordinator.lastActionSummary = "Listening for your command..."
-                mainHandler.post { onWakeListening?.invoke() }
-            } else {
-                if (wakeMatched) AndroidAudioCoordinator.playWakeAckTone()
-                followUpWindowUntilMs = now + 6_000L
-                mainHandler.post { onCommand(transcript) }
+            // A delayed transcript cannot answer a different call or a newly arrived call.
+            if (clip.callSession != GoldyClonedCallAutopilot.activeSession()) return@post
+            AndroidAudioCoordinator.lastHeardTranscript =
+                if (CommandSafety.blocksCommand(transcript) || CommandSafety.isSensitiveField(transcript)) "Private command"
+                else CommandSafety.redactOtp(transcript).first
+            val now = SystemClock.elapsedRealtime()
+            when (route) {
+                HandsFreePolicy.Route.DICTATE -> {
+                    dictationWindowUntilMs = 0L
+                    followUpWindowUntilMs = now + 6_000L
+                    onDictationText?.invoke(transcript)
+                }
+                HandsFreePolicy.Route.WAKE -> {
+                    AndroidAudioCoordinator.playWakeAckTone()
+                    followUpWindowUntilMs = now + 10_000L
+                    AndroidAudioCoordinator.lastActionSummary = "Listening for your command…"
+                    onWakeListening?.invoke()
+                }
+                HandsFreePolicy.Route.CALL -> when (HandsFreePolicy.callCommand(transcript)) {
+                    HandsFreePolicy.CallCommand.TALK -> GoldyClonedCallAutopilot.confirmStartTalking(context)
+                    HandsFreePolicy.CallCommand.GIVE_MINUTE -> GoldyClonedCallAutopilot.switchModeAndSpeak(context, "give_minute", localeTag)
+                    HandsFreePolicy.CallCommand.BUSY -> GoldyClonedCallAutopilot.switchModeAndSpeak(context, "busy_converse", localeTag)
+                    null -> Unit
+                }
+                HandsFreePolicy.Route.COMMAND -> {
+                    followUpWindowUntilMs = now + 6_000L
+                    onCommand(transcript)
+                }
+                else -> Unit
             }
         }
     }
 
-    private fun callSaarasTranscribe(wavBytes: ByteArray, locale: String, strict: Boolean): String {
+    private fun callSaarasTranscribe(clip: Capture, locale: String, strict: Boolean): String {
         return runCatching {
             val conn = (URL("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -436,12 +480,19 @@ class GoldyTouchlessVoiceEngine(
             }
             val payload = buildJsonObject {
                 put("action", "saaras_transcribe")
-                put("audioBase64", Base64.encodeToString(wavBytes, Base64.NO_WRAP))
+                put("audioBase64", Base64.encodeToString(clip.wav, Base64.NO_WRAP))
                 put("locale", locale)
                 put("strictLanguage", strict)
             }.toString()
-            conn.outputStream.use { it.write(payload.toByteArray()) }
-            val raw = conn.inputStream.bufferedReader().readText()
+            inFlight = conn
+            val raw = try {
+                if (!current(clip)) return ""
+                conn.outputStream.use { it.write(payload.toByteArray()) }
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                inFlight = null
+                conn.disconnect()
+            }
             val obj = json.parseToJsonElement(raw).jsonObject
             obj["transcript"]?.jsonPrimitive?.content?.trim().orEmpty()
         }.getOrDefault("")

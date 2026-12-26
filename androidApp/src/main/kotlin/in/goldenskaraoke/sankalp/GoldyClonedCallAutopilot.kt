@@ -1,6 +1,7 @@
 package `in`.goldenskaraoke.sankalp
 
 import android.content.Context
+import android.app.KeyguardManager
 import android.media.AudioManager
 import android.os.SystemClock
 import `in`.goldenskaraoke.sankalp.brain.CallMicLease
@@ -36,16 +37,27 @@ object GoldyClonedCallAutopilot {
     @Volatile var activeCallerName: String = ""
     @Volatile var isMicBlockedByGoldy: Boolean = false
     @Volatile var isCallTakeoverActive: Boolean = false
+    @Volatile var awaitingPickup: Boolean = false
+        private set
     @Volatile var lastSpokenLine: String = ""
     private var lastCallTriggeredAtMs: Long = -1800L
     private const val CALL_DEBOUNCE_MS = 1800L
     private const val TAKEOVER_TIMEOUT_MS = 60_000L
-    private var session: Long = 0
+    @Volatile private var session: Long = 0
+    internal fun activeSession(): Long? = session.takeIf { isCallTakeoverActive }
     private var turn: Job? = null
     private var timeout: Job? = null
     private var lease: CallMicLease? = null
     private var notificationKey: String? = null
     private var accountSlot: String? = null
+    private var pendingAnswer: (() -> Unit)? = null
+
+    // Only a call provider which owns its audio stream may supply this route.
+    // Playing a WAV through a phone speaker is never treated as a call uplink.
+    fun interface CallAudioRoute {
+        fun sendToCaller(base64Wav: String): Boolean
+    }
+    private var callAudio: CallAudioRoute? = null
 
     @Synchronized
     fun loadConfig(context: Context) {
@@ -89,13 +101,15 @@ object GoldyClonedCallAutopilot {
         locale: String = "hi-IN",
         simulateOnly: Boolean = false,
         callKey: String? = null,
+        audioRoute: CallAudioRoute? = null,
         answer: (() -> Unit)? = null
     ) {
         loadConfig(context)
         val owner = accountSlot ?: return
         if (isCallTakeoverActive || lease != null) return
         if (!simulateOnly) {
-            if (!isAutopilotEnabled || callKey == null || answer == null || SkydiveOverlayService.instance == null) return
+            if (!isAutopilotEnabled || callKey == null || answer == null || SkydiveOverlayService.instance == null ||
+                !VoiceIdentityVerifier.isReadyForHandsFree(context)) return
             val now = SystemClock.elapsedRealtime()
             if (now - lastCallTriggeredAtMs < CALL_DEBOUNCE_MS) return
             lastCallTriggeredAtMs = now
@@ -114,7 +128,18 @@ object GoldyClonedCallAutopilot {
                     if (id == session) stop(app)
                 }
             }
+            if (!simulateOnly && audioRoute == null) {
+                // Stock SIM and WhatsApp notifications cannot route local playback to the caller.
+                pendingAnswer = answer
+                awaitingPickup = true
+                SkydiveOverlayService.instance?.presentClonedCallTakeover(
+                    source, activeCallerName, "Still ringing. Say “Start talking” to answer yourself."
+                )
+                return
+            }
             if (!simulateOnly) {
+                check(context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false)
+                callAudio = checkNotNull(audioRoute)
                 val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                 val owned = CallMicLease({ am.isMicrophoneMute }, { am.isMicrophoneMute = it })
                 lease = owned
@@ -167,6 +192,10 @@ object GoldyClonedCallAutopilot {
                     SkydiveOverlayService.instance?.presentClonedCallTakeover(
                         source = activeCallSource, caller = name, statusLine = "$micLabel · ${reply.first}"
                     )
+                    if (isMicBlockedByGoldy) {
+                        check(callAudio?.sendToCaller(wav) == true)
+                        return@launch
+                    }
                     val speaking = coroutineContext[Job]
                     AndroidAudioCoordinator.playBase64Wav(wav) {
                         // Do not acquire the call lock while inside the audio coordinator.
@@ -191,6 +220,25 @@ object GoldyClonedCallAutopilot {
         if (key == notificationKey) stop(context)
     }
 
+    /** Only invoked by the explicit takeover button or a verified background voice command. */
+    @Synchronized
+    fun confirmStartTalking(context: Context) {
+        if (!awaitingPickup) {
+            onUserStartTalking(context)
+            return
+        }
+        val answer = pendingAnswer
+        val canAnswer = accountSlot != null && VoiceIdentityVerifier.accountSlot(context) == accountSlot &&
+            VoiceIdentityVerifier.isReadyForHandsFree(context) && isAutopilotEnabled &&
+            context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == false
+        stop(context)
+        if (!canAnswer || answer == null || runCatching { answer.invoke() }.isFailure) {
+            SkydiveOverlayService.instance?.showAmbientCapsule(
+                "Check your call", "Unlock your phone and answer in the calling app.", "call_relay"
+            )
+        }
+    }
+
     @Synchronized
     fun onUserStartTalking(context: Context) {
         if (!isCallTakeoverActive) AndroidAudioCoordinator.stopAudio()
@@ -202,6 +250,9 @@ object GoldyClonedCallAutopilot {
         if (!isCallTakeoverActive && lease == null) return
         val id = ++session
         isCallTakeoverActive = false
+        awaitingPickup = false
+        pendingAnswer = null
+        callAudio = null
         notificationKey = null
         turn?.cancel()
         turn = null
@@ -240,6 +291,13 @@ object GoldyClonedCallAutopilot {
     @Synchronized
     fun switchModeAndSpeak(context: Context, newMode: String, locale: String = "hi-IN") {
         if (!isCallTakeoverActive) return
+        if (awaitingPickup) {
+            val draft = if (newMode == "give_minute") "Give me a minute." else "I’m busy. I’ll call back."
+            SkydiveOverlayService.instance?.presentClonedCallTakeover(
+                activeCallSource, activeCallerName, "Suggested reply · “$draft” No audio sent. Say “Start talking” to answer."
+            )
+            return
+        }
         try {
             speak(context.applicationContext, "Can you talk right now?", locale, newMode)
         } catch (_: Exception) {

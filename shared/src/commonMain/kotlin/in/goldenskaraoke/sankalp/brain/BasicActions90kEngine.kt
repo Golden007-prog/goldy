@@ -106,7 +106,7 @@ sealed class BasicVoiceIntent {
     data class PlaceCall(val target: String, val speakerphone: Boolean = false) : BasicVoiceIntent()
     data class SendMessage(val channel: String, val recipient: String, val message: String) : BasicVoiceIntent()
     data class SetAlarmOrTimer(val isTimer: Boolean, val hour: Int = -1, val minute: Int = 0, val durationSeconds: Int = 0, val label: String = "") : BasicVoiceIntent()
-    data class CreateReminderOrNote(val isCalendar: Boolean, val title: String, val delayMinutes: Int = 15) : BasicVoiceIntent()
+    data class CreateReminderOrNote(val isCalendar: Boolean, val title: String, val delayMinutes: Int = 15, val dueAtMillis: Long? = null) : BasicVoiceIntent()
     data class SystemGlobal(val action: String) : BasicVoiceIntent()
     data class GestureMove(val direction: String, val repeatCount: Int = 1) : BasicVoiceIntent()
     data class ClickOnScreen(val targetLabel: String, val longPress: Boolean = false, val paymentBlocked: Boolean = false) : BasicVoiceIntent()
@@ -134,8 +134,20 @@ object BasicActions90kEngine {
 
     private val STOP_LISTENING_PHRASES = listOf(
         "stop listening", "turn off always listen", "disable always listen",
-        "band karo listening", "listening band karo", "goldy turn off mic"
+        "band karo listening", "listening band karo", "goldy turn off mic", "stop the microphone"
     )
+    private val stopPunctuation = Regex("""[\s.,!?।॥:—–-]+""")
+    private val sentenceRequest = Regex(
+        """^(?:i (?:can(?:not|['’]?t| not)|don['’]?t) understan[dt]|(?:please )?explain this (?:sentence|line|paragraph)|sentence ka matlab)(?:\s|$)"""
+    )
+    private val cameraRequest = Regex(
+        """^(?:(?:open|start|use)(?: the| my)? camera (?:.* )?(?:what|see|scan|read|check|how|identify)|what (?:is )?this(?: product)?|how (?:to|do i) use this|scan this|(?:can you )?see this|ye kya hai)(?:\s|$)"""
+    )
+
+    fun isContextQuestion(text: String): Boolean {
+        val q = cleanPoliteWrappers(WakeWordMatcher.extractAfterWake(text).second)
+        return sentenceRequest.containsMatchIn(q) || cameraRequest.containsMatchIn(q)
+    }
 
     val FAMILIES: List<BasicActionFamilyMeta> = listOf(
         BasicActionFamilyMeta(1, "Open an App", "Open YouTube for me", "Open installed apps by name or nickname."),
@@ -466,13 +478,17 @@ object BasicActions90kEngine {
     }
 
     fun isEmergencyStop(transcript: String): Boolean {
-        val q = transcript.lowercase().trim()
-        return STOP_PHRASES.any { q.contains(it) } || q == "stop" || q == "ruko" || q == "bas" || q in nativeStop
+        val q = transcript.lowercase().replace(stopPunctuation, " ").trim()
+        val padded = " $q "
+        if (STOP_PHRASES.any { " $it " in padded } || STOP_LISTENING_PHRASES.any { " $it " in padded }) return true
+        val rest = WakeWordMatcher.extractAfterWake(q).second.removePrefix("please ").removeSuffix(" please")
+        return rest == "stop" || rest == "stop it" || rest == "stop now" || rest == "ruko" ||
+            rest == "bas" || rest in nativeStop
     }
 
     fun isStopListeningCompletely(transcript: String): Boolean {
-        val q = transcript.lowercase().trim()
-        return STOP_LISTENING_PHRASES.any { q.contains(it) }
+        val q = " " + transcript.lowercase().replace(stopPunctuation, " ").trim() + " "
+        return STOP_LISTENING_PHRASES.any { " $it " in q }
     }
 
     fun isSensitiveTapLabel(label: String): Boolean = CommandSafety.isSensitiveLabel(label)
@@ -590,14 +606,13 @@ object BasicActions90kEngine {
         }
 
         // 1. Live Call takeover shortcut
-        if (q.startsWith("start talking") || q.contains("unmute my mic") || q.contains("i will talk")) {
+        if (q == "start talking" || q == "unmute my mic" || q == "i will talk") {
             return BasicVoiceIntent.AudioMediaControl("start_talking")
         }
 
         // 2. Kindle / Browser Sentence Explainer & Screen Reader
-        if (q.contains("understand this sentence") || q.contains("can't understand") ||
-            q.contains("cannot understand") || q.contains("explain this sentence") ||
-            q.contains("sentence ka matlab") || q.contains("explain this line") || q.contains("explain this paragraph")
+        if (sentenceRequest.containsMatchIn(q) || q.startsWith("understand this sentence") ||
+            q.startsWith("can't understand") || q.startsWith("cannot understand")
         ) {
             return BasicVoiceIntent.ScreenReadOrExplain("explain_sentence", rawOriginalPayload)
         }
@@ -612,10 +627,7 @@ object BasicActions90kEngine {
         if (q.contains("flashlight off") || q.contains("torch off") || q.contains("turn off flashlight") ||
             q.contains("turn off torch") || q.contains("light off") || q.contains("flash off")
         ) return BasicVoiceIntent.HardwareCameraTorch("torch_off")
-        if (q.contains("what is this product") || q.contains("what is this") || q.contains("how to use this") ||
-            q.contains("scan this") || q.contains("see this") || q.contains("ye kya hai") ||
-            (q.contains("open camera") && q.contains("what"))
-        ) return BasicVoiceIntent.HardwareCameraTorch("goldy_vision", rawOriginalPayload)
+        if (cameraRequest.containsMatchIn(q)) return BasicVoiceIntent.HardwareCameraTorch("goldy_vision", rawOriginalPayload)
         if (q.contains("scan qr") || q.contains("qr scanner") || q.contains("open qr") || q.contains("open google lens")) {
             return BasicVoiceIntent.HardwareCameraTorch("qr_scanner")
         }
@@ -890,15 +902,15 @@ object BasicActions90kEngine {
             val title = it.groupValues[1].trim()
             val n = it.groupValues[2].toIntOrNull() ?: return null
             val minutes = if (it.groupValues[3].startsWith("h")) 60 else 1
-            if (title == "to" || n !in 1..Int.MAX_VALUE / minutes) return null
+            if (title == "to" || n !in 1..Int.MAX_VALUE / minutes || ReminderPolicy.specifiesTime(title)) return null
             val delayMins = n * minutes
             return BasicVoiceIntent.CreateReminderOrNote(isCalendar = false, title = title, delayMinutes = delayMins)
         }
         if (q.startsWith("remind me to ") || q.startsWith("remind me ")) {
             val title = q.removePrefix("remind me to ").removePrefix("remind me ").trim()
-            // A malformed explicit delay is never a request for the default 15 minutes.
             if (invalidDelay.containsMatchIn(title)) return null
-            if (title.isNotBlank()) return BasicVoiceIntent.CreateReminderOrNote(isCalendar = false, title = title, delayMinutes = 15)
+            val (subject, due) = ReminderPolicy.clockAppointment(title) ?: return null
+            return BasicVoiceIntent.CreateReminderOrNote(isCalendar = false, title = subject, delayMinutes = due.delayMinutes, dueAtMillis = due.dueAtMillis)
         }
         if (q.startsWith("take a note ") || q.startsWith("make a note ") || q.startsWith("save note ") || q.startsWith("note ")) {
             val title = q.removePrefix("take a note ").removePrefix("make a note ").removePrefix("save note ").removePrefix("note ").trim()
@@ -906,6 +918,10 @@ object BasicActions90kEngine {
         }
         if (q.startsWith("add calendar event ") || q.startsWith("schedule ")) {
             val title = q.removePrefix("add calendar event ").removePrefix("schedule ").trim()
+            if (ReminderPolicy.specifiesTime(title) || invalidDelay.containsMatchIn(title)) {
+                val (subject, due) = ReminderPolicy.clockAppointment(title) ?: return null
+                return BasicVoiceIntent.CreateReminderOrNote(isCalendar = true, title = subject, delayMinutes = due.delayMinutes, dueAtMillis = due.dueAtMillis)
+            }
             if (title.isNotBlank()) return BasicVoiceIntent.CreateReminderOrNote(isCalendar = true, title = title, delayMinutes = 60)
         }
         return null

@@ -131,6 +131,8 @@ class SkydiveOverlayService : Service() {
     private var capsuleView: ComposeView? = null
     private var capsuleParams: WindowManager.LayoutParams? = null
     private var autoFadeJob: Job? = null
+    private var pendingVoiceReply: Job? = null
+    private var pendingScreenRead: Job? = null
     private var voiceEngine: GoldyTouchlessVoiceEngine? = null
 
     private var callTakeoverVisible by mutableStateOf(false)
@@ -168,7 +170,7 @@ class SkydiveOverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopSelf()
+            emergencyStop()
             return START_NOT_STICKY
         }
         intent?.getStringExtra(EXTRA_LOCALE)?.let { locale = it }
@@ -235,7 +237,7 @@ class SkydiveOverlayService : Service() {
         val strictLang = v3Prefs.getString("voice_strict_lang", "true") != "false"
         locale = savedLocale
         val shouldListen = ReminderReceiver.currentOwner(this) != null && getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
-            .getBoolean("always_listen_v43", true)
+            .getBoolean("always_listen_v43", false)
         if (shouldListen) {
             voiceEngine?.start(savedLocale, strictLang)
         } else {
@@ -481,7 +483,11 @@ class SkydiveOverlayService : Service() {
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            if (GoldyClonedCallAutopilot.isMicBlockedByGoldy) "MIC BLOCKED" else "PREVIEW MODE",
+                                            when {
+                                                GoldyClonedCallAutopilot.awaitingPickup -> "Ringing"
+                                                GoldyClonedCallAutopilot.isMicBlockedByGoldy -> "Muted"
+                                                else -> "Preview"
+                                            },
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = palette.caution
@@ -495,7 +501,7 @@ class SkydiveOverlayService : Service() {
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         Button(
-                                            onClick = { GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService) },
+                                            onClick = { GoldyClonedCallAutopilot.confirmStartTalking(this@SkydiveOverlayService) },
                                             modifier = Modifier.weight(1.4f).height(44.dp),
                                             shape = RoundedCornerShape(999.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = palette.onInk)
@@ -510,7 +516,7 @@ class SkydiveOverlayService : Service() {
                                             shape = RoundedCornerShape(999.dp),
                                             border = BorderStroke(1.dp, palette.ink)
                                         ) {
-                                            Text("Talk For Me", fontSize = 11.sp, color = palette.ink)
+                                            Text("Busy reply", fontSize = 11.sp, color = palette.ink)
                                         }
                                     }
                                 }
@@ -642,7 +648,7 @@ class SkydiveOverlayService : Service() {
         }
         isBusy = true
         showAmbientCapsule("GOLDY LISTENING • $locale", "Scanning active screen...", "listening")
-        serviceScope.launch {
+        pendingScreenRead = serviceScope.launch {
             runCatching {
                 val hash = FrameDeltaGate.toHex(FrameDeltaGate.hashFromText(summary))
                 repo.evaluateSkydiveFrame(
@@ -700,8 +706,8 @@ class SkydiveOverlayService : Service() {
 
     fun presentIncomingCallRelaySheet(callerLabel: String, busyHint: String) {
         showAmbientCapsule(
-            title = "CALL RELAY · $callerLabel",
-            subtitle = "Screening politely in caller's language: \"$busyHint\"",
+            title = "Call · $callerLabel",
+            subtitle = "Suggested reply · $busyHint",
             mode = "call_relay"
         )
     }
@@ -752,6 +758,9 @@ class SkydiveOverlayService : Service() {
             autoFadeJob?.cancel()
             activeInkOps.clear()
             callTakeoverVisible = false
+            pendingVoiceReply?.cancel()
+            pendingScreenRead?.cancel()
+            isBusy = false
             if (turnOffAlwaysListen) {
                 getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
                     .putBoolean("always_listen_v43", false)
@@ -761,17 +770,20 @@ class SkydiveOverlayService : Service() {
                     .apply()
                 voiceEngine?.stop()
                 bridge.stopAudio()
-                GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService)
-                showAmbientCapsule("Goldy Stopped", "All listening and voice replies paused.", "idle")
+                GoldyClonedCallAutopilot.stop(this@SkydiveOverlayService)
+                showAmbientCapsule("Goldy stopped", "Listening and replies paused.", "idle")
+                stopSelf()
             } else {
                 `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.pauseActiveSpeechOnly()
-                GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService)
+                GoldyClonedCallAutopilot.stop(this@SkydiveOverlayService)
                 showAmbientCapsule("Paused Speaking", "Still listening for 'Hey Goldy' anytime.", "idle")
             }
         }
     }
 
     private fun handleTouchlessVoiceCommand(rawText: String) {
+        pendingVoiceReply?.cancel()
+        if (!VoiceIdentityVerifier.isReadyForHandsFree(this)) return
         val v3Prefs = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
         val selectedVoiceId = v3Prefs.getString("selected_voice_id", "").orEmpty()
         val selectedVoiceModel = v3Prefs.getString("selected_voice_model", "").orEmpty()
@@ -783,7 +795,7 @@ class SkydiveOverlayService : Service() {
         } else ""
 
         when (val out = PhoneVoiceController.executeLocalOrRoute(this, rawText)) {
-            is PhoneVoiceController.CommandOutcome.EmergencyStop -> handleVoiceEmergencyStop(turnOffAlwaysListen = false)
+            is PhoneVoiceController.CommandOutcome.EmergencyStop -> handleVoiceEmergencyStop()
             is PhoneVoiceController.CommandOutcome.ArmDictationMode -> {
                 voiceEngine?.armDictationWindow(15_000L)
                 `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal("Go ahead, I will type what you say.")
@@ -829,7 +841,7 @@ class SkydiveOverlayService : Service() {
             is PhoneVoiceController.CommandOutcome.NeedsKindleExplain -> {
                 val pageText = SankalpAccessibilityService.instance?.dumpActiveScreenSummary().orEmpty()
                 showAmbientCapsule("Explaining Sentence...", "Matching on-screen text in your language.", "reader")
-                serviceScope.launch {
+                pendingVoiceReply = serviceScope.launch {
                     val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching {
                             val conn = (java.net.URL("${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_URL}/functions/v1/skydive-router").openConnection() as java.net.HttpURLConnection).apply {
@@ -868,7 +880,7 @@ class SkydiveOverlayService : Service() {
             }
             is PhoneVoiceController.CommandOutcome.NeedsAssistant -> {
                 showAmbientCapsule("Thinking...", out.query.take(90), "listening")
-                serviceScope.launch {
+                pendingVoiceReply = serviceScope.launch {
                     val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching {
                             val conn = (java.net.URL("${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_URL}/functions/v1/skydive-router").openConnection() as java.net.HttpURLConnection).apply {
@@ -925,7 +937,12 @@ class SkydiveOverlayService : Service() {
             .putBoolean("always_listen_v41", enabled)
             .putBoolean("always_listen", enabled)
             .apply()
-        if (enabled && ReminderReceiver.currentOwner(this) != null) voiceEngine?.start(locale, strict) else voiceEngine?.stop()
+        if (enabled && VoiceIdentityVerifier.isReadyForHandsFree(this)) voiceEngine?.start(locale, strict)
+        else {
+            pendingVoiceReply?.cancel()
+            pendingScreenRead?.cancel()
+            voiceEngine?.stop()
+        }
     }
 
     fun updateVoiceLocale(newLocale: String, strict: Boolean) {
@@ -940,13 +957,17 @@ class SkydiveOverlayService : Service() {
     fun ensureListeningIfArmed(newLocale: String, strict: Boolean = true) {
         locale = newLocale.ifBlank { locale }
         val shouldListen = ReminderReceiver.currentOwner(this) != null && getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
-            .getBoolean("always_listen_v43", true)
+            .getBoolean("always_listen_v43", false)
         if (shouldListen && !`in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.isManualRecording) {
             voiceEngine?.start(locale, strict)
         }
     }
 
     private fun emergencyStop() {
+        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit().putBoolean("always_listen_v43", false).apply()
+        VoiceLevel.stops.tryEmit(Unit)
+        pendingVoiceReply?.cancel()
+        pendingScreenRead?.cancel()
         GoldyClonedCallAutopilot.stop(this)
         autoFadeJob?.cancel()
         activeInkOps.clear()

@@ -154,7 +154,9 @@ private fun GoldySession(
             )
         )
     }
-    val currentAge = ConsumerHelpers.calculateAge(userProfile.birthDate).takeIf { it >= 0 }?.toString() ?: "Unknown"
+    val currentAge = remember(userProfile.birthDate) {
+        ConsumerHelpers.calculateAge(userProfile.birthDate).takeIf { it >= 0 }?.toString() ?: "Unknown"
+    }
     var showOnboarding by remember { mutableStateOf(restoredToken.isNotBlank() && restoredProfile?.onboardingCompleted != true) }
 
     val familyList = rememberFamilyList(bridge, isSignedIn)
@@ -178,7 +180,6 @@ private fun GoldySession(
 
     var activeTab by remember { mutableStateOf("goldy") }
     var lifeSection by remember { mutableStateOf("gym") }
-    var overlayActive by remember { mutableStateOf(bridge.isOverlayRunning()) }
     var isRecordingMic by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
     var lastAssistantReply by remember { mutableStateOf<AssistantChatResult?>(null) }
@@ -195,23 +196,9 @@ private fun GoldySession(
         }
     }
 
-    LaunchedEffect(activeTab) {
-        while (activeTab == "goldy") {
-            overlayActive = bridge.isOverlayRunning()
-            kotlinx.coroutines.delay(1500L)
-        }
-        overlayActive = bridge.isOverlayRunning()
-    }
-
-    val destinations = remember {
-        listOf(
-            DockDestination("goldy", "Goldy", Icons.Rounded.AutoAwesome),
-            DockDestination("voice", "Voice", Icons.Rounded.RecordVoiceOver),
-            DockDestination("life", "Life", Icons.Rounded.GridView),
-            DockDestination("family", "Family", Icons.Rounded.Call),
-            DockDestination("post", "Post", Icons.Rounded.Create)
-        )
-    }
+    var voiceSection by remember { mutableStateOf("listen") }
+    var routineGoal by remember { mutableStateOf("") }
+    var openSheet by remember { mutableStateOf("") }
 
     fun persistProfile(profile: UserOnboardingProfile) {
         userProfile = profile
@@ -225,27 +212,15 @@ private fun GoldySession(
             target == "goldy" -> activeTab = "goldy"
             target == "family" -> activeTab = "family"
             target == "post" -> activeTab = "post"
-            target == "camera" -> {
-                bridge.requestMicAndCameraPermissions()
-                bridge.launchTouchlessCameraVision("", selectedLang.code)
+            target == "goals" -> activeTab = "goals"
+            target == "camera" -> bridge.launchTouchlessCameraVision("", selectedLang.code)
+            target == "voice" || target == "overlay" || target.startsWith("voice:") -> {
+                voiceSection = target.substringAfter(':', "listen")
+                activeTab = "voice"
             }
-            target == "voice" -> activeTab = "voice"
-            target == "overlay" -> {
-                val next = !overlayActive
-                if (next && bridge.isAndroid && !bridge.canDrawSystemOverlay()) {
-                    bridge.requestOverlayPermission()
-                    statusNote = "Allow Display Over Other Apps to use hands-free screen mode."
-                } else {
-                    overlayActive = bridge.toggleSystemSkydiveOverlay(next, selectedLang.code)
-                    if (overlayActive) {
-                        bridge.showAmbientOverlayCapsule(
-                            title = "Goldy Hands-Free Active",
-                            subtitle = "Ready to explain screens & pause before payments. Double-tap to stop.",
-                            mode = "idle"
-                        )
-                    }
-                    statusNote = if (overlayActive) "Hands-free edge bar is on across your phone." else "Hands-free mode turned off."
-                }
+            target == "sheet:routines" -> {
+                routineGoal = ""
+                openSheet = target
             }
             target.startsWith("life:") -> {
                 lifeSection = target.substringAfter("life:")
@@ -265,7 +240,6 @@ private fun GoldySession(
         return Triple(spkId, mdl, vid)
     }
 
-    var openSheet by remember { mutableStateOf("") }
     fun applyVoiceNav(op: String, msg: String) {
         for (step in op.split(',')) when (step) {
             "sheet:travel", "sheet:phrases", "sheet:password" -> openSheet = step
@@ -298,6 +272,14 @@ private fun GoldySession(
             pendingReply?.cancel()
             if (isRecordingMic) bridge.stopMicRecordingWav()
             bridge.stopAudio()
+        }
+    }
+    LaunchedEffect(Unit) {
+        `in`.goldenskaraoke.sankalp.brain.VoiceLevel.stops.collect {
+            clearPendingReply()
+            playingAudio = false
+            isRecordingMic = false
+            statusNote = "Listening paused."
         }
     }
     LaunchedEffect(isRecordingMic) {
@@ -411,6 +393,11 @@ private fun GoldySession(
 
     fun toggleMicVoice() {
         if (!isRecordingMic) {
+            if (bridge.isAndroid && !(bridge.isOwnerVoiceEnrolled() && bridge.isOwnerVoiceLockEnabled())) {
+                routeFromTarget("voice:setup")
+                statusNote = "Set up your voice first, so Goldy knows it’s you."
+                return
+            }
             clearPendingReply()
             bridge.stopAudio()
             val started = bridge.startMicRecording()
@@ -432,6 +419,13 @@ private fun GoldySession(
             isThinking = true
             statusNote = "Understanding your voice..."
             pendingReply = scope.launch {
+                if (bridge.isAndroid && !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        bridge.verifyCommandVoice(wav)
+                    }) {
+                    isThinking = false
+                    statusNote = "Voice didn’t match. Try again in a quieter place."
+                    return@launch
+                }
                 val transcript = consumerRepo.transcribeVoiceWav(wav, selectedLangOption.sttCode, strictLanguageLock)
                 ensureActive()
                 if (transcript.isBlank()) {
@@ -577,7 +571,6 @@ private fun GoldySession(
 
             else -> {
                 val layoutDir = if (selectedLang.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-                val lightBg = isLightMode
 
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
                     Box(
@@ -586,120 +579,32 @@ private fun GoldySession(
                             .background(p.backdropBrush)
                     ) {
                         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                            // Clean Monochrome Top Header
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp).semantics { contentDescription = "Profile" }
-                                            .clip(CircleShape)
-                                            .background(p.ink)
-                                            .goldyClick { showProfileSheet = true },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            userProfile.fullName.ifBlank { "G" }.take(1).uppercase(),
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = p.onInk
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            "Goldy",
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = (-0.3).sp,
-                                            color = p.text,
-                                            maxLines = 1
-                                        )
-                                        if (userProfile.fullName.isNotBlank()) {
-                                            Text(
-                                                "Hi, ${userProfile.fullName.substringBefore(' ')}",
-                                                fontSize = 11.sp,
-                                                color = p.muted,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        onClick = { showLangSheet = true },
-                                        modifier = Modifier.heightIn(min = 44.dp).semantics { contentDescription = "Language" },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = p.surface,
-                                        border = BorderStroke(1.dp, p.border)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Language, null, tint = p.ink, modifier = Modifier.size(14.dp))
-                                            Text(
-                                                selectedLang.nativeName,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = p.text,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = { isLightMode = !isLightMode },
-                                        modifier = Modifier.heightIn(min = 44.dp),
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = p.ink,
-                                        border = BorderStroke(1.dp, p.ink)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                if (isLightMode) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                                                contentDescription = "Switch White / Black Mode",
-                                                tint = p.onInk,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                if (isLightMode) "Black" else "White",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = p.onInk,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            SkydiveHeader(
+                                userProfile.fullName, selectedLang.nativeName,
+                                onProfile = { showProfileSheet = true }, onLanguage = { showLangSheet = true },
+                                onTheme = { isLightMode = !isLightMode }
+                            )
 
                             CircularIrisTransitionBox(
                                 transitionKey = activeTab,
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             ) {
                                 when (activeTab) {
-                                    "goldy" -> GoldyHomeTab(
+                                    "goals" -> GoalsScreen(userProfile, ::routeFromTarget) { goal ->
+                                        routineGoal = goal
+                                        openSheet = "sheet:routines"
+                                    }
+                                    "goldy" -> SkydiveHome(
                                         profile = userProfile,
-                                        selectedLang = selectedLang,
-                                        overlayActive = overlayActive,
+                                        bridge = bridge,
                                         isRecording = isRecordingMic,
                                         isThinking = isThinking,
-                                        isLightMode = lightBg,
+                                        onDismissReply = {
+                                            bridge.stopAudio()
+                                            playingAudio = false
+                                            lastAssistantReply = null
+                                            statusNote = null
+                                        },
                                         lastReply = lastAssistantReply,
                                         playingAudio = playingAudio,
                                         statusNote = statusNote,
@@ -715,6 +620,8 @@ private fun GoldySession(
                                     )
 
                                     "voice" -> TouchlessVoiceHubScreen(
+                                        section = voiceSection,
+                                        onSection = { voiceSection = it },
                                         profile = userProfile,
                                         selectedLang = selectedLang,
                                         selectedLangOption = selectedLangOption,
@@ -798,19 +705,22 @@ private fun GoldySession(
                                         )
                                     }
                                 }
-                                GoldyFloatingPillDock(
-                                    destinations = destinations,
-                                    activeId = activeTab,
-                                    isRecordingMic = isRecordingMic,
-                                    onSelect = { statusNote = null; activeTab = it },
-                                    onMicTap = { toggleMicVoice() }
-                                )
+                                SkydiveDock(activeTab) { target ->
+                                    if (isRecordingMic) cancelMicVoice()
+                                    statusNote = null
+                                    routeFromTarget(target)
+                                }
                                 AmbientEdgeGlowBarPreview(active = isRecordingMic)
                             }
                         }
 
                         when (openSheet) {
                             "sheet:travel", "sheet:phrases" -> OfflineAccessSheet(bridge, openSheet == "sheet:phrases") { openSheet = "" }
+                            "sheet:routines" -> GoalRoutinesSheet(routineGoal, bridge, { openSheet = "" }) { target, feedback ->
+                                openSheet = ""
+                                routeFromTarget(target)
+                                statusNote = feedback
+                            }
                             "sheet:password" -> PrivatePasswordSheet { openSheet = "" }
                         }
 
@@ -985,230 +895,6 @@ private fun GoldySession(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun GoldyHomeTab(
-    profile: UserOnboardingProfile,
-    selectedLang: IndicLanguage,
-    overlayActive: Boolean,
-    isRecording: Boolean,
-    isThinking: Boolean,
-    isLightMode: Boolean,
-    lastReply: AssistantChatResult?,
-    playingAudio: Boolean,
-    statusNote: String?,
-    onOrbTap: () -> Unit,
-    onCancelMic: () -> Unit,
-    onSubmitQuery: (String) -> Unit,
-    onRoute: (String) -> Unit,
-    onToggleAudio: () -> Unit
-) {
-    val p = LocalGoldyPalette.current
-    var askInput by remember { mutableStateOf("") }
-    var routineFilter by remember { mutableStateOf("All") }
-    val life = rememberLifeProgress(profile)
-    val routines = remember(routineFilter) { BixbySkydiveBrain.routinesByFilter(routineFilter) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Living Breathing Monochrome Orb Hero
-        GoldyLivingOrbHero(
-            ringXp = life.ringXp,
-            streakDays = life.streakDays,
-            isListening = isRecording || isThinking,
-            isLightMode = isLightMode,
-            onOrbTap = onOrbTap,
-            centerHeadline = when {
-                isRecording -> "Listening"
-                isThinking -> "Thinking"
-                else -> "Ask Goldy"
-            },
-            centerSubtitle = when {
-                isRecording -> "Tap to finish"
-                isThinking -> "Please wait"
-                else -> "${life.ringXp.values.count { it == 100 }}/8 goals" +
-                    if (life.streakDays > 0) " · ${life.streakDays}d" else ""
-            }
-        )
-
-        // Minimalist Ask Anything Input Pill
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = askInput,
-                onValueChange = { askInput = it },
-                placeholder = { Text("Ask, calculate, or 'Open YouTube'...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(999.dp),
-                colors = goldyFieldColors()
-            )
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(p.ink)
-                    .goldyClick {
-                        if (askInput.isNotBlank()) {
-                            onSubmitQuery(askInput)
-                            askInput = ""
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Send, contentDescription = "Send", tint = p.onInk, modifier = Modifier.size(20.dp))
-            }
-        }
-
-        // Instant Tools & 524,288 Omni-Features Quick Strip
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            SelectPill("18% GST on 2500", false, onClick = { onSubmitQuery("add 18% gst to 2500") })
-            SelectPill("Loan EMI", false, onClick = { onSubmitQuery("emi for 500000 at 9% for 5 years") })
-            SelectPill("10 mi → km", false, onClick = { onSubmitQuery("convert 10 miles to km") })
-            SelectPill("Split ₹2400 / 4", false, onClick = { onSubmitQuery("split 2400 among 4") })
-            SelectPill(if (isLightMode) "Black Mode" else "White Mode", false, onClick = { onSubmitQuery("toggle theme") })
-            SelectPill("All tools", true, onClick = { onRoute("voice") })
-        }
-
-        // Assistant Spoken Reply Card
-        if (isRecording) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FourPetalThinkingSpinner(size = 20.dp, color = p.danger)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "Listening · Tap the mic to finish",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = p.danger
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "Cancel",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = p.text,
-                    modifier = Modifier.goldyClick { onCancelMic() }.padding(horizontal = 8.dp, vertical = 16.dp)
-                )
-            }
-        } else if (isThinking) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                FourPetalThinkingSpinner(size = 22.dp, color = p.ink)
-                Spacer(Modifier.width(10.dp))
-                Text("Thinking...", fontSize = 13.sp, color = p.text)
-            }
-        } else if (statusNote != null && statusNote != lastReply?.replyText) {
-            Text(statusNote, fontSize = 12.sp, color = p.muted, modifier = Modifier.padding(horizontal = 4.dp))
-        }
-        if (lastReply != null && !isRecording && !isThinking) {
-            SmokedGlassCard(cornerRadius = 22.dp, emphasized = true) {
-                Text(lastReply.replyText, fontSize = 14.sp, lineHeight = 20.sp, color = p.text)
-                if (lastReply.audioBase64 != null) {
-                    Spacer(Modifier.height(8.dp))
-                    BulbulWaveformPill("Hear reply", playingAudio, null, onToggleAudio)
-                }
-                Spacer(Modifier.height(8.dp))
-                SelectPill(lastReply.suggestedQuickAction, true, onClick = { onRoute(lastReply.targetRoute) })
-            }
-        }
-
-        // 4 Minimalist Monochrome Quick-Action Pill Capsules
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuickCapsule("Hands-Free", if (overlayActive) "On" else "Edge", Icons.Rounded.Layers, if (overlayActive) p.live else null, { onRoute("overlay") }, Modifier.weight(1f))
-            QuickCapsule("Camera", "Scan", Icons.Rounded.CameraAlt, null, { onRoute("camera") }, Modifier.weight(1f))
-            QuickCapsule("Safe Shop", "Check", Icons.Rounded.ShoppingBag, null, { onRoute("life:money") }, Modifier.weight(1f))
-            QuickCapsule("Family", "Call", Icons.Rounded.Call, null, { onRoute("family") }, Modifier.weight(1f))
-        }
-
-        // Signature Monochrome Notched Action Dock
-        GoldyNotchedActionDock(
-            title = if (overlayActive) "Hands-Free Screen Mode is On" else "Turn On Hands-Free Screen Mode",
-            subtitle = if (overlayActive) "Explains screens & pauses safely before payments" else "Slim edge helper · Double-tap to stop",
-            armed = overlayActive,
-            onAction = { onRoute("overlay") }
-        )
-
-        // Curated Everyday + Accessibility Hands-Free Routines
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Hands-Free Helpers", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text)
-            Icon(Icons.Rounded.AccessibilityNew, null, tint = p.ink, modifier = Modifier.size(18.dp))
-        }
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("All", "Hands-Free", "Family", "Fitness", "Money", "Focus", "Learning").forEach { f ->
-                SelectPill(f, routineFilter == f, onClick = { routineFilter = f })
-            }
-        }
-        routines.take(8).forEach { r ->
-            Surface(
-                modifier = Modifier.fillMaxWidth().goldyClick { onRoute(r.targetRoute) },
-                shape = RoundedCornerShape(18.dp),
-                color = p.surface,
-                border = BorderStroke(1.dp, p.border)
-            ) {
-                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(r.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
-                        Text(r.sampleVoiceTrigger, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.text.copy(alpha = 0.85f))
-                        Text(r.description, fontSize = 11.sp, color = p.muted, lineHeight = 16.sp)
-                    }
-                    GoldyGlassBadge(r.category)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickCapsule(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    semanticAccent: Color?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val p = LocalGoldyPalette.current
-    val shape = RoundedCornerShape(22.dp)
-    val iconBg = semanticAccent?.copy(alpha = 0.16f) ?: p.surfaceSubtle
-    val iconTint = semanticAccent ?: p.ink
-    Column(
-        modifier = modifier
-            .height(100.dp)
-            .clip(shape)
-            .background(p.surface)
-            .border(BorderStroke(1.dp, semanticAccent?.copy(alpha = 0.55f) ?: p.border), shape)
-            .goldyClick(onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Box(
-            modifier = Modifier.size(36.dp).clip(CircleShape).background(iconBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(18.dp))
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 10.sp, color = p.muted, maxLines = 1)
         }
     }
 }

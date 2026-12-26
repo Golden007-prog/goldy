@@ -1,6 +1,8 @@
 package `in`.goldenskaraoke.sankalp
 
 import android.app.Notification
+import android.app.PendingIntent
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.telephony.PhoneStateListener
@@ -75,21 +77,35 @@ class GoldyNotificationListenerService : NotificationListenerService() {
         if (simCallKey == key) simCallKey = null
     }
 
+    private fun voiceAnswer(sbn: StatusBarNotification): PendingIntent? {
+        val notif = sbn.notification ?: return null
+        if (sbn.packageName !in CALL_PACKAGES || notif.category != Notification.CATEGORY_CALL) return null
+        if (Build.VERSION.SDK_INT >= 34 && notif.extras.containsKey(Notification.EXTRA_CALL_TYPE) &&
+            notif.extras.getInt(Notification.EXTRA_CALL_TYPE) != Notification.CallStyle.CALL_TYPE_INCOMING) return null
+        val description = notif.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        if (description.contains("video", ignoreCase = true)) return null
+        // If the app does not identify this as a voice-only call, leave its answer button to the user.
+        if (Build.VERSION.SDK_INT >= 31 && notif.extras.containsKey(Notification.EXTRA_CALL_IS_VIDEO)) {
+            if (notif.extras.getBoolean(Notification.EXTRA_CALL_IS_VIDEO, true)) return null
+        } else if (!description.contains("voice call", ignoreCase = true) &&
+            !description.contains("audio call", ignoreCase = true)) return null
+        return notif.actions?.singleOrNull {
+            it.title?.toString()?.trim()?.lowercase() in ANSWER_LABELS
+        }?.actionIntent?.takeIf {
+            it.creatorPackage == sbn.packageName && it.creatorUserHandle == sbn.user &&
+                (Build.VERSION.SDK_INT < 29 || it.creatorUid == sbn.uid)
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null) return
-        val pkg = sbn.packageName ?: return
-        if (pkg !in CALL_PACKAGES) return
-        val notif = sbn.notification ?: return
-        if (notif.category != Notification.CATEGORY_CALL) {
+        if (sbn == null || !isConnected || sbn.packageName !in CALL_PACKAGES) return
+        val answer = voiceAnswer(sbn)
+        if (answer == null) {
             GoldyClonedCallAutopilot.onCallEnded(this, sbn.key)
             return
         }
-        val answer = notif.actions?.firstOrNull {
-            it.title?.toString()?.trim()?.lowercase() in ANSWER_LABELS
-        }?.actionIntent ?: return
-        if (answer.creatorPackage != pkg) return
-        val caller = notif.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val source = if (pkg.contains("whatsapp")) "WhatsApp Voice" else "SIM Call"
+        val caller = sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val source = if (sbn.packageName.contains("whatsapp")) "WhatsApp Voice" else "SIM Call"
         GoldyClonedCallAutopilot.handleIncomingCall(
             context = this,
             source = source,
@@ -98,6 +114,10 @@ class GoldyNotificationListenerService : NotificationListenerService() {
             simulateOnly = false,
             callKey = sbn.key
         ) {
+            check(isConnected)
+            val current = activeNotifications.single { it.key == sbn.key && it.packageName == sbn.packageName }
+            check(current.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty() == caller)
+            check(voiceAnswer(current) == answer)
             answer.send()
             if (source == "SIM Call") simCallKey = sbn.key
         }

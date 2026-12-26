@@ -2,17 +2,17 @@ package `in`.goldenskaraoke.sankalp
 
 import android.content.Context
 import android.util.Base64
+import `in`.goldenskaraoke.sankalp.brain.HandsFreePolicy
 import java.io.File
 import java.util.Locale
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * On-device 20-D Acoustic Voiceprint Verifier (<4ms, zero network latency, zero raw audio sent away).
+ * On-device acoustic filter for background speech. Matching runs before network transcription.
  * Computes fundamental pitch estimate (F0 autocorrelation), pitch variance, zero-crossing rate,
  * spectral centroid, low/high band ratio, and a 15-bin log-magnitude spectral envelope from 16kHz PCM.
  */
@@ -30,13 +30,13 @@ object VoiceIdentityVerifier {
     internal fun accountSlot(context: Context): String? {
         val owner = ReminderReceiver.currentOwner(context) ?: return null
         val prefs = context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
-        val original = prefs.getString("voice_legacy_owner", null) ?: owner
+        val original = prefs.getString("voice_legacy_owner", null)
         if (owner == original) return ""
         return "_" + Base64.encodeToString(owner.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     }
 
     fun isEnrolled(context: Context): Boolean {
-        return getOwnerPrintJson(context).isNotBlank()
+        return loadStoredPrint(context) != null
     }
 
     fun isOwnerLockEnabled(context: Context): Boolean {
@@ -48,6 +48,9 @@ object VoiceIdentityVerifier {
         val slot = accountSlot(context) ?: return
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_LOCK + slot, enabled).apply()
     }
+
+    fun isReadyForHandsFree(context: Context): Boolean =
+        isOwnerLockEnabled(context) && isEnrolled(context)
 
     private fun saveReferenceWavBase64(context: Context, slot: String, b64: String) {
         // Persist up to ~3 MB base64 in app-private file so 12-15s voice clone samples never get dropped
@@ -78,38 +81,45 @@ object VoiceIdentityVerifier {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_PRINT + slot, "").orEmpty()
     }
 
-    fun enrollFromWavBytes(context: Context, wavBytes: ByteArray): FloatArray? {
+    fun enrollFromWavBytes(context: Context, wavBytes: ByteArray, keepReference: Boolean): FloatArray? {
         val slot = accountSlot(context) ?: return null
         val pcm = wavToPcm16(wavBytes) ?: return null
-        val vec = extractVoiceprint(pcm) ?: return null
+        if (pcm.size < SAMPLE_RATE * 8) return null
+        val vec = extractVoiceprint(pcm, minFrames = 32) ?: return null
         val serialized = vec.joinToString(",") { "%.5f".format(Locale.ROOT, it) }
         if (accountSlot(context) != slot) return null
-        saveReferenceWavBase64(context, slot, Base64.encodeToString(wavBytes, Base64.NO_WRAP))
-        // Do NOT force owner_only_lock ON automatically — user toggles it explicitly if desired
+        if (keepReference) saveReferenceWavBase64(context, slot, Base64.encodeToString(wavBytes, Base64.NO_WRAP))
+        // Enrollment opts in to owner matching. Starting the listener is a separate choice.
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_PRINT + slot, "[$serialized]")
+            .putBoolean(KEY_LOCK + slot, true)
             .apply()
-        return vec
+        return vec.takeIf { accountSlot(context) == slot }
     }
 
-    fun verifyIsOwner(context: Context, wavBytes: ByteArray, minSimilarity: Float = 0.58f): Pair<Boolean, Float> {
+    fun verifyIsOwner(context: Context, wavBytes: ByteArray): Pair<Boolean, Float> {
         val slot = accountSlot(context) ?: return false to 0f
-        if (!isOwnerLockEnabled(context)) return true to 1.0f
+        if (!isOwnerLockEnabled(context)) return false to 0f
         val stored = loadStoredPrint(context) ?: return false to 0f
         val pcm = wavToPcm16(wavBytes) ?: return false to 0f
         val probe = extractVoiceprint(pcm) ?: return false to 0f
-        val sim = cosineSimilarity(stored, probe)
-        return (slot == accountSlot(context) && sim >= minSimilarity) to sim
+        val sim = HandsFreePolicy.similarity(stored, probe)
+        return (slot == accountSlot(context) && isOwnerLockEnabled(context) && sim >= HandsFreePolicy.MIN_SIMILARITY) to sim
     }
 
     private fun loadStoredPrint(context: Context): FloatArray? {
-        val raw = getOwnerPrintJson(context)
-        val nums = raw.removePrefix("[").removeSuffix("]").split(",").mapNotNull { it.trim().toFloatOrNull() }
-        return if (nums.size == 20) nums.toFloatArray() else null
+        return HandsFreePolicy.decodePrint(getOwnerPrintJson(context))
     }
 
     private fun wavToPcm16(wav: ByteArray): ShortArray? {
-        val header = if (wav.size > 44 && wav[0] == 'R'.code.toByte() && wav[1] == 'I'.code.toByte()) 44 else 0
+        // Every enrollment and VAD capture is produced by AndroidAudioCoordinator.wrapPcmAsWav.
+        val header = 44
+        if (wav.size <= header || wav.size % 2 != 0 || wav.size > 3_000_000) return null
+        val fmt = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        if (fmt.getInt(0) != 0x46464952 || fmt.getInt(8) != 0x45564157 || fmt.getInt(12) != 0x20746d66 ||
+            fmt.getShort(20).toInt() != 1 || fmt.getShort(22).toInt() != 1 || fmt.getInt(24) != SAMPLE_RATE ||
+            fmt.getShort(34).toInt() != 16 || fmt.getInt(36) != 0x61746164 || fmt.getInt(40) != wav.size - header
+        ) return null
         val count = (wav.size - header) / 2
         if (count < 1600) return null
         val out = ShortArray(count)
@@ -121,7 +131,7 @@ object VoiceIdentityVerifier {
         return out
     }
 
-    fun extractVoiceprint(pcm: ShortArray): FloatArray? {
+    fun extractVoiceprint(pcm: ShortArray, minFrames: Int = 5): FloatArray? {
         if (pcm.size < 1600) return null
         val frameSize = 512
         val hop = 512
@@ -188,7 +198,7 @@ object VoiceIdentityVerifier {
             start += hop
         }
 
-        if (frames < 3) return null
+        if (frames < minFrames || f0Values.size < minFrames) return null
         val f0Mean = if (f0Values.isNotEmpty()) f0Values.average() else 140.0
         val f0Std = if (f0Values.size > 1) sqrt(f0Values.sumOf { (it - f0Mean) * (it - f0Mean) } / f0Values.size) else 0.0
         val lowE = (0..4).sumOf { bandEnergy[it] } + 1e-6
@@ -210,21 +220,6 @@ object VoiceIdentityVerifier {
         for (b in 0 until binCount) {
             vec[5 + b] = (((bandEnergy[b] / frames) - meanBand) / bn).toFloat()
         }
-        return vec
-    }
-
-    private fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
-        var dot = 0.0
-        var na = 0.0
-        var nb = 0.0
-        for (i in a.indices) {
-            val av = a[i].toDouble()
-            val bv = b[i].toDouble()
-            dot += av * bv
-            na += av * av
-            nb += bv * bv
-        }
-        val denom = sqrt(na * nb)
-        return if (denom <= 1e-9) 0f else (dot / denom).toFloat().coerceIn(0f, 1f)
+        return vec.takeIf(HandsFreePolicy::valid)
     }
 }

@@ -1,4 +1,4 @@
-# AGENTS.md — Goldy v5.0.0 Monochrome Motion AI Companion (`Golden007-prog/goldy`)
+# AGENTS.md — Goldy v5.1.1 Monochrome Motion AI Companion (`Golden007-prog/goldy`)
 
 Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 
@@ -17,11 +17,11 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
     - `model/LanguageAndVoiceCatalog.kt`: **`232` particular languages, regional dialects & global accents** + **`260` selectable voices** (`My Cloned Voice` + `222` `bulbul:v4-flash` personas + `37` `bulbul:v3` studio voices) + native 12s reading scripts & preview sentences for all 12 clone languages.
   - **Consumer screens** use `GoldenSankalpApp.kt`, the onboarding and profile flows, Voice studio, five Life sections, Family and Post. `LifeCommands.kt` owns account-scoped persistence and the eight progress values. The emergency card and 12-language phrasebook are in `OfflineAccessSheet.kt`.
   - **Platform bridges** call `LocalCommands.handleChecked` before platform-specific actions. Validate every step before a macro mutates state. Preserve unsupported-action guidance on iOS. Android uses a single background recorder with a 420 ms echo guard and an explicit handoff to the manual microphone.
-- **Native Android App (`androidApp/`)**: Package `in.goldenskaraoke.sankalp`, label **`Goldy`**, **`versionCode = 8`, `versionName = "5.0.0"`**.
+- **Native Android App (`androidApp/`)**: Package `in.goldenskaraoke.sankalp`, label **`Goldy`**, **`versionCode = 10`, `versionName = "5.1.1"`**.
   - `MainActivity.kt` syncs Android status/nav bar icon luminance via `WindowCompat.getInsetsController` + `OnSharedPreferenceChangeListener` (unregistered in `onDestroy`).
   - `PhoneVoiceController.kt` handles `InstantMathOrConvert`, `InAppControl` (`__NAV__:`), ringer modes, `StatFs` storage, `ActivityManager` RAM, OTP-redacted clipboard, QR/Lens, safe `ACTION_DIAL` for emergency shortcodes (`112`/`100`/`108`/`911`).
   - `SkydiveOverlayService.kt` (`specialUse | microphone` FGS `types=40000080`, monochrome capsule + edge glow bar), `TouchlessCameraVisionActivity.kt` (monochrome 4-corner auto-snap reticle), `GoldyClonedCallAutopilot.kt` (rapid-call debounce `1800ms`), `GoldyTouchlessVoiceEngine.kt`, `VoiceIdentityVerifier.kt`, `SankalpAccessibilityService.kt`.
-- **Native iOS App (`iosApp/`)**: Bundle `in.goldenskaraoke.sankalp.ios`, display name **`Goldy`** (**`5.0.0`, build `8`**).
+- **Native iOS App (`iosApp/`)**: Bundle `in.goldenskaraoke.sankalp.ios`, display name **`Goldy`** (**`5.1.1`, build `10`**).
 - **Supabase** project `rxtwlaxkkmbhjfrldchi` in `eu-central-1`. Migration 008 defines the original phrase catalog. A read-only check on 26 December 2026 found 512 rows and a total of 524,288 phrase variants. The on-device planner index has separate semantics. Do not add these totals together.
 - **Vercel Portal (`vercel-portal/`)**: Deployed to `https://goldenskaraoke.in` (installer card, App Links, Universal Links, OAuth bounce, `/api/og`).
 
@@ -41,7 +41,11 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 - Connected device: Samsung Galaxy A23 (`RZ8T50YNPMF`, Android 14 / SDK 34).
 - **Verification record** is in `docs/CODEX_MORNING_ITERATION_LOG.md`. Run `python -B tools/verify_goldy_audits.py` to check the audit export. Use the completed run counts below.
 
-## 26 December 2026 verification
+## 5.1.1 verification
+
+Android build 10 passed 617 shared tests and 50 edge-function tests. Home, Goals and Voice are the main sections. Seven goals provide 210 activities with 423,360 weekday/time combinations. Voice matching is required for Android hands-free mode and online cloning is optional. The A23 supports call alerts and explicit pickup. No live SIM or WhatsApp audio route was verified. See [release evidence](docs/GOLDY_5_1_RELEASE.md).
+
+## 5.0.0 verification
 
 Android 5.0.0 build 8 passed 502/502 shared tests and 10,000 fuzz cases. The sign-in router passed 18/18 offline tests. All 524,288 calculator presets ran through the shared router. The audit export contains 1,056 validated reviews, 6 failed attempts and 0 timeouts. The 64 focused Gradle checks and four A23 screen reviews produced 176 inspected PNGs. Retained logs had 0 AndroidRuntime errors. Google sign-in reached onboarding on the A23 and a successful Google login was recorded by Supabase. Follow-up checks include camera previews in better lighting, frame times and iOS hardware.
 

@@ -9,6 +9,9 @@ object VoiceLevel {
     data class Capsule(val title: String, val detail: String, val listening: Boolean)
     val capsule = kotlinx.coroutines.flow.MutableStateFlow<Capsule?>(null)
 
+    // No replay. A newly opened screen must not react to a stop from a previous session.
+    val stops = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
     @Volatile var amplitude = 0f
         private set
 

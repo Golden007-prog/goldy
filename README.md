@@ -1,6 +1,15 @@
-# Goldy 5.0.0
+# Goldy 5.1.1
 
-Goldy is a native Kotlin Multiplatform voice companion for Android and iOS. Android build 8 and the iOS project both use version 5.0.0. The [installer portal](https://goldenskaraoke.in) points to [published releases](https://github.com/Golden007-prog/goldy/releases/latest). Check the version on the release page before downloading.
+[Download the signed Android app](https://goldenskaraoke.in/downloads/goldy-5.1.1.apk) · [Website](https://goldenskaraoke.in) · [File checksum](https://goldenskaraoke.in/downloads/goldy-5.1.1.sha256)
+
+Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Android build 10 runs on Android 8 or later. The iOS target has not been verified.
+
+1. Sign in and open **Voice → My voice**. Read the sample yourself. Online cloning is a separate option.
+2. Choose **Hands-free**, then **Start listening**. Allow the microphone and overlay for background listening. Screen control, contacts, notifications, camera and call access are separate choices.
+3. Say “Hey Goldy”, then your request. Say “Goldy stop” to pause listening and replies. Matching is local and imperfect. When listening is enabled, matching speech including the wake phrase goes online for transcription.
+4. Open **Goals → Routines** to choose a one-time reminder. [210 activities, scheduled by weekday and time](docs/EVERYDAY_SCENARIOS.md) provide 423,360 indexed combinations. Your phone may require **Voice → Access → Precise reminders** for exact timing.
+
+The [5.1.1 verification record](docs/GOLDY_5_1_RELEASE.md) covers the installed build, live download, test results and platform limits. Run `tools/prepare-goldy-release.ps1` after the signed build to populate the APK download before deploying the portal.
 
 ## Try it
 
@@ -19,13 +28,13 @@ Goldy is a native Kotlin Multiplatform voice companion for Android and iOS. Andr
 
 Typed commands and transcribed speech use the same local router. Cloud speech recognition, voice cloning and camera explanations can require a network connection. The Home camera opens a preview before sending a photo. A spoken camera question starts hands-free capture. Android phone controls require device support and permissions. On iOS, unsupported controls give manual guidance.
 
-Eight arcs show today's reading, this week's workouts, monthly savings, completed lessons, completed tasks, water, focus minutes and active days. Existing undated hydration and savings totals are attributed to the first signed-in account for the current day and month. Later entries are scoped by account. Reminder timing is approximate and Android alarms do not survive restart or force-stop.
+Goals shows reading, workouts, savings, lessons, tasks and water. Existing undated hydration and savings totals are attributed to the first signed-in account for the current day and month. Later entries are scoped by account. Android restores future reminders after a normal reboot. A force-stop can suppress delivery.
 
 ## What the catalog counts
 
 [The local catalog](docs/GOLDY_500000_OMNI_FEATURES.md) contains **524,288 indexed inputs across 32 offline calculators**. Each calculator has 16 indexed rates and 1,024 quantities. Different inputs can give the same answer. Ordinary phone shortcuts, language aliases and custom rates are excluded. The old server registry separately counts prefix and suffix variants. It was read for comparison and left unchanged.
 
-## Verification
+## Previous 5.0.0 verification
 
 Android 5.0.0 build 8 passed 502/502 shared tests and 10,000 fuzz cases. The sign-in router passed 18/18 offline tests. All 524,288 calculator presets ran through the shared router. The audit export contains 1,056 validated reviews, 6 failed attempts and 0 timeouts. The 64 focused Gradle checks and four A23 screen reviews produced 176 inspected PNGs. Retained logs had 0 AndroidRuntime errors. Google sign-in reached onboarding on the A23 and a successful Google login was recorded by Supabase. Follow-up checks include camera previews in better lighting, frame times and iOS hardware.
 

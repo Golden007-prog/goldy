@@ -63,7 +63,13 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { /* Permissions handled gracefully inside bridge */ }
+    ) { grants ->
+        if (grants[Manifest.permission.CAMERA] == true) {
+            pendingVision?.let { (query, locale) -> launchTouchlessCameraVision(query, locale) }
+        }
+        pendingVision = null
+    }
+    private var pendingVision: Pair<String, String>? = null
 
     private val roleLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -98,7 +104,9 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         bridge = PlatformBridge()
         AndroidBridgeHolder.host = this
         intent?.dataString?.let { AndroidBridgeHolder.onOAuthDeepLink?.invoke(it) }
+        deliverGoal(intent)
         ensureHandsFreeListenerActive("en-IN")
+        ReminderReceiver.restoreAsync(applicationContext)
 
         setContent {
             GoldenSankalpApp(
@@ -179,8 +187,16 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         }
     }
 
+    private fun deliverGoal(source: Intent?) {
+        if (ReminderReceiver.currentOwner(this) == null || source == null) return
+        val route = `in`.goldenskaraoke.sankalp.brain.ReminderPolicy.destination(source.getStringExtra(ReminderReceiver.ROUTE)) ?: return
+        source.removeExtra(ReminderReceiver.ROUTE)
+        LocalCommands.pendingNavigation.value = "${LocalCommands.NAV}$route|"
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        deliverGoal(intent)
         intent.dataString?.let { AndroidBridgeHolder.onOAuthDeepLink?.invoke(it) }
     }
 
@@ -216,7 +232,9 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     override fun toggleOverlayService(active: Boolean, locale: String): Boolean {
         val intent = Intent(this, SkydiveOverlayService::class.java)
         return if (active) {
-            // Re-arm Always Listen whenever user explicitly turns Hands-Free Screen Mode ON
+            if (!VoiceIdentityVerifier.isReadyForHandsFree(this) ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+                !Settings.canDrawOverlays(this)) return false
             getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
                 .putBoolean("always_listen_v43", true)
                 .apply()
@@ -238,19 +256,25 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         SkydiveOverlayService.instance?.updateInkFromJson(jsonOps)
     }
 
-    override fun requestMicAndCameraPermissions() {
-        val perms = buildList {
-            add(Manifest.permission.RECORD_AUDIO)
-            add(Manifest.permission.CAMERA)
-            add(Manifest.permission.READ_PHONE_STATE)
-            add(Manifest.permission.ANSWER_PHONE_CALLS)
-            add(Manifest.permission.CALL_PHONE)
-            add(Manifest.permission.READ_CONTACTS)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
+    override fun requestMicAndCameraPermissions() = requestFeaturePermission("microphone")
+
+    override fun requestFeaturePermission(feature: String) {
+        if (feature == "precise reminders" && Build.VERSION.SDK_INT >= 31) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+            }.onFailure { openAppInfoSettings() }
+            return
         }
-        permissionsLauncher.launch(perms.toTypedArray())
+        val requests = when (feature) {
+            "microphone" -> listOf(Manifest.permission.RECORD_AUDIO)
+            "camera" -> listOf(Manifest.permission.CAMERA)
+            "calls" -> listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS)
+            "contacts" -> listOf(Manifest.permission.READ_CONTACTS)
+            "reminders" -> if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
+            else -> emptyList()
+        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (requests.isNotEmpty()) permissionsLauncher.launch(requests.toTypedArray())
+        else if (feature == "reminders" && !NotificationHelper.canPostReminder(this)) openAppInfoSettings()
     }
 
     override fun launchCameraCapture(onResult: (String?) -> Unit) {
@@ -291,6 +315,13 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         SkydiveOverlayService.instance?.showAmbientCapsule(title, subtitle, mode, targetX, targetY)
     }
 
+    override fun cancelGoalReminder(id: Int) {
+        ReminderReceiver.cancel(applicationContext, id)
+    }
+
+    override fun scheduleGoalReminder(id: Int, title: String, body: String, dueAtMillis: Long, route: String): Boolean =
+        ReminderReceiver.scheduleAt(applicationContext, id, title, body, dueAtMillis, route)
+
     override fun scheduleReminder(id: Int, title: String, body: String, delayMinutes: Int) {
         if (!ReminderReceiver.schedule(applicationContext, id, title, body, delayMinutes)) {
             runOnUiThread {
@@ -309,26 +340,28 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
                 .orEmpty()
                 .contains(packageName)
         return listOf(
-            "Microphone (Hey Goldy & Voice Clone)" to granted(Manifest.permission.RECORD_AUDIO),
-            "Camera (Auto-Scan Products & Labels)" to granted(Manifest.permission.CAMERA),
-            "Phone & Auto-Answer SIM Calls" to (granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.ANSWER_PHONE_CALLS)),
-            "Call Assistant Role (Busy Replies)" to isCallScreeningEnabled(),
-            "WhatsApp Call Detection" to notifListenerEnabled,
-            "Display Over Other Apps" to Settings.canDrawOverlays(this),
-            "Touchless Screen Control" to accEnabled
+            "Microphone" to granted(Manifest.permission.RECORD_AUDIO),
+            "Camera" to granted(Manifest.permission.CAMERA),
+            "Reminders" to NotificationHelper.canPostReminder(this),
+            "Precise reminders" to ReminderReceiver.preciseTiming(this),
+            "Contacts" to granted(Manifest.permission.READ_CONTACTS),
+            "Phone calls" to (granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.ANSWER_PHONE_CALLS)),
+            "Call assistant" to isCallScreeningEnabled(),
+            "WhatsApp alerts" to notifListenerEnabled,
+            "Hands-free overlay" to Settings.canDrawOverlays(this),
+            "Screen control" to accEnabled
         )
     }
 
     override fun requestAllTouchlessPermissions() {
-        requestMicAndCameraPermissions()
-        if (!Settings.canDrawOverlays(this)) {
-            bridge.requestOverlayPermission()
-        } else if (SankalpAccessibilityService.instance == null) {
-            bridge.requestAccessibilityPermission()
-        } else if (!isCallScreeningEnabled()) {
-            requestCallScreeningRole()
-        } else {
-            openNotificationListenerSettings()
+        when (val label = getPermissionChecklist().firstOrNull { !it.second }?.first) {
+            "Hands-free overlay" -> bridge.requestOverlayPermission()
+            "Screen control" -> bridge.requestAccessibilityPermission()
+            "Call assistant" -> requestCallScreeningRole()
+            "WhatsApp alerts" -> openNotificationListenerSettings()
+            "Phone calls" -> requestFeaturePermission("calls")
+            null -> Unit
+            else -> requestFeaturePermission(label.lowercase())
         }
     }
 
@@ -338,19 +371,24 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         }
     }
 
-    override fun enrollOwnerVoice(wavBytes: ByteArray): String {
-        val vec = VoiceIdentityVerifier.enrollFromWavBytes(this, wavBytes)
-        return if (vec != null) "Voice sample saved."
-        else "Please speak loudly for 8-12 seconds and try again."
+    override fun enrollOwnerVoice(wavBytes: ByteArray, keepReference: Boolean): Boolean {
+        val vec = VoiceIdentityVerifier.enrollFromWavBytes(this, wavBytes, keepReference)
+        return vec != null
     }
+
+    override fun verifyCommandVoice(wav: ByteArray): Boolean =
+        VoiceIdentityVerifier.verifyIsOwner(applicationContext, wav).first
 
     override fun isOwnerVoiceEnrolled(): Boolean = VoiceIdentityVerifier.isEnrolled(this)
     override fun isOwnerVoiceLockEnabled(): Boolean = VoiceIdentityVerifier.isOwnerLockEnabled(this)
     override fun setOwnerVoiceOnlyLock(enabled: Boolean) {
         VoiceIdentityVerifier.setOwnerLockEnabled(this, enabled)
+        if (!enabled) setTouchlessAlwaysListening(false, readSavedVoiceLocale().first)
     }
 
     override fun setTouchlessAlwaysListening(enabled: Boolean, locale: String) {
+        if (enabled && (!VoiceIdentityVerifier.isReadyForHandsFree(this) ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)) return
         getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
             .putBoolean("always_listen_v43", enabled)
             .putBoolean("always_listen_v42", enabled)
@@ -371,8 +409,8 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     }
 
     override fun isTouchlessAlwaysListening(): Boolean =
-        ReminderReceiver.currentOwner(this) != null &&
-            getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen_v43", true)
+        VoiceIdentityVerifier.isReadyForHandsFree(this) &&
+            getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen_v43", false)
 
     override fun openAppInfoSettings() {
         runCatching {
@@ -449,6 +487,11 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     }
 
     override fun launchTouchlessCameraVision(spokenQuestion: String, locale: String) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            pendingVision = spokenQuestion to locale
+            requestFeaturePermission("camera")
+            return
+        }
         val camIntent = Intent(this, TouchlessCameraVisionActivity::class.java).apply {
             putExtra(TouchlessCameraVisionActivity.EXTRA_QUESTION, spokenQuestion)
             putExtra(TouchlessCameraVisionActivity.EXTRA_LOCALE, locale)
