@@ -92,7 +92,7 @@ fun TouchlessVoiceHubScreen(
     val scroll = rememberScrollState()
     LaunchedEffect(section) { scroll.scrollTo(0) }
     LaunchedEffect(section, permRefresh) {
-        if (section in setOf("access", "listen", "setup")) {
+        if (section in setOf("access", "listen", "setup", "read")) {
             delay(2000)
             permRefresh++
         }
@@ -313,12 +313,12 @@ fun TouchlessVoiceHubScreen(
             }
         }
 
-        val sections = listOf("listen" to "Hands-free", "setup" to "My voice", "routines" to "Shortcuts",
-            "tools" to "Tools", "read" to "Read & scan", "calls" to "Calls", "voices" to "Voices", "access" to "Access")
+        val sections = listOf("listen" to "Hands-free", "setup" to "My voice", "read" to "Camera",
+            "routines" to "Shortcuts", "tools" to "Tools", "calls" to "Calls", "voices" to "Voices", "access" to "Access")
         val sectionScroll = rememberScrollState()
         LaunchedEffect(section) {
             val index = sections.indexOfFirst { it.first == section }
-            if (index < 2) sectionScroll.scrollTo(0)
+            if (index < 3) sectionScroll.scrollTo(0)
             else if (index >= 6) sectionScroll.scrollTo(sectionScroll.maxValue)
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(sectionScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -331,12 +331,14 @@ fun TouchlessVoiceHubScreen(
         if (section == "tools") {
             androidx.compose.runtime.key(stopGeneration) {
                 EverydayVoiceTools(bridge, selectedLangOption.sttCode, onFeedback)
+                VoicePracticeCard(bridge)
             }
         }
         if (section == "listen") {
+        var relaxed by remember { mutableStateOf(bridge.getLocalPref("voice_long_pauses") == "true") }
         SmokedGlassCard(cornerRadius = 22.dp, emphasized = true) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("\"Hey Goldy\" Live Status", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f).padding(end = 6.dp))
+                Text("Hey Goldy", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f).padding(end = 6.dp))
                 GoldyGlassBadge(
                     if (vadLive) "Listening" else if (alwaysListen) "Starting" else "Paused",
                     if (vadLive) p.live else null
@@ -346,8 +348,8 @@ fun TouchlessVoiceHubScreen(
             Text(
                 when {
                     lastHeard.isNotBlank() -> "Last heard: \"$lastHeard\""
-                    vadLive -> "Listening steadily in ${selectedLangOption.englishName}."
-                    else -> "Say “Hey Goldy”, then your request. Say “Goldy stop” to pause the mic and replies."
+                    vadLive -> "Say “Hey Goldy” and wait for the chime, or say your request in one go."
+                    else -> "Start listening, then say “Hey Goldy”. Say “Goldy stop” to pause."
                 },
                 fontSize = 12.sp,
                 color = if (lastHeard.isNotBlank()) p.text else p.muted,
@@ -371,10 +373,14 @@ fun TouchlessVoiceHubScreen(
                     Icon(Icons.Rounded.Language, null, tint = p.ink, modifier = Modifier.size(18.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(selectedLangOption.englishName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.text)
-                        Text("${selectedLangOption.nativeName} · Change (232+ options)", fontSize = 10.sp, color = p.muted)
+                        Text(if (strictLanguageLock) "One language" else "Mixed languages", fontSize = 13.sp, color = p.muted)
                     }
                     SelectPill(if (strictLanguageLock) "Locked" else "Auto", strictLanguageLock, onClick = { onToggleStrictLanguage(!strictLanguageLock) })
                 }
+            }
+            if (bridge.isAndroid) ToggleRow("Longer pauses", "Take your time. I’ll wait up to 15 seconds after the chime.", relaxed) {
+                relaxed = it
+                bridge.setLocalPref("voice_long_pauses", it.toString())
             }
             if (!alwaysListen || !vadLive) {
                 Spacer(Modifier.height(8.dp))
@@ -419,17 +425,20 @@ fun TouchlessVoiceHubScreen(
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SelectPill("Open YouTube", false, onClick = { runQuickCommand("open YouTube for me") })
-                SelectPill("18% GST 2500", false, onClick = { runQuickCommand("add 18% gst to 2500") })
+                SelectPill("My tasks", false, onClick = { runQuickCommand("list my tasks") })
                 SelectPill("Water today", false, onClick = { runQuickCommand("how much water today") })
-                SelectPill("Storage Free", false, onClick = { runQuickCommand("how much storage is left") })
+                SelectPill("Read a page", false, onClick = { onSection("read") })
                 SelectPill("Battery %", false, onClick = { runQuickCommand("battery percentage") })
                 SelectPill("White / Black", false, onClick = { runQuickCommand("toggle theme") })
             }
         }
 
+        if (ownerEnrolled && ownerLock && bridge.isAndroid) {
+            androidx.compose.runtime.key(stopGeneration) { WakeSetup(bridge) }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("setup" to "Voice match and cloning", "access" to "Phone permissions", "calls" to "Call alerts",
-                "read" to "Kindle and camera", "tools" to "Writing and translation").forEach { (key, title) ->
+                "read" to "Camera and reading", "tools" to "Writing and translation").forEach { (key, title) ->
                 Row(Modifier.fillMaxWidth().goldyClick { onSection(key) }.padding(vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(title, color = p.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -539,12 +548,12 @@ fun TouchlessVoiceHubScreen(
                 border = BorderStroke(1.dp, p.border)
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Read aloud for 10–12 seconds:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = p.muted)
-                    Text(LanguageAndVoiceCatalog.cloneSampleScript(cloneLangCode), fontSize = 12.sp, lineHeight = 18.sp, color = p.text)
+                    Text("Read aloud for 10–12 seconds", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.muted)
+                    Text(LanguageAndVoiceCatalog.cloneSampleScript(cloneLangCode), fontSize = 17.sp, lineHeight = 25.sp, color = p.text)
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text("Voice matching stays on this phone. When listening is on, matching speech is sent for transcription, including the wake phrase. Matching can make mistakes.", fontSize = 13.sp, lineHeight = 18.sp, color = p.muted)
+            Text("Voice matching runs on your phone and can make mistakes. With listening on, matching speech goes for transcription unless the phone recognises your saved wake phrase locally.", fontSize = 13.sp, lineHeight = 18.sp, color = p.muted)
             if (!isRecordingClone) ToggleRow("Also clone my voice", "Send this recording to create a speaking voice for replies.", cloneConsent) { cloneConsent = it }
             if (ownerEnrolled && !ownerLock) {
                 SelectPill("Use my saved voice match", true, {
@@ -775,10 +784,11 @@ fun TouchlessVoiceHubScreen(
         SmokedGlassCard(cornerRadius = 22.dp) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.CameraAlt, null, tint = p.ink, modifier = Modifier.size(18.dp))
-                Text("Product camera", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
+                Text("Camera", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = p.text)
             }
             Spacer(Modifier.height(4.dp))
-            Text("Frame a product and tap Scan. For hands-free capture, say “Hey Goldy, what is this product?”", fontSize = 12.sp, color = p.muted)
+            Text("Point your phone and ask “Hey Goldy, what do you see?” You don’t need to take a photo.",
+                fontSize = 16.sp, lineHeight = 22.sp, color = p.text)
             Spacer(Modifier.height(10.dp))
             Button(
                 onClick = { bridge.launchTouchlessCameraVision("", selectedLangOption.ttsCode) },
@@ -787,6 +797,25 @@ fun TouchlessVoiceHubScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
             ) { Text("Open camera", fontWeight = FontWeight.Bold) }
             if (bridge.isAndroid) {
+                Spacer(Modifier.height(8.dp))
+                val account = bridge.getLocalPref("auth_user_id")
+                val cameraKey = "camera_questions_v1_" + account
+                var sharePreview by remember(cameraKey) { mutableStateOf(bridge.getLocalPref(cameraKey) == "yes") }
+                ToggleRow("Samsung Camera questions", "On Android 14 or later, each camera question shares the centre of the live preview and your question with Sarvam. Keep people and private details out of view. No photo is saved.", sharePreview) { enabled ->
+                    if (account.isNotBlank() && account == bridge.getLocalPref("auth_user_id")) {
+                        bridge.setLocalPref(cameraKey, if (enabled) "yes" else "")
+                        sharePreview = enabled
+                    }
+                }
+                if (sharePreview && !bridge.isAccessibilityActive()) {
+                    Text("Allow Goldy in Accessibility to read the camera window when you ask.", color = p.text, lineHeight = 21.sp)
+                    SelectPill("Open Accessibility", true, { bridge.requestAccessibilityPermission() })
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("If your camera blocks the preview, use Goldy’s live view.", color = p.muted, fontSize = 14.sp, lineHeight = 20.sp)
+                SelectPill("Live view", false, {
+                    bridge.launchTouchlessCameraVision("__LIVE_VIEW__", selectedLangOption.ttsCode)
+                }, Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 SelectPill("Read a book page", false, {
                     bridge.launchTouchlessCameraVision("__BOOK_PAGE__", selectedLangOption.ttsCode)
@@ -898,8 +927,8 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheck
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-            Text(subtitle, fontSize = 11.sp, color = p.muted)
+            Text(title, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+            Text(subtitle, fontSize = 14.sp, lineHeight = 20.sp, color = p.muted)
         }
         Switch(
             checked = checked,

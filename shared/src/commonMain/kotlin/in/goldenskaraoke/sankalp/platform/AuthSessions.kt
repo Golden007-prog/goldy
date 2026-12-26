@@ -1,0 +1,64 @@
+package `in`.goldenskaraoke.sankalp.platform
+
+import `in`.goldenskaraoke.sankalp.model.AuthSessionResult
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+
+/** Account changes invalidate queued renewals. Credentials never enter UI state. */
+expect object AuthSessions {
+    fun install(bridge: PlatformBridge, auth: AuthSessionResult)
+    fun clear(bridge: PlatformBridge)
+    suspend fun accessToken(bridge: PlatformBridge, owner: String): String?
+}
+
+internal object Renewal {
+    private const val EARLY_SECONDS = 90L
+    enum class Status { CURRENT, EXPIRING, EXPIRED, INVALID }
+
+    fun status(access: String, owner: String, now: Long): Status {
+        val expires = expiry(access, owner) ?: return Status.INVALID
+        return when {
+            expires <= now -> Status.EXPIRED
+            expires - now <= EARLY_SECONDS -> Status.EXPIRING
+            else -> Status.CURRENT
+        }
+    }
+    private fun JsonObject.string(name: String): String? =
+        (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    fun validValue(value: String): Boolean =
+        value.length in 1..16_384 && value.all { it.code in 33..126 }
+
+    /** Unverified claims are used for scheduling and rejection only. The server authenticates every request. */
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun expiry(access: String, owner: String): Long? {
+        if (owner.isBlank() || !validValue(access)) return null
+        val parts = access.split('.', limit = 4)
+        if (parts.size != 3 || parts.any { it.isEmpty() }) return null
+        val claims = runCatching {
+            val body = parts[1]
+            val padded = body.padEnd((body.length + 3) / 4 * 4, '=')
+            val decoded = Base64.UrlSafe.decode(padded).decodeToString(throwOnInvalidSequence = true)
+            Json.parseToJsonElement(decoded) as? JsonObject
+        }.getOrNull() ?: return null
+        if (claims.string("sub") != owner) return null
+        return (claims["exp"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull?.takeIf { it > 0 }
+    }
+
+    // Plain class deliberately omits a generated toString containing credentials.
+    class Tokens(val access: String, val refresh: String)
+
+    fun parse(raw: String, owner: String, now: Long): Tokens? {
+        if (raw.length !in 1..65_536) return null
+        val body = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+        if ("error" in body || "error_code" in body || (body["user"] as? JsonObject)?.string("id") != owner) return null
+        val access = body.string("access_token") ?: return null
+        val refresh = body.string("refresh_token") ?: return null
+        if (!validValue(refresh) || (expiry(access, owner) ?: 0L) <= now) return null
+        return Tokens(access, refresh)
+    }
+}

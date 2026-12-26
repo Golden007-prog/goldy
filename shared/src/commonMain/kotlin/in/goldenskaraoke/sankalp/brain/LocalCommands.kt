@@ -53,6 +53,9 @@ object LocalCommands {
         val standalone = text.replace(politeEnd, "")
         if (requestsPassword.matches(standalone)) return "${NAV}sheet:password|Keep your password private."
         if (password.containsMatchIn(text) || CommandSafety.blocksCommand(text)) return BLOCKED
+        if (standalone.equals("open coach", true) || standalone.equals("open goal coach", true))
+            return "${NAV}sheet:coach|Choose an activity."
+        GoalCoach.parse(standalone)?.let { return "${NAV}coach:${it.id}|${it.routine.title}. ${it.tool.help}" }
         if (BasicActions90kEngine.isContextQuestion(text)) return null
         when (standalone.lowercase()) {
             "open goals", "my goals", "show goals", "open life", "लक्ष्य दिखाओ" -> return "${NAV}goals|"

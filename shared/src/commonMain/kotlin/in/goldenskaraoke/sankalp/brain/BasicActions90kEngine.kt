@@ -38,19 +38,29 @@ object WakeWordMatcher {
         "ഹേ ഗോൾഡി", "ഗോൾഡി",
         "હે ગોલ્ડી", "ગોલ્ડી",
         "ਹੇ ਗੋਲਡੀ", "ਗੋਲਡੀ",
-        "ହେ ଗୋଲ୍ଡି", "ଗୋଲ୍ଡି"
+        "ହେ ଗୋଲ୍ଡି", "ଗୋଲ୍ଡି", "ହେ ଗୋଲ୍ଡୀ", "ଗୋଲ୍ଡୀ",
+        "हे गोल्डि", "हे गोल्डी जी", "गोल्डी जी", "हेलो गोल्डी", "हैलो गोल्डी", "ऐ गोल्डी", "हॅलो गोल्डी",
+        "হেই গোল্ডি", "হে গোল্ডী", "ও গোল্ডি", "অ’ গোল্ডি", "হেই গোল্ডী",
+        "ஹாய் கோல்டி", "ஹே கோல்டீ", "ஹலோ கோல்டி", "హాయ్ గోల్డీ", "హే గోల్డి", "హలో గోల్డీ",
+        "ಹಾಯ್ ಗೋಲ್ಡಿ", "ಹೇ ಗೋಲ್ಡೀ", "ഹായ് ഗോൾഡി", "ഹേ ഗോള്‍ഡി", "ഹേ ഗോൾഡീ",
+        "હાય ગોલ્ડી", "હેલો ગોલ્ડી", "ਹੈਲੋ ਗੋਲਡੀ", "ਹੇ ਗੋਲਡਿ", "ਹੇ ਗੋਲਡੀ",
+        "ہیلو گولڈی", "ارے گولڈی", "ہے گولڈی", "گولڈی", "ہی گولڈی",
+        "hey गोल्डी", "हे goldy", "hey গোল্ডি", "হে goldy", "hey கோல்டி", "hey గోల్డీ", "hey ಗೋಲ್ಡಿ",
+        "hey ഗോൾഡി", "hey ગોલ્ડી", "hey ਗੋਲਡੀ", "hey ଗୋଲ୍ଡି", "hey گولڈی", "goldy ji", "hey goldy ji"
     ).sortedByDescending { it.length }
+    private val wakePrefixes = WAKE_TOKENS.map { "$it " }
+    private val wakeSuffixes = WAKE_TOKENS.map { " $it" }
     private val spaces = Regex("\\s+")
     private val filler = Regex("^(?:ah|um|uh|hmm|hey|please) ")
     private val directedSuffix = Regex("^(?:open|launch|show|go|turn|please|call|dial|set) ")
     private val wakePrefix = Regex(
-        """^(?:(?:ah|um|uh|hmm|please) )?(?:${WAKE_TOKENS.joinToString("|")})(?:[\s,:.!?—–।॥]+|$)""",
+        """^(?:(?:ah|um|uh|hmm|please) )?(?:${WAKE_TOKENS.joinToString("|")})(?:[\s,:.!?—–।॥؟،۔…]+|$)""",
         RegexOption.IGNORE_CASE
     )
 
     // Keep literal case, decimal marks, grouped amounts and macro delimiters until routing.
     internal fun commandPayload(raw: String): String =
-        raw.trim().replace(spaces, " ").replaceFirst(wakePrefix, "").trimEnd('.', '?', '!', '।', '॥', ' ')
+        raw.trim().replace(spaces, " ").replaceFirst(wakePrefix, "").trimEnd('.', '?', '!', '।', '॥', '؟', '،', '۔', '…', ' ')
 
     /**
      * Returns (matchedWake, cleanedRemainder).
@@ -62,7 +72,7 @@ object WakeWordMatcher {
         val lower = buildString(trimmed.length) {
             trimmed.forEachIndexed { i, c ->
                 when (c) {
-                    '—', '–', '!', '?', '।', '॥' -> append(' ')
+                    '—', '–', '!', '?', '।', '॥', '؟', '،', '۔', '…' -> append(' ')
                     '.', ',', ':' -> {
                         // Keep grouped numbers, decimal quantities and times intact.
                         val numeric = trimmed.getOrNull(i - 1)?.isDigit() == true &&
@@ -75,19 +85,17 @@ object WakeWordMatcher {
         }.lowercase().replace(spaces, " ").trim()
         val withoutFiller = lower.replaceFirst(filler, "")
 
-        for (token in WAKE_TOKENS) {
+        val allowSuffix = directedSuffix.containsMatchIn(lower)
+        for (i in WAKE_TOKENS.indices) {
+            val token = WAKE_TOKENS[i]
             if (lower == token || withoutFiller == token) return true to ""
-            if (lower.startsWith("$token ")) {
-                val rest = lower.removePrefix(token).trim()
-                return true to rest
-            }
-            if (withoutFiller != lower && withoutFiller.startsWith("$token ")) {
-                return true to withoutFiller.removePrefix(token).trim()
+            if (lower.startsWith(wakePrefixes[i])) return true to lower.substring(token.length + 1)
+            if (withoutFiller != lower && withoutFiller.startsWith(wakePrefixes[i])) {
+                return true to withoutFiller.substring(token.length + 1)
             }
             // Keep literal payloads such as "spell Goldy phonetically" or "Morse Goldy".
-            if (lower.endsWith(" $token") && directedSuffix.containsMatchIn(lower)) {
-                val before = lower.removeSuffix(" $token").trim()
-                return true to before
+            if (allowSuffix && lower.endsWith(wakeSuffixes[i])) {
+                return true to lower.dropLast(token.length + 1)
             }
         }
         return false to lower
@@ -136,12 +144,27 @@ object BasicActions90kEngine {
         "stop listening", "turn off always listen", "disable always listen",
         "band karo listening", "listening band karo", "goldy turn off mic", "stop the microphone"
     )
+    private val stopTokens = (STOP_PHRASES + STOP_LISTENING_PHRASES).map { " $it " }
     private val stopPunctuation = Regex("""[\s.,!?।॥:—–-]+""")
     private val sentenceRequest = Regex(
         """^(?:i (?:can(?:not|['’]?t| not)|don['’]?t) understan[dt]|(?:please )?explain this (?:sentence|line|paragraph)|sentence ka matlab)(?:\s|$)"""
     )
     private val cameraRequest = Regex(
-        """^(?:(?:open|start|use)(?: the| my)? camera (?:.* )?(?:what|see|scan|read|check|how|identify)|what (?:is )?this(?: product)?|how (?:to|do i) use this|scan this|(?:can you )?see this|ye kya hai)(?:\s|$)"""
+        """^(?:(?:open|start|use|launch)(?: the| my)? camera(?: app)? (?:.* )?(?:what|see|scan|read|check|how|identify|explain|describe|translate)|""" +
+            """what (?:is )?this(?: product)?|how (?:to|do i) use this|(?:scan|identify|describe|explain) (?:this |the |a )?(?:product|label|page|document|receipt|object)|""" +
+            """what (?:do|can) you see|what am i looking at|what is in front of me|describe (?:the |this )?scene|what is happening in front of me|क्या दिख रहा है|क्या देख रहे हो|क्या है ये|क्या हो रहा है सामने|কি দেখছো|কী দেখতে পাচ্ছ|kya dikh raha hai|kya dekh rahe ho|scan this|(?:read|translate) this (?:page|label|document) (?:with|using) (?:the |my )?camera|(?:can you )?see this|ye kya hai)(?:\s|$)"""
+    )
+    private val qrRequest = Regex("""(?:(?:scan|open|read|use) )?(?:(?:this|the|a) )?(?:qr(?: code| scanner)?|google lens)""")
+
+    // Whole requests only. A literal like "type take a selfie" must not switch apps.
+    private val photoCamera = Regex(
+        """(?:(?:(?:open|use|launch|start|run|show|go to|turn on) )?(?:the |my )?(?:phone |system |native |default |rear |back |still )?camera(?: app)?|(?:take|capture|snap|click) (?:a |one )?(?:picture|photo|pic|photograph))"""
+    )
+    private val selfieCamera = Regex(
+        """(?:(?:take|capture|snap|click) (?:a )?selfie|(?:(?:open|use|launch|start|switch to) )?(?:the |my )?(?:front(?: facing)? camera|selfie(?: camera)?))"""
+    )
+    private val videoCamera = Regex(
+        """(?:(?:record|take|shoot|capture) (?:a )?video|(?:(?:open|use|launch|start|switch to) )?(?:the |my )?(?:video camera|camcorder|video mode))"""
     )
 
     fun isContextQuestion(text: String): Boolean {
@@ -453,6 +476,10 @@ object BasicActions90kEngine {
             "टॉर्च चालू कर", "ટોર્ચ ચાલુ કરો", "ಟಾರ್ಚ್ ಆನ್ ಮಾಡು", "ടോർച്ച് ഓൺ ചെയ്യൂ", "ਟਾਰਚ ਚਾਲੂ ਕਰੋ", "ଟର୍ଚ୍ଚ ଚାଲୁ କର")
         listen("torch off", "টর্চ বন্ধ করো", "टॉर्च बंद करो", "டார்ச் ஆஃப் செய்", "టార్చ్ ఆఫ్ చేయి",
             "टॉर्च बंद कर", "ટોર્ચ બંધ કરો", "ಟಾರ್ಚ್ ಆಫ್ ಮಾಡು", "ടോർച്ച് ഓഫ് ചെയ്യൂ", "ਟਾਰਚ ਬੰਦ ਕਰੋ", "ଟର୍ଚ୍ଚ ବନ୍ଦ କର")
+        listen("open camera", "camera kholo", "camera khol do", "camera chalu karo", "photo lo", "photo kheecho",
+            "ক্যামেরা খোলো", "ক্যামেরা খুলে দাও", "ছবি তোলো", "कैमरा खोलो", "कैमरा खोल दो", "फोटो खींचो",
+            "கேமரா திற", "கேமராவைத் திற", "కెమెరా తెరువు", "कॅमेरा उघड", "કેમેરા ખોલો", "ಕ್ಯಾಮೆರಾ ತೆರೆ",
+            "ക്യാമറ തുറക്കൂ", "ਕੈਮਰਾ ਖੋਲ੍ਹੋ", "କ୍ୟାମେରା ଖୋଲ")
         listen("open youtube", "ইউটিউব খোলো", "ইউটিউব খুলে দাও", "यूट्यूब खोलो", "यूट्यूब खोल दो", "யூடியூப் திற",
             "యూట్యూబ్ తెరువు", "यूट्यूब उघड", "યુટ્યુબ ખોલો", "ಯೂಟ್ಯೂಬ್ ತೆರೆ", "യൂട്യൂബ് തുറക്കൂ", "ਯੂਟਿਊਬ ਖੋਲ੍ਹੋ", "ୟୁଟ୍ୟୁବ୍ ଖୋଲ")
         listen("open whatsapp", "হোয়াটসঅ্যাপ খোলো", "व्हाट्सएप खोलो", "व्हाट्सऐप खोलो", "வாட்ஸ்அப் திற",
@@ -463,7 +490,9 @@ object BasicActions90kEngine {
             "પુસ્તકો ખોલો", "ಪುಸ್ತಕಗಳನ್ನು ತೆರೆ", "പുസ്തകങ്ങൾ തുറക്കൂ", "ਕਿਤਾਬਾਂ ਖੋਲ੍ਹੋ", "ବହି ଖୋଲ")
     }
 
-    private val nativeStop = setOf("থামো", "रुको", "நிறுத்து", "ఆపు", "थांब", "રોકો", "ನಿಲ್ಲಿಸು", "നിർത്തൂ", "ਰੁਕੋ", "ଅଟକ")
+    private val nativeStop = setOf("থামো", "रुको", "நிறுத்து", "ఆపు", "थांब", "રોકો", "ನಿಲ್ಲಿಸು", "നിർത്തൂ", "ਰੁਕੋ", "ଅଟକ",
+        "रुक जाओ", "बस करो", "बस", "थांबा", "বন্ধ করো", "থামুন", "থামা", "நிறுத்துங்கள்",
+        "ఆపండి", "ನಿಲ್ಲಿಸಿ", "നിർത്തുക", "બંધ કરો", "ਰੁਕ ਜਾਓ", "ବନ୍ଦ କର", "رک جاؤ", "بس", "ruk jao", "bas karo")
 
     fun totalBasicActionCount(): Int = FAMILIES.sumOf { it.actionCount }
 
@@ -480,7 +509,7 @@ object BasicActions90kEngine {
     fun isEmergencyStop(transcript: String): Boolean {
         val q = transcript.lowercase().replace(stopPunctuation, " ").trim()
         val padded = " $q "
-        if (STOP_PHRASES.any { " $it " in padded } || STOP_LISTENING_PHRASES.any { " $it " in padded }) return true
+        if (stopTokens.any { it in padded }) return true
         val rest = WakeWordMatcher.extractAfterWake(q).second.removePrefix("please ").removeSuffix(" please")
         return rest == "stop" || rest == "stop it" || rest == "stop now" || rest == "ruko" ||
             rest == "bas" || rest in nativeStop
@@ -493,26 +522,58 @@ object BasicActions90kEngine {
 
     fun isSensitiveTapLabel(label: String): Boolean = CommandSafety.isSensitiveLabel(label)
 
+    private val ytComboRe = Regex("^(?:open youtube and (?:search|play|watch|find)|play|search|watch|find)\\s+(.+?)\\s+(?:on|in)\\s+youtube$")
+    private val ytAndRe = Regex("^open youtube and (?:search for |search |play |watch |find )(.+)$")
+    private val ytHinglishRe = Regex("^youtube (?:par|pe|mein) (.+?)(?:\\s+(?:chalao|lagao|search karo|dikhayo))?$")
+    private val storeSearchRe = Regex("^(?:search(?: for)?|find|buy|look up)\\s+(.+?)\\s+(?:on|in)\\s+(amazon|flipkart|myntra|spotify|play store|google|chrome|maps|swiggy|zomato)$")
+    private val navRe = Regex("^(?:navigate to|directions to|take me to|route to|how to go to)\\s+(.+)$")
+    private val nearRe = Regex("^(?:find|show|locate)\\s+(.+?\\s+near me)$")
+    private val volPctRe = Regex("^(?:set )?volume (?:to )?(\\d{1,3})(?:\\s*percent|\\s*%)?$")
+    private val longPressRe = Regex("^(?:long press|hold)\\s+(.+)$")
+    private val tapRe = Regex("^(?:tap|click|press|select|hit)(?: on| the)?\\s+(.+)$")
+    private val hinglishRe = Regex("^(.+?)\\s+(?:kholo|khol do|open karo|chalu karo|start karo|খোলো|খুলে দাও|खोलो|खोल दो|திற|తెరువు|उघड|ખોલો|ತೆರೆ|തുറക്കൂ|ਖੋਲ੍ਹੋ|ଖୋଲ)$")
+    private val openRe = Regex("^(?:open|launch|start|run|show|go to)\\s+(.+)$")
+    private val waRe = Regex("^(?:send (?:a )?whatsapp(?: message)? to|whatsapp|message)\\s+([a-z0-9 +]+?)\\s+(?:saying|that|:)\\s+(.+)$")
+    private val smsRe = Regex("^(?:send (?:an )?sms to|sms|text)\\s+([a-z0-9 +]+?)\\s+(?:saying|that|:)?\\s*(.+)$")
+    private val hinglishCallRe = Regex("^(.+?)\\s+ko\\s+call(?: karo| lagao)?$")
+    private val callRe = Regex("^(?:call|dial|ring|phone)\\s+(.+)$")
+    private val politePrefixes = listOf(
+        "yes i'm listening ", "yes i am listening ", "yes ", "okay ", "ok ",
+        "haan ", "achha ", "accha ", "so ", "now ", "hey ",
+        "can you please ", "could you please ", "would you please ", "will you please ",
+        "can you just ", "could you just ", "can you ", "could you ", "would you ", "will you ",
+        "please ", "kindly ", "just ", "help me to ", "help me ", "i want you to ", "i want to ",
+        "zara ", "bhai ", "yaar ", "ek kaam karo ", "mere liye "
+    )
+    private val politeSuffixes = listOf(
+        " for me please", " right now please", " on my phone please",
+        " for me", " right now", " on my phone", " in my phone", " on the phone",
+        " real quick", " quickly", " please", " now", " mere liye", " jaldi", " please yaar"
+    )
+    private val bareTyping = setOf(
+        "type", "type for me", "write", "write for me", "dictate", "dictate for me",
+        "start typing", "start dictation", "voice type", "typing mode",
+        "likho", "mere liye likho", "type karo", "mere liye type karo"
+    )
+    private val typingPrefixes = listOf(
+        "type for me ", "write for me ", "dictate for me ",
+        "type ", "write ", "dictate ", "enter text ", "likho ", "type karo ", "add text "
+    )
+
+    private val whitespace = Regex("""\s+""")
+
     fun cleanPoliteWrappers(raw: String): String {
         var s = raw.lowercase()
             .replace("—", " ")
             .replace("–", " ")
-            .replace(Regex("[.,!?]+$"), "")
-            .replace(Regex("\\s+"), " ")
+            .trimEnd('.', ',', '!', '?')
+            .replace(whitespace, " ")
             .trim()
 
-        val prefixes = listOf(
-            "yes i'm listening ", "yes i am listening ", "yes ", "okay ", "ok ",
-            "haan ", "achha ", "accha ", "so ", "now ", "hey ",
-            "can you please ", "could you please ", "would you please ", "will you please ",
-            "can you just ", "could you just ", "can you ", "could you ", "would you ", "will you ",
-            "please ", "kindly ", "just ", "help me to ", "help me ", "i want you to ", "i want to ",
-            "zara ", "bhai ", "yaar ", "ek kaam karo ", "mere liye "
-        )
         var changed = true
         while (changed) {
             changed = false
-            for (p in prefixes) {
+            for (p in politePrefixes) {
                 if (s.startsWith(p)) {
                     s = s.removePrefix(p).trim()
                     changed = true
@@ -520,15 +581,10 @@ object BasicActions90kEngine {
             }
         }
 
-        val suffixes = listOf(
-            " for me please", " right now please", " on my phone please",
-            " for me", " right now", " on my phone", " in my phone", " on the phone",
-            " real quick", " quickly", " please", " now", " mere liye", " jaldi", " please yaar"
-        )
         changed = true
         while (changed) {
             changed = false
-            for (sf in suffixes) {
+            for (sf in politeSuffixes) {
                 if (s.endsWith(sf) && s.length > sf.length + 2) {
                     s = s.removeSuffix(sf).trim()
                     changed = true
@@ -547,7 +603,6 @@ object BasicActions90kEngine {
 
     fun parseBasicIntent(rawTranscript: String): BasicVoiceIntent? {
         val (_, afterWake) = WakeWordMatcher.extractAfterWake(rawTranscript)
-        val rawOriginalPayload = preserveOriginalAfterWake(rawTranscript)
         if (isEmergencyStop(rawTranscript) || isEmergencyStop(afterWake)) {
             return BasicVoiceIntent.EmergencyStop
         }
@@ -558,6 +613,13 @@ object BasicActions90kEngine {
         if (CommandSafety.blocksCommand(q) || (q != afterWake && CommandSafety.blocksCommand(afterWake))) {
             val label = if (CommandSafety.isSensitiveField(q)) "private details" else CommandSafety.redactOtp(q).first.substringAfter(' ')
             return BasicVoiceIntent.ClickOnScreen(label, q.startsWith("long press ") || q.startsWith("hold "), paymentBlocked = true)
+        }
+
+        // Ordinary photos stay in the device camera. Product questions use the explicit analysis flow below.
+        when {
+            photoCamera.matches(q) -> return BasicVoiceIntent.HardwareCameraTorch("native_camera")
+            selfieCamera.matches(q) -> return BasicVoiceIntent.HardwareCameraTorch("selfie")
+            videoCamera.matches(q) -> return BasicVoiceIntent.HardwareCameraTorch("video_camera")
         }
 
         // 0. Goldy v5.0.0 In-App Monochrome Theme & Tab Navigation
@@ -610,6 +672,7 @@ object BasicActions90kEngine {
             return BasicVoiceIntent.AudioMediaControl("start_talking")
         }
 
+        val rawOriginalPayload = preserveOriginalAfterWake(rawTranscript)
         // 2. Kindle / Browser Sentence Explainer & Screen Reader
         if (sentenceRequest.containsMatchIn(q) || q.startsWith("understand this sentence") ||
             q.startsWith("can't understand") || q.startsWith("cannot understand")
@@ -627,16 +690,8 @@ object BasicActions90kEngine {
         if (q.contains("flashlight off") || q.contains("torch off") || q.contains("turn off flashlight") ||
             q.contains("turn off torch") || q.contains("light off") || q.contains("flash off")
         ) return BasicVoiceIntent.HardwareCameraTorch("torch_off")
+        if (qrRequest.matches(q)) return BasicVoiceIntent.HardwareCameraTorch("qr_scanner")
         if (cameraRequest.containsMatchIn(q)) return BasicVoiceIntent.HardwareCameraTorch("goldy_vision", rawOriginalPayload)
-        if (q.contains("scan qr") || q.contains("qr scanner") || q.contains("open qr") || q.contains("open google lens")) {
-            return BasicVoiceIntent.HardwareCameraTorch("qr_scanner")
-        }
-        if (q.contains("take a selfie") || q.contains("open selfie") || q.contains("front camera")) {
-            return BasicVoiceIntent.HardwareCameraTorch("selfie")
-        }
-        if (q.contains("record video") || q.contains("open video camera")) {
-            return BasicVoiceIntent.HardwareCameraTorch("video_camera")
-        }
 
         // 4. Voice Typing / Dictation ("type for me", "type for me hello", "write for me ...", "likho ...")
         parseTypingIntent(q, rawOriginalPayload)?.let { return it }
@@ -665,21 +720,17 @@ object BasicActions90kEngine {
         if (q == "open youtube shorts" || q == "youtube shorts" || q == "play shorts") {
             return BasicVoiceIntent.YouTubeSearchOrPlay("", shortsOnly = true)
         }
-        val ytComboRe = Regex("^(?:open youtube and (?:search|play|watch|find)|play|search|watch|find)\\s+(.+?)\\s+(?:on|in)\\s+youtube$")
         ytComboRe.find(q)?.let {
             return BasicVoiceIntent.YouTubeSearchOrPlay(cleanPoliteWrappers(it.groupValues[1]))
         }
-        val ytAndRe = Regex("^open youtube and (?:search for |search |play |watch |find )(.+)$")
         ytAndRe.find(q)?.let {
             return BasicVoiceIntent.YouTubeSearchOrPlay(cleanPoliteWrappers(it.groupValues[1]))
         }
-        val ytHinglishRe = Regex("^youtube (?:par|pe|mein) (.+?)(?:\\s+(?:chalao|lagao|search karo|dikhayo))?$")
         ytHinglishRe.find(q)?.let {
             return BasicVoiceIntent.YouTubeSearchOrPlay(it.groupValues[1].trim())
         }
 
         // 7. Web & Store Searches
-        val storeSearchRe = Regex("^(?:search(?: for)?|find|buy|look up)\\s+(.+?)\\s+(?:on|in)\\s+(amazon|flipkart|myntra|spotify|play store|google|chrome|maps|swiggy|zomato)$")
         storeSearchRe.find(q)?.let {
             return BasicVoiceIntent.WebOrStoreSearch(it.groupValues[2], cleanPoliteWrappers(it.groupValues[1]))
         }
@@ -695,9 +746,7 @@ object BasicActions90kEngine {
         }
 
         // 8. Maps & Nearby Navigation
-        val navRe = Regex("^(?:navigate to|directions to|take me to|route to|how to go to)\\s+(.+)$")
         navRe.find(q)?.let { return BasicVoiceIntent.NavigateMaps(it.groupValues[1].trim()) }
-        val nearRe = Regex("^(?:find|show|locate)\\s+(.+?\\s+near me)$")
         nearRe.find(q)?.let { return BasicVoiceIntent.NavigateMaps(it.groupValues[1].trim()) }
 
         // 9. Alarms & Timers
@@ -764,7 +813,6 @@ object BasicActions90kEngine {
         }
 
         // 17. Audio Volume & Media Playback
-        val volPctRe = Regex("^(?:set )?volume (?:to )?(\\d{1,3})(?:\\s*percent|\\s*%)?$")
         volPctRe.find(q)?.let {
             val pct = it.groupValues[1].toIntOrNull()?.coerceIn(0, 100) ?: 50
             return BasicVoiceIntent.AudioMediaControl("volume_set", pct)
@@ -795,12 +843,10 @@ object BasicActions90kEngine {
         }
 
         // 18. Tap / Click / Long-Press on Screen (Hard Payment Guard!)
-        val longPressRe = Regex("^(?:long press|hold)\\s+(.+)$")
         longPressRe.find(q)?.let {
             val lbl = it.groupValues[1].trim()
             return BasicVoiceIntent.ClickOnScreen(lbl, longPress = true, paymentBlocked = isSensitiveTapLabel(lbl))
         }
-        val tapRe = Regex("^(?:tap|click|press|select|hit)(?: on| the)?\\s+(.+)$")
         tapRe.find(q)?.let {
             val lbl = it.groupValues[1].trim()
             if (lbl.isNotBlank()) {
@@ -815,21 +861,12 @@ object BasicActions90kEngine {
     }
 
     private fun parseTypingIntent(q: String, original: String): BasicVoiceIntent? {
-        val bareTyping = setOf(
-            "type", "type for me", "write", "write for me", "dictate", "dictate for me",
-            "start typing", "start dictation", "voice type", "typing mode",
-            "likho", "mere liye likho", "type karo", "mere liye type karo"
-        )
         if (q in bareTyping) return BasicVoiceIntent.StartDictationMode
 
         val submitSuffix = q.endsWith(" and enter") || q.endsWith(" and search") || q.endsWith(" and send")
         val cleanOrig = original.trim().removeSuffix(".").trim()
 
-        val prefixes = listOf(
-            "type for me ", "write for me ", "dictate for me ",
-            "type ", "write ", "dictate ", "enter text ", "likho ", "type karo ", "add text "
-        )
-        for (p in prefixes) {
+        for (p in typingPrefixes) {
             if (q.startsWith(p)) {
                 var body = extractSuffixCasePreserved(cleanOrig, p)
                     .removeSuffix(" for me")
@@ -844,13 +881,11 @@ object BasicActions90kEngine {
     }
 
     private fun parseOpenApp(q: String): BasicVoiceIntent.OpenApp? {
-        val hinglishRe = Regex("^(.+?)\\s+(?:kholo|khol do|open karo|chalu karo|start karo|খোলো|খুলে দাও|खोलो|खोल दो|திற|తెరువు|उघड|ખોલો|ತೆರೆ|തുറക്കൂ|ਖੋਲ੍ਹੋ|ଖୋଲ)$")
         hinglishRe.find(q)?.let {
             val target = cleanPoliteWrappers(it.groupValues[1])
             val known = lookupKnownApp(target)
             return BasicVoiceIntent.OpenApp(known?.canonicalName ?: target, known?.packageName, known?.fallbackUrl)
         }
-        val openRe = Regex("^(?:open|launch|start|run|show|go to)\\s+(.+)$")
         openRe.find(q)?.let {
             val target = cleanPoliteWrappers(it.groupValues[1])
             if (target.isBlank() || target == "app" || target == "it") return null
@@ -928,11 +963,9 @@ object BasicActions90kEngine {
     }
 
     private fun parseSendMessage(q: String, original: String): BasicVoiceIntent.SendMessage? {
-        val waRe = Regex("^(?:send (?:a )?whatsapp(?: message)? to|whatsapp|message)\\s+([a-z0-9 +]+?)\\s+(?:saying|that|:)\\s+(.+)$")
         waRe.find(q)?.let {
             return BasicVoiceIntent.SendMessage("whatsapp", it.groupValues[1].trim(), it.groupValues[2].trim())
         }
-        val smsRe = Regex("^(?:send (?:an )?sms to|sms|text)\\s+([a-z0-9 +]+?)\\s+(?:saying|that|:)?\\s*(.+)$")
         smsRe.find(q)?.let {
             val recip = it.groupValues[1].trim()
             val msg = it.groupValues[2].trim()
@@ -946,11 +979,9 @@ object BasicActions90kEngine {
     private fun parsePlaceCall(q: String): BasicVoiceIntent.PlaceCall? {
         val speaker = q.contains("on speaker") || q.contains("loudspeaker")
         val cleaned = q.replace("on speaker", "").replace("on loudspeaker", "").replace("loudspeaker", "").trim()
-        val hinglishRe = Regex("^(.+?)\\s+ko\\s+call(?: karo| lagao)?$")
-        hinglishRe.find(cleaned)?.let {
+        hinglishCallRe.find(cleaned)?.let {
             return BasicVoiceIntent.PlaceCall(it.groupValues[1].trim(), speaker)
         }
-        val callRe = Regex("^(?:call|dial|ring|phone)\\s+(.+)$")
         callRe.find(cleaned)?.let {
             val target = cleanPoliteWrappers(it.groupValues[1])
             if (target.isNotBlank()) return BasicVoiceIntent.PlaceCall(target, speaker)
@@ -988,17 +1019,7 @@ object BasicActions90kEngine {
         }
     }
 
-    private fun preserveOriginalAfterWake(raw: String): String {
-        val trimmed = raw.trim()
-        val lower = trimmed.lowercase()
-        val wakePrefixes = listOf("hey goldy", "hi goldy", "ok goldy", "okay goldy", "hey goldie", "hey goldi", "goldy", "goldie", "goldi")
-        for (wp in wakePrefixes) {
-            if (lower.startsWith(wp)) {
-                return trimmed.substring(wp.length).trimStart(',', ' ', ':', '-', '!', '.')
-            }
-        }
-        return trimmed
-    }
+    private fun preserveOriginalAfterWake(raw: String): String = WakeWordMatcher.commandPayload(raw)
 
     private fun extractSuffixCasePreserved(original: String, lowerPrefix: String): String {
         val lower = original.lowercase()

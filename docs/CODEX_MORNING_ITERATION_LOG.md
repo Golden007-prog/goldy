@@ -140,3 +140,21 @@ Repeat the camera check on a well-lit, unobstructed lens. Profile frame times th
 - Emergency numbers were checked against [India's official tourism portal](https://www.incredibleindia.gov.in/en/emergency). Android scheduling follows [Android alarm guidance](https://developer.android.com/develop/background-work/services/alarms).
 
 The native credential request follows [Android’s Google sign-in guide](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation). The server follows [Google token validation](https://developers.google.com/identity/openid-connect/openid-connect#validatinganidtoken) and [Supabase Google sign-in](https://supabase.com/docs/guides/auth/social-login/auth-google). Manual email codes require the [Supabase code template](https://supabase.com/docs/guides/auth/auth-email-passwordless).
+
+## Android 5.2.0 follow-up · 26 December 2026
+
+These are build attempts for the subsequent voice and camera requests. They are separate from the original iteration and audit counts. No new audit shards are claimed.
+
+| Build log | Change | Shared passed / failed / timed out | Android passed / failed / timed out | Build result |
+| --- | --- | --- | --- | --- |
+| native | Stock camera handoff and speech dispatch | 634 / 0 / 0 | Not run | Passed. Superseded by live view. |
+| coach | Interactive routines and account renewal | Not run | Not run | Compose key import missing. Qualified the call. |
+| coach2 | New wake types | No completed suite | No completed suite | Android compiled against an earlier shared output during edits. Rebuilt both. |
+| live1 | Window-scoped live questions | No completed suite | No completed suite | Qualified audio coordinator reference in overlay. |
+| live2 | Live view and conversation tests | 672 / 1 / 0 | 8 / 0 / 0 | The Coach prompt contained “up I”, interpreted as UPI. Reworded the prompt and kept the safety filter. |
+| live3 | Corrected guide and simplified camera entry | 673 / 0 / 0 | 8 / 0 / 0 | Passed and installed on A23. |
+| motion | Shorter drawing path and manual wake follow-up | 673 / 0 / 0 | 8 / 0 / 0 | Passed. The first install selected the prior candidate, caught by the checksum comparison before publication. |
+
+The combined offline Deno run passed 86 / 0 / 0. All 4,200 goal-tool requests passed the dispatch and privacy checks. Deno and JVM runs are separate. Repeated runs are not additional test cases. See [5.2.0 evidence](GOLDY_5_2_RELEASE.md).
+
+The corrected install, published file and public checksum matched the final build on the A23. Twenty screenshots were inspected across candidates. The release warm Home sample showed 41 janky frames out of 1,326. Retained AndroidRuntime logs contained zero Goldy crashes at verification. After explicit approval, the steady foreground microphone was enabled with mixed-language recognition. One open, zero closes and zero recording errors were observed during the initial check.

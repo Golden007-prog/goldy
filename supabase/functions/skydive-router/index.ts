@@ -100,7 +100,8 @@ async function callBulbulTts(
   locale: string,
   speakerId?: string | null,
   ttsModel?: string | null,
-  pace?: number | null
+  pace?: number | null,
+  signal?: AbortSignal
 ): Promise<{ audioBase64: string | null; requestId: string | null }> {
   const baseLoc = locale.replace(/^or-IN/i, "od-IN");
   const mapping = BULBUL_SPEAKER_BY_LANG[baseLoc] || BULBUL_SPEAKER_BY_LANG["en-IN"];
@@ -110,7 +111,7 @@ async function callBulbulTts(
   const safePace = typeof pace === "number" && pace >= 0.5 && pace <= 2.0 ? pace : 1.0;
   try {
     const r = await fetch("https://api.sarvam.ai/text-to-speech", {
-      method: "POST",
+      method: "POST", signal,
       headers: { "api-subscription-key": apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
         text: truncated,
@@ -126,8 +127,9 @@ async function callBulbulTts(
       return { audioBase64: data.audios?.[0] ?? null, requestId: data.request_id ?? null };
     }
     // Fallback to bulbul:v3
+    signal?.throwIfAborted();
     const r3 = await fetch("https://api.sarvam.ai/text-to-speech", {
-      method: "POST",
+      method: "POST", signal,
       headers: { "api-subscription-key": apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
         text: truncated,
@@ -150,7 +152,8 @@ async function synthesizeReplyVoice(
   apiKey: string,
   text: string,
   locale: string,
-  opts: { voiceId?: string | null; refAudioBase64?: string | null; speakerId?: string | null; ttsModel?: string | null; pace?: number | null; forceClone?: boolean }
+  opts: { voiceId?: string | null; refAudioBase64?: string | null; speakerId?: string | null; ttsModel?: string | null; pace?: number | null; forceClone?: boolean },
+  signal?: AbortSignal
 ): Promise<{ audioBase64: string | null; usedClonedVoice: boolean }> {
   const CLONE_LANGS = new Set(["as-IN","bn-IN","en-IN","gu-IN","hi-IN","kn-IN","ml-IN","mr-IN","od-IN","pa-IN","ta-IN","te-IN"]);
   const baseLoc = locale.replace(/^or-IN/i, "od-IN");
@@ -180,7 +183,7 @@ async function synthesizeReplyVoice(
       fd.append("pace", String(safePace));
       fd.append("output_audio_codec", "wav");
       const cr = await fetch("https://api.sarvam.ai/voices/clone", {
-        method: "POST",
+        method: "POST", signal,
         headers: { "api-subscription-key": apiKey },
         body: fd,
       });
@@ -193,13 +196,14 @@ async function synthesizeReplyVoice(
         const b1 = await attempt(true);
         if (b1) return { audioBase64: b1, usedClonedVoice: true };
       }
-      if (hasRef) {
+      if (hasRef && !signal?.aborted) {
         const b2 = await attempt(false);
         if (b2) return { audioBase64: b2, usedClonedVoice: true };
       }
     } catch { /* fallback below */ }
   }
-  const fb = await callBulbulTts(apiKey, text, baseLoc, opts.speakerId, opts.ttsModel, safePace);
+  if (signal?.aborted) return { audioBase64: null, usedClonedVoice: false };
+  const fb = await callBulbulTts(apiKey, text, baseLoc, opts.speakerId, opts.ttsModel, safePace, signal);
   return { audioBase64: fb.audioBase64, usedClonedVoice: false };
 }
 
@@ -883,68 +887,97 @@ Return strict JSON ONLY:
       const dialectLabel = scrubPii(String(body.dialectLabel || locale)).slice(0, 60);
       const wantTts = body.wantTts !== false;
       const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
-      if (!sarvamKey) return Response.json({ ok: false, error: "Voice service temporarily unavailable" }, { status: 503, headers: CORS });
+      const headers = { ...CORS, "Cache-Control": "private, no-store" };
+      const unavailable = (status: number) => {
+        const replyText = status === 504
+          ? "That took too long. Please try again."
+          : "I couldn't get an answer right now. Please try again.";
+        return Response.json({
+          ok: false, error: replyText, replyText, safetyPause: true, audioBase64: null,
+        }, { status, headers });
+      };
+      if (!sarvamKey) return unavailable(503);
 
-      const prismRes: PrismResult = await fetch("https://api.sarvam.ai/v2/systemone", {
-        method: "POST",
-        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "sarvam-prism",
-          state: `User query: ${userQuery}\nProfile: ${profileContext}\nScreen: ${screenText}`.slice(0, 14000),
-          questions: {
-            route: {
-              type: "choice",
-              instructions: "Pick the single best everyday section of Goldy for this request.",
-              criteria: {
-                goldy: "General Q&A, voice help, daily overview, hands-free screen explanation",
-                books: "Reading books, PDFs, hard words, summaries, study notes",
-                gym: "Workouts, fitness, missed gym day, upcoming events, meal protein",
-                money: "Shopping, impulse buying, discounts, offline vs online price, offer reminders",
-                skills: "Learning video editing, AI, ML, coding, tutorials, links",
-                focus: "Procrastination, screen time, focus timer, task checklist, career goal next steps",
-                family: "Calling parents/family, WhatsApp greetings, birthdays, busy call replies",
-                post: "Writing or scheduling social media posts for X, LinkedIn, Instagram, YouTube",
-              },
-            },
-            involves_money: {
-              type: "noul",
-              instructions: "Does this involve buying something, checkout, payment, UPI, or financial risk?",
-            },
+      // Neither prompt depends on the other. Cancel the sibling on failure, and
+      // wait for both safety and text before asking for speech or returning a reply.
+      const cancel = new AbortController();
+      const deadline = AbortSignal.timeout(12_000);
+      const signal = AbortSignal.any([req.signal, deadline, cancel.signal]);
+      const ask = async <T>(path: string, payload: object): Promise<T> => {
+        signal.throwIfAborted();
+        const response = await fetch("https://api.sarvam.ai/v2/" + path, {
+          method: "POST", signal, redirect: "error",
+          headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!response.ok) throw Error("Unavailable");
+        return await response.json();
+      };
+      const routes = {
+        goldy: "General Q&A, voice help, daily overview, hands-free screen explanation",
+        books: "Reading books, PDFs, hard words, summaries, study notes",
+        gym: "Workouts, fitness, missed gym day, upcoming events, meal protein",
+        money: "Shopping, impulse buying, discounts, offline vs online price, offer reminders",
+        skills: "Learning video editing, AI, ML, coding, tutorials, links",
+        focus: "Procrastination, screen time, focus timer, task checklist, career goal next steps",
+        family: "Calling parents/family, WhatsApp greetings, birthdays, busy call replies",
+        post: "Writing or scheduling social media posts for X, LinkedIn, Instagram, YouTube",
+      };
+      const prism = ask<PrismResult>("systemone", {
+        model: "sarvam-prism",
+        state: `User query: ${userQuery}\nProfile: ${profileContext}\nScreen: ${screenText}`.slice(0, 14000),
+        questions: {
+          route: {
+            type: "choice",
+            instructions: "Pick the single best everyday section of Goldy for this request.",
+            criteria: routes,
           },
-        }),
-      }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
-
-      const targetRoute = String(prismRes?.answers?.route?.choice || "goldy");
-      const llmRes = await fetch("https://api.sarvam.ai/v2/chat/completions", {
-        method: "POST",
-        headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "sarvam-105b-conversations",
-          temperature: 0.35,
-          max_tokens: 1200,
-          response_format: { type: "json_object" },
-          messages: [
-            {
-              role: "system",
-              content: `You are Goldy — a warm, smart, practical Gemini/Bixby-style personal AI assistant for everyday people in India.
+          involves_money: {
+            type: "noul",
+            instructions: "Does this involve buying something, checkout, payment, UPI, or financial risk?",
+          },
+        },
+      });
+      const chat = ask<ChatResult>("chat/completions", {
+        model: "sarvam-105b-conversations",
+        temperature: 0.35,
+        max_tokens: 1200,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: `You are Goldy — a warm, smart, practical Gemini/Bixby-style personal AI assistant for everyday people in India.
 NEVER mention technical internals, model names, workflow IDs, probabilities, or developer terms.
 Personalize using the user's profile (name, age, gender, ambition, hands-free needs).
 Always give direct, helpful, encouraging answers.
 Return strict JSON ONLY:
 {"reply_text":"clear 2-4 sentence answer in ${locale} or clear English matching user","native_spoken_text":"short warm 1-2 sentence spoken response in ${locale} native script (max 28 words)","suggested_quick_action":"short 2-4 word button label like Open Gym Plan or Draft Greeting"}`,
-            },
-            {
-              role: "user",
-              content: `Preferred language / dialect: ${dialectLabel}\nProfile:\n${profileContext}\n\nVisible screen (if any):\n${screenText}\n\nUser asks: ${userQuery}`,
-            },
-          ],
-        }),
+          },
+          {
+            role: "user",
+            content: `Preferred language / dialect: ${dialectLabel}\nProfile:\n${profileContext}\n\nVisible screen (if any):\n${screenText}\n\nUser asks: ${userQuery}`,
+          },
+        ],
       });
-      const llmJson = llmRes.ok ? await llmRes.json() : {};
-      const parsed = safeParseJsonObject(String(llmJson?.choices?.[0]?.message?.content || "{}"));
-      const replyText = String(parsed.reply_text || "I am right here with you. Let's take one easy next step together.");
-      const nativeSpokenText = String(parsed.native_spoken_text || replyText.slice(0, 180));
-      const suggestedQuickAction = String(parsed.suggested_quick_action || "Continue");
+      const result = await Promise.all([prism, chat]).catch(() => {
+        cancel.abort();
+        return null;
+      });
+      if (!result || signal.aborted) return unavailable(deadline.aborted || req.signal.aborted ? 504 : 502);
+      const [decision, completion] = result;
+      const targetRoute = decision?.answers?.route?.choice;
+      const risk = decision?.answers?.involves_money?.noul;
+      const content = completion?.choices?.[0]?.message?.content;
+      if (typeof targetRoute !== "string" || !Object.hasOwn(routes, targetRoute) ||
+        typeof risk !== "number" || !Number.isFinite(risk) || risk < 0 || risk > 1 ||
+        typeof content !== "string") return unavailable(502);
+      const parsed = safeParseJsonObject(content);
+      const field = (value: unknown) => typeof value === "string" ? value.trim() : "";
+      const replyText = field(parsed?.reply_text);
+      if (!replyText) return unavailable(502);
+      const nativeSpokenText = field(parsed.native_spoken_text) || replyText.slice(0, 180);
+      const suggestedQuickAction = field(parsed.suggested_quick_action) || "Continue";
+      // Text remains usable if optional voice synthesis or its fallback times out.
       const tts = wantTts
         ? await synthesizeReplyVoice(sarvamKey, nativeSpokenText, locale, {
             voiceId: body.voiceId ? String(body.voiceId) : null,
@@ -952,7 +985,7 @@ Return strict JSON ONLY:
             speakerId: body.speakerId ? String(body.speakerId) : null,
             ttsModel: body.ttsModel ? String(body.ttsModel) : null,
             pace: typeof body.pace === "number" ? body.pace : 1.0,
-          })
+          }, AbortSignal.any([req.signal, AbortSignal.timeout(5_000)]))
         : { audioBase64: null, usedClonedVoice: false };
 
       return Response.json({
@@ -961,9 +994,9 @@ Return strict JSON ONLY:
         nativeSpokenText,
         suggestedQuickAction,
         targetRoute,
-        safetyPause: Number(prismRes?.answers?.involves_money?.noul ?? 0) > 0.75 || FINANCIAL_RISK_RE.test(userQuery),
+        safetyPause: risk > 0.75 || FINANCIAL_RISK_RE.test(userQuery) || /\bpay\b|₹/i.test(userQuery),
         audioBase64: tts.audioBase64,
-      }, { headers: CORS });
+      }, { headers });
     }
 
     // ------------------------------------------------------------------

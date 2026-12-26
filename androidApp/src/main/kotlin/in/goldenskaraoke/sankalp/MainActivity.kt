@@ -6,13 +6,11 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.content.pm.PackageManager
 import android.provider.Settings
-import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -31,11 +29,9 @@ import `in`.goldenskaraoke.sankalp.platform.AndroidNativeHost
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import `in`.goldenskaraoke.sankalp.ui.GoldenSankalpApp
 import kotlinx.coroutines.launch
-import java.io.ByteArrayOutputStream
 
 class MainActivity : ComponentActivity(), AndroidNativeHost {
 
-    private var pendingCameraCallback: ((String?) -> Unit)? = null
     private lateinit var bridge: PlatformBridge
     private var fallbackVoiceEngine: GoldyTouchlessVoiceEngine? = null
     private val themePrefListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
@@ -63,32 +59,11 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        if (grants[Manifest.permission.CAMERA] == true) {
-            pendingVision?.let { (query, locale) -> launchTouchlessCameraVision(query, locale) }
-        }
-        pendingVision = null
-    }
-    private var pendingVision: Pair<String, String>? = null
+    ) { }
 
     private val roleLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { /* Role result inspected dynamically via RoleManager */ }
-
-    private val cameraLauncher = registerForActivityResult(
-        ActivityResultContracts.TakePicturePreview()
-    ) { bitmap: Bitmap? ->
-        val cb = pendingCameraCallback
-        pendingCameraCallback = null
-        if (bitmap == null) {
-            cb?.invoke(null)
-            return@registerForActivityResult
-        }
-        val stream = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 78, stream)
-        val b64 = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
-        cb?.invoke("data:image/jpeg;base64,$b64")
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,7 +107,7 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     private fun readSavedVoiceLocale(): Pair<String, Boolean> {
         val prefs = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
         val loc = prefs.getString("active_voice_locale", "en-IN").orEmpty().ifBlank { "en-IN" }
-        val strict = prefs.getString("voice_strict_lang", "true") != "false"
+        val strict = prefs.getString("voice_strict_lang", "false") == "true"
         return loc to strict
     }
 
@@ -278,11 +253,9 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     }
 
     override fun launchCameraCapture(onResult: (String?) -> Unit) {
-        pendingCameraCallback = onResult
-        runCatching { cameraLauncher.launch(null) }.onFailure {
-            pendingCameraCallback = null
-            onResult(null)
-        }
+        // Legacy callers may open the camera but never receive a thumbnail for automatic upload.
+        SystemCamera.open(this)
+        onResult(null)
     }
 
     override fun isCallScreeningEnabled(): Boolean {
@@ -432,8 +405,7 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
             }
             is PhoneVoiceController.CommandOutcome.NeedsKindleExplain -> "__KINDLE__"
             is PhoneVoiceController.CommandOutcome.NeedsCameraVision -> {
-                launchTouchlessCameraVision(out.question, locale)
-                "Opening hands-free camera..."
+                UniversalCameraHudController.ask(this, out.question, locale)
             }
             is PhoneVoiceController.CommandOutcome.HandledLocally -> {
                 AndroidAudioCoordinator.lastActionSummary = out.message.substringAfter("|")
@@ -487,13 +459,12 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     }
 
     override fun launchTouchlessCameraVision(spokenQuestion: String, locale: String) {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            pendingVision = spokenQuestion to locale
-            requestFeaturePermission("camera")
+        if (spokenQuestion.isEmpty()) {
+            if (!SystemCamera.open(this)) android.widget.Toast.makeText(this, "Camera unavailable", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         val camIntent = Intent(this, TouchlessCameraVisionActivity::class.java).apply {
-            putExtra(TouchlessCameraVisionActivity.EXTRA_QUESTION, spokenQuestion)
+            putExtra(TouchlessCameraVisionActivity.EXTRA_QUESTION, if (spokenQuestion == "__LIVE_VIEW__") "" else spokenQuestion)
             putExtra(TouchlessCameraVisionActivity.EXTRA_LOCALE, locale)
         }
         runCatching { startActivity(camIntent) }

@@ -5,11 +5,6 @@ import android.util.Base64
 import `in`.goldenskaraoke.sankalp.brain.HandsFreePolicy
 import java.io.File
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.ln
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * On-device acoustic filter for background speech. Matching runs before network transcription.
@@ -88,6 +83,9 @@ object VoiceIdentityVerifier {
         val vec = extractVoiceprint(pcm, minFrames = 32) ?: return null
         val serialized = vec.joinToString(",") { "%.5f".format(Locale.ROOT, it) }
         if (accountSlot(context) != slot) return null
+        val owner = ReminderReceiver.currentOwner(context) ?: return null
+        context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE).edit()
+            .remove("wake_template_v1_" + owner).apply()
         if (keepReference) saveReferenceWavBase64(context, slot, Base64.encodeToString(wavBytes, Base64.NO_WRAP))
         // Enrollment opts in to owner matching. Starting the listener is a separate choice.
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
@@ -100,11 +98,13 @@ object VoiceIdentityVerifier {
     fun verifyIsOwner(context: Context, wavBytes: ByteArray): Pair<Boolean, Float> {
         val slot = accountSlot(context) ?: return false to 0f
         if (!isOwnerLockEnabled(context)) return false to 0f
-        val stored = loadStoredPrint(context) ?: return false to 0f
+        val reference = getOwnerPrintJson(context)
+        val stored = HandsFreePolicy.decodePrint(reference) ?: return false to 0f
         val pcm = wavToPcm16(wavBytes) ?: return false to 0f
         val probe = extractVoiceprint(pcm) ?: return false to 0f
         val sim = HandsFreePolicy.similarity(stored, probe)
-        return (slot == accountSlot(context) && isOwnerLockEnabled(context) && sim >= HandsFreePolicy.MIN_SIMILARITY) to sim
+        return (slot == accountSlot(context) && isOwnerLockEnabled(context) &&
+            reference == getOwnerPrintJson(context) && sim >= HandsFreePolicy.MIN_SIMILARITY) to sim
     }
 
     private fun loadStoredPrint(context: Context): FloatArray? {
@@ -122,104 +122,10 @@ object VoiceIdentityVerifier {
         ) return null
         val count = (wav.size - header) / 2
         if (count < 1600) return null
-        val out = ShortArray(count)
-        for (i in 0 until count) {
-            val lo = wav[header + i * 2].toInt() and 0xFF
-            val hi = wav[header + i * 2 + 1].toInt()
-            out[i] = ((hi shl 8) or lo).toShort()
-        }
-        return out
+        fmt.position(header)
+        return ShortArray(count).also { fmt.asShortBuffer().get(it) }
     }
 
-    fun extractVoiceprint(pcm: ShortArray, minFrames: Int = 5): FloatArray? {
-        if (pcm.size < 1600) return null
-        val frameSize = 512
-        val hop = 512
-        val binCount = 15
-        val bandEnergy = DoubleArray(binCount)
-        val f0Values = mutableListOf<Double>()
-        var zcrSum = 0.0
-        var centroidSum = 0.0
-        var frames = 0
-
-        var start = 0
-        while (start + frameSize <= pcm.size && frames < 160) {
-            var energy = 0.0
-            var zcr = 0
-            for (i in 0 until frameSize) {
-                val s = pcm[start + i].toDouble() / 32768.0
-                energy += s * s
-                if (i > 0) {
-                    val prev = pcm[start + i - 1]
-                    if ((pcm[start + i] >= 0) != (prev >= 0)) zcr++
-                }
-            }
-            val rms = sqrt(energy / frameSize)
-            if (rms > 0.015) {
-                zcrSum += zcr.toDouble() / frameSize
-                // Estimate F0 pitch (75 Hz - 380 Hz -> lag 42..213 at 16kHz)
-                var bestLag = 0
-                var bestCorr = 0.0
-                for (lag in 42..213) {
-                    var c = 0.0
-                    var i = 0
-                    while (i + lag < frameSize) {
-                        c += (pcm[start + i].toDouble() * pcm[start + i + lag].toDouble())
-                        i += 2
-                    }
-                    if (c > bestCorr) { bestCorr = c; bestLag = lag }
-                }
-                if (bestLag > 0) f0Values.add(SAMPLE_RATE.toDouble() / bestLag)
-
-                // Coarse 15-band DFT energy across 120Hz..4200Hz
-                var num = 0.0
-                var den = 1e-9
-                for (b in 0 until binCount) {
-                    val freq = 140.0 + b * 270.0
-                    val omega = 2.0 * PI * freq / SAMPLE_RATE
-                    var re = 0.0
-                    var im = 0.0
-                    var n = 0
-                    while (n < frameSize) {
-                        val s = pcm[start + n].toDouble() / 32768.0
-                        val w = 0.5 - 0.5 * cos(2.0 * PI * n / frameSize)
-                        re += s * w * cos(omega * n)
-                        im -= s * w * sin(omega * n)
-                        n += 2
-                    }
-                    val mag = sqrt(re * re + im * im)
-                    bandEnergy[b] += ln(1.0 + mag)
-                    num += freq * mag
-                    den += mag
-                }
-                centroidSum += num / den
-                frames++
-            }
-            start += hop
-        }
-
-        if (frames < minFrames || f0Values.size < minFrames) return null
-        val f0Mean = if (f0Values.isNotEmpty()) f0Values.average() else 140.0
-        val f0Std = if (f0Values.size > 1) sqrt(f0Values.sumOf { (it - f0Mean) * (it - f0Mean) } / f0Values.size) else 0.0
-        val lowE = (0..4).sumOf { bandEnergy[it] } + 1e-6
-        val highE = (10..14).sumOf { bandEnergy[it] } + 1e-6
-
-        val vec = FloatArray(20)
-        vec[0] = (f0Mean / 300.0).toFloat()
-        vec[1] = (f0Std / 120.0).toFloat()
-        vec[2] = ((zcrSum / frames) * 4.0).toFloat()
-        vec[3] = ((centroidSum / frames) / 4000.0).toFloat()
-        vec[4] = (highE / lowE).coerceIn(0.0, 4.0).toFloat()
-        val meanBand = (0 until binCount).sumOf { bandEnergy[it] / frames } / binCount
-        var bandNorm = 1e-6
-        for (b in 0 until binCount) {
-            val c = (bandEnergy[b] / frames) - meanBand
-            bandNorm += c * c
-        }
-        val bn = sqrt(bandNorm)
-        for (b in 0 until binCount) {
-            vec[5 + b] = (((bandEnergy[b] / frames) - meanBand) / bn).toFloat()
-        }
-        return vec.takeIf(HandsFreePolicy::valid)
-    }
+    fun extractVoiceprint(pcm: ShortArray, minFrames: Int = 5): FloatArray? =
+        HandsFreePolicy.extractVoiceprint(pcm, minFrames)
 }

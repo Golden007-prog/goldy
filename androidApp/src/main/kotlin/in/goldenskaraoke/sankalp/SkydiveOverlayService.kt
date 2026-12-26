@@ -78,7 +78,6 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import `in`.goldenskaraoke.sankalp.engine.FrameDeltaGate
-import `in`.goldenskaraoke.sankalp.model.ExclusiveCameraMode
 import `in`.goldenskaraoke.sankalp.model.InkOverlayOp
 import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
@@ -103,7 +102,7 @@ import kotlin.math.sin
  * Window 2 (Compact bottom micro-handle -> gliding 26dp-radius smoked-glass GoldyAmbientCapsule):
  *   - Dormant: Tiny 64dp x 10dp smoked-glass wake handle at bottom center (tap = wake, double-tap = 0ms emergency stop).
  *   - Active: Spring slide-up smoked-glass capsule with live waveform bars & 6-second auto-fade back into the 2.5dp edge bar.
- *   - Camera mode: Top-bezel 8-mode AR lens bar clearing bottom 164dp shutter zone.
+ *   - Camera mode: Keep the shutter area clear. Use the same capsule for camera questions.
  *
  * Android 14/15 Safety: Started strictly with FOREGROUND_SERVICE_TYPE_SPECIAL_USE (never mediaProjection without prior consent).
  */
@@ -147,7 +146,6 @@ class SkydiveOverlayService : Service() {
     private var capsuleMode by mutableStateOf("idle") // idle | listening | ripple | payment_guard | call_relay | reader
     private var locale by mutableStateOf("hi-IN")
     private var isCameraBarMode by mutableStateOf(false)
-    private var activeCameraMode by mutableStateOf(ExclusiveCameraMode.LIVE_SIGN_MENU_AR)
     private var targetNormX by mutableStateOf(0.5f)
     private var targetNormY by mutableStateOf(0.45f)
     private var isBusy by mutableStateOf(false)
@@ -234,7 +232,7 @@ class SkydiveOverlayService : Service() {
         GoldyClonedCallAutopilot.loadConfig(this)
         val v3Prefs = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
         val savedLocale = v3Prefs.getString("active_voice_locale", locale).orEmpty().ifBlank { locale }
-        val strictLang = v3Prefs.getString("voice_strict_lang", "true") != "false"
+        val strictLang = v3Prefs.getString("voice_strict_lang", "false") == "true"
         locale = savedLocale
         val shouldListen = ReminderReceiver.currentOwner(this) != null && getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
             .getBoolean("always_listen_v43", false)
@@ -386,7 +384,7 @@ class SkydiveOverlayService : Service() {
         }
         runCatching { wm.addView(edgeCanvasView, edgeParams) }
 
-        // Window 2: Minimal wake micro-handle <-> gliding 26dp smoked-glass capsule <-> top 8-mode camera bar
+        // Window 2: Minimal wake micro-handle <-> gliding 26dp smoked-glass capsule <-> camera hint
         val cParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -414,41 +412,7 @@ class SkydiveOverlayService : Service() {
                     animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
                     label = "phase"
                 )
-                if (isCameraBarMode) {
-                    Surface(
-                        color = palette.surface,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, palette.border),
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ExclusiveCameraMode.entries.forEach { m ->
-                                Surface(
-                                    onClick = {
-                                        activeCameraMode = m
-                                        showAmbientCapsule("Camera AR · ${m.shortLabel}", m.description, "reader", 0.5f, 0.4f)
-                                    },
-                                    color = if (m == activeCameraMode) palette.ink else palette.surface,
-                                    shape = RoundedCornerShape(999.dp)
-                                ) {
-                                    Text(
-                                        m.shortLabel,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                        fontSize = 11.sp,
-                                        color = if (m == activeCameraMode) palette.onInk else palette.text,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
+                androidx.compose.runtime.key(isCameraBarMode) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         // Priority Floating Cloned-Voice Call Takeover Card (SIM & WhatsApp)
                         AnimatedVisibility(
@@ -755,6 +719,7 @@ class SkydiveOverlayService : Service() {
 
     private fun handleVoiceEmergencyStop(turnOffAlwaysListen: Boolean = true) {
         serviceScope.launch {
+            UniversalCameraHudController.cancel()
             autoFadeJob?.cancel()
             activeInkOps.clear()
             callTakeoverVisible = false
@@ -831,12 +796,11 @@ class SkydiveOverlayService : Service() {
                 }
             }
             is PhoneVoiceController.CommandOutcome.NeedsCameraVision -> {
-                val camIntent = Intent(this, TouchlessCameraVisionActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    putExtra(TouchlessCameraVisionActivity.EXTRA_QUESTION, out.question)
-                    putExtra(TouchlessCameraVisionActivity.EXTRA_LOCALE, locale)
+                val feedback = UniversalCameraHudController.ask(this, out.question, locale)
+                if (feedback.isNotBlank()) {
+                    showAmbientCapsule("Camera", feedback, "reader")
+                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal(feedback)
                 }
-                runCatching { startActivity(camIntent) }
             }
             is PhoneVoiceController.CommandOutcome.NeedsKindleExplain -> {
                 val pageText = SankalpAccessibilityService.instance?.dumpActiveScreenSummary().orEmpty()
@@ -929,7 +893,7 @@ class SkydiveOverlayService : Service() {
         if (pause) voiceEngine?.pauseTemporarily() else voiceEngine?.resumeIfActive()
     }
 
-    fun setAlwaysListeningEnabled(enabled: Boolean, newLocale: String, strict: Boolean = true) {
+    fun setAlwaysListeningEnabled(enabled: Boolean, newLocale: String, strict: Boolean = false) {
         locale = newLocale.ifBlank { locale }
         getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
             .putBoolean("always_listen_v43", enabled)
@@ -950,11 +914,13 @@ class SkydiveOverlayService : Service() {
         voiceEngine?.updateLocale(locale, strict)
     }
 
+    fun armWakeFollowUp(): Boolean = voiceEngine?.armWakeFollowUp() == true
+
     fun armDictationWindow(durationMs: Long = 15_000L) {
         voiceEngine?.armDictationWindow(durationMs)
     }
 
-    fun ensureListeningIfArmed(newLocale: String, strict: Boolean = true) {
+    fun ensureListeningIfArmed(newLocale: String, strict: Boolean = false) {
         locale = newLocale.ifBlank { locale }
         val shouldListen = ReminderReceiver.currentOwner(this) != null && getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
             .getBoolean("always_listen_v43", false)
@@ -976,10 +942,9 @@ class SkydiveOverlayService : Service() {
         stopSelf()
     }
 
-    fun setCameraHudMode(active: Boolean, mode: ExclusiveCameraMode) {
+    fun setCameraHudMode(active: Boolean) {
         serviceScope.launch {
             isCameraBarMode = active
-            activeCameraMode = mode
             capsuleParams?.let { lp ->
                 lp.gravity = if (active) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                 lp.y = if (active) 110 else 14
@@ -1011,6 +976,7 @@ class SkydiveOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        UniversalCameraHudController.cancel()
         VoiceLevel.capsule.value = null
         themePrefs.unregisterOnSharedPreferenceChangeListener(themeListener)
         GoldyClonedCallAutopilot.stop(this)

@@ -1,7 +1,9 @@
 package `in`.goldenskaraoke.sankalp
 
 import `in`.goldenskaraoke.sankalp.brain.VoiceLevel
+import `in`.goldenskaraoke.sankalp.brain.WakeTemplate
 import `in`.goldenskaraoke.sankalp.brain.CommandSafety
+import `in`.goldenskaraoke.sankalp.brain.VoiceFrameBuffer
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
@@ -27,11 +29,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -49,9 +48,9 @@ class GoldyTouchlessVoiceEngine(
         private const val SAMPLE_RATE = 16000
         private const val FRAME_SAMPLES = 1600 // 100 ms per frame
         private const val PRE_ROLL_FRAMES = 6  // 600 ms pre-roll
-        private const val MAX_UTTERANCE_FRAMES = 70 // 7.0 s max utterance
+        private const val MAX_UTTERANCE_FRAMES = 130 // 13 s including pre-roll and natural pauses
         private const val MIN_VOICED_FRAMES = 2     // 200 ms min speech for crisp "Hey Goldy"
-        private const val TRAILING_SILENCE_FRAMES = 6 // 600 ms silence ends utterance
+
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -73,7 +72,9 @@ class GoldyTouchlessVoiceEngine(
     @Volatile private var followUpWindowUntilMs = 0L
     @Volatile private var dictationWindowUntilMs = 0L
     @Volatile private var localeTag = "en-IN"
-    @Volatile private var strictLanguage = true
+    @Volatile private var strictLanguage = false
+    @Volatile private var lastSpeechAt = 0L
+    private val prefs = context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
 
     private var workerThread: Thread? = null
     private var activeRecorder: AudioRecord? = null
@@ -84,6 +85,14 @@ class GoldyTouchlessVoiceEngine(
         localeTag = newLocale.ifBlank { "en-IN" }
         strictLanguage = strict
         Log.i(TAG, "Updated STT locale=$localeTag strict=$strictLanguage")
+    }
+
+    fun armWakeFollowUp(): Boolean {
+        if (!desiredActive || pausedTemporarily || !armed() || GoldyClonedCallAutopilot.activeSession() != null) return false
+        dictationWindowUntilMs = 0L
+        followUpWindowUntilMs = SystemClock.elapsedRealtime() +
+            if (prefs.getString("voice_long_pauses", "false") == "true") 15_000L else 10_000L
+        return true
     }
 
     fun armDictationWindow(durationMs: Long = 15_000L) {
@@ -232,14 +241,14 @@ class GoldyTouchlessVoiceEngine(
         }.getOrNull()
         runCatching { echo?.setEnabled(true) }
 
-        val frame = ShortArray(FRAME_SAMPLES)
-        val preRoll = ArrayDeque<ShortArray>(PRE_ROLL_FRAMES + 1)
-        val uttFrames = mutableListOf<ShortArray>()
+        val buffer = VoiceFrameBuffer(FRAME_SAMPLES, MAX_UTTERANCE_FRAMES)
         var noiseFloor = 120.0
         var inSpeech = false
         var consecutiveSpeech = 0
         var trailingSilence = 0
         var voicedFrames = 0
+        var silenceLimit = 6
+        var startedAt = 0L
 
         var stopOnly = false
         var callSession: Long? = null
@@ -249,6 +258,7 @@ class GoldyTouchlessVoiceEngine(
             AndroidAudioCoordinator.isBackgroundVadRunning = true
             Log.i(TAG, "Opened steady AudioRecord stream.")
             while (loopRunning && desiredActive && !pausedTemporarily) {
+                val frame = buffer.writeFrame
                 val read = runCatching { rec.read(frame, 0, FRAME_SAMPLES) }.getOrDefault(-1)
                 if (read <= 0) {
                     if (read < 0) break
@@ -268,43 +278,43 @@ class GoldyTouchlessVoiceEngine(
                     consecutiveSpeech = 0
                     trailingSilence = 0
                     voicedFrames = 0
-                    uttFrames.clear()
-                    preRoll.clear()
+                    buffer.clear()
                     continue
                 }
 
-                if (playing && !inSpeech) preRoll.clear()
+                if (playing && !inSpeech) buffer.clear()
                 if (inSpeech && playing) stopOnly = true
                 val rms = computeRms(frame, read)
                 VoiceLevel.sample(rms)
-                val threshold = max(noiseFloor * 1.85, 190.0)
+                val threshold = HandsFreePolicy.voiceThreshold(noiseFloor, inSpeech)
                 val isVoice = rms > threshold
 
                 if (!inSpeech) {
                     if (!isVoice) {
                         noiseFloor = ((noiseFloor * 0.94) + (rms * 0.06)).coerceIn(65.0, 480.0)
                     }
-                    val copy = frame.copyOf(read)
-                    preRoll.addLast(copy)
-                    while (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
+                    buffer.commit(read, PRE_ROLL_FRAMES)
 
                     if (isVoice) {
+                        if (consecutiveSpeech == 0) lastSpeechAt = SystemClock.elapsedRealtime()
                         consecutiveSpeech++
                         if (consecutiveSpeech >= 2 || rms > threshold * 1.4) {
                             inSpeech = true
+                            startedAt = lastSpeechAt
+                            silenceLimit = HandsFreePolicy.endSilenceFrames(
+                                prefs.getString("voice_long_pauses", "false") == "true",
+                                startedAt < followUpWindowUntilMs
+                            )
                             stopOnly = playing
                             callSession = GoldyClonedCallAutopilot.activeSession()
                             trailingSilence = 0
                             voicedFrames = consecutiveSpeech
-                            uttFrames.clear()
-                            uttFrames.addAll(preRoll)
-                            preRoll.clear()
                         }
                     } else {
                         consecutiveSpeech = 0
                     }
                 } else {
-                    uttFrames.add(frame.copyOf(read))
+                    buffer.commit(read, MAX_UTTERANCE_FRAMES)
                     if (isVoice) {
                         voicedFrames++
                         trailingSilence = 0
@@ -312,21 +322,21 @@ class GoldyTouchlessVoiceEngine(
                         trailingSilence++
                     }
 
-                    val finished = trailingSilence >= TRAILING_SILENCE_FRAMES || uttFrames.size >= MAX_UTTERANCE_FRAMES
+                    val finished = trailingSilence >= silenceLimit || buffer.size >= MAX_UTTERANCE_FRAMES
                     if (finished) {
-                        val captured = uttFrames.toList()
                         val hadEnoughSpeech = voicedFrames >= MIN_VOICED_FRAMES
                         inSpeech = false
                         consecutiveSpeech = 0
                         trailingSilence = 0
                         voicedFrames = 0
-                        uttFrames.clear()
 
                         if (hadEnoughSpeech) {
                             val owner = activeOwner ?: break
                             val epoch = generation
-                            dispatchUtterance(Capture(framesToWav(captured), owner, epoch, SystemClock.elapsedRealtime(), stopOnly, callSession))
+                            val wav = AndroidAudioCoordinator.wrapPcmAsWav(buffer.pcm16(), SAMPLE_RATE, 1, 16)
+                            dispatchUtterance(Capture(wav, owner, epoch, startedAt, stopOnly, callSession))
                         }
+                        buffer.clear()
                         stopOnly = false
                     }
                 }
@@ -365,19 +375,6 @@ class GoldyTouchlessVoiceEngine(
         return sqrt(sum / count.coerceAtLeast(1))
     }
 
-    private fun framesToWav(frames: List<ShortArray>): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buf = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
-        for (f in frames) {
-            for (s in f) {
-                buf.clear()
-                buf.putShort(s)
-                out.write(buf.array())
-            }
-        }
-        return AndroidAudioCoordinator.wrapPcmAsWav(out.toByteArray(), SAMPLE_RATE, 1, 16)
-    }
-
     private fun current(clip: Capture): Boolean =
         desiredActive && !pausedTemporarily && clip.generation == generation && activeOwner == clip.owner &&
             clip.owner == ReminderReceiver.currentOwner(context) && armed()
@@ -412,7 +409,12 @@ class GoldyTouchlessVoiceEngine(
         if (!current(clip)) return
         val reference = VoiceIdentityVerifier.getOwnerPrintJson(context)
         if (!VoiceIdentityVerifier.verifyIsOwner(context, clip.wav).first || !current(clip)) return
-        val transcript = callSaarasTranscribe(clip, localeTag, strictLanguage)
+        // An optional local template can acknowledge a *bare* wake phrase only. Every
+        // command still needs an owner check, a transcript and the normal safety router.
+        val template = if (!clip.stopOnly && clip.callSession == null && clip.capturedAt >= dictationWindowUntilMs &&
+            clip.wav.size <= 128_044) prefs.getString("wake_template_v1_" + clip.owner, null) else null
+        val localWake = template?.takeIf { it.isNotBlank() }?.let { WakeTemplate.parse(it)?.matches(clip.wav) } == true
+        val transcript = if (localWake) "Hey Goldy" else callSaarasTranscribe(clip, localeTag, strictLanguage)
         if (transcript.isBlank() || !current(clip)) return
         mainHandler.post {
             if (!current(clip) || reference != VoiceIdentityVerifier.getOwnerPrintJson(context)) return@post
@@ -422,6 +424,8 @@ class GoldyTouchlessVoiceEngine(
                 followUp = clip.capturedAt < followUpWindowUntilMs,
                 callActive = clip.callSession != null
             )
+            if (localWake && (route != HandsFreePolicy.Route.WAKE ||
+                    template != prefs.getString("wake_template_v1_" + clip.owner, null))) return@post
             if (route == HandsFreePolicy.Route.IGNORE) return@post
             if (route == HandsFreePolicy.Route.STOP) {
                 context.getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE).edit()
@@ -448,8 +452,11 @@ class GoldyTouchlessVoiceEngine(
                     onDictationText?.invoke(transcript)
                 }
                 HandsFreePolicy.Route.WAKE -> {
-                    AndroidAudioCoordinator.playWakeAckTone()
-                    followUpWindowUntilMs = now + 10_000L
+                    // A late chime would erase a follow-up already arriving in the recorder.
+                    if (HandsFreePolicy.canChime(clip.capturedAt, lastSpeechAt, AndroidAudioCoordinator.isPlayingAudio)) {
+                        AndroidAudioCoordinator.playWakeAckTone()
+                    }
+                    if (!armWakeFollowUp()) return@post
                     AndroidAudioCoordinator.lastActionSummary = "Listening for your command…"
                     onWakeListening?.invoke()
                 }
@@ -472,6 +479,7 @@ class GoldyTouchlessVoiceEngine(
         return runCatching {
             val conn = (URL("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
+                instanceFollowRedirects = false
                 connectTimeout = 8_000
                 readTimeout = 18_000
                 doOutput = true
@@ -483,11 +491,12 @@ class GoldyTouchlessVoiceEngine(
                 put("audioBase64", Base64.encodeToString(clip.wav, Base64.NO_WRAP))
                 put("locale", locale)
                 put("strictLanguage", strict)
-            }.toString()
+            }.toString().toByteArray()
+            conn.setFixedLengthStreamingMode(payload.size)
             inFlight = conn
             val raw = try {
                 if (!current(clip)) return ""
-                conn.outputStream.use { it.write(payload.toByteArray()) }
+                conn.outputStream.use { it.write(payload) }
                 conn.inputStream.bufferedReader().use { it.readText() }
             } finally {
                 inFlight = null

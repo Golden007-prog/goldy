@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Goldy</string>
-    <string name="accessibility_description">Goldy lets you control your phone hands-free with your voice, explain sentences in Kindle and browsers, detect incoming WhatsApp or SIM calls for cloned-voice pickup, and pause safely before payments or OTPs.</string>
+    <string name="accessibility_description">Goldy can read and control your screen for voice commands. With camera questions enabled, asking what you see shares the centre of the Samsung Camera preview with Sarvam. No photo is saved. Keep private details outside the view.</string>
 </resources>

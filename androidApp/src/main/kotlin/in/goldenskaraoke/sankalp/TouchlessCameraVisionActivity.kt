@@ -1,33 +1,18 @@
 package `in`.goldenskaraoke.sankalp
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
-import android.util.Base64
-import android.util.Size
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.camera.core.Camera
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
-import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
-import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,13 +22,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -51,607 +38,362 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
-import `in`.goldenskaraoke.sankalp.brain.CommandSafety
-import `in`.goldenskaraoke.sankalp.network.SankalpConfig
+import `in`.goldenskaraoke.sankalp.brain.VoiceLevel
 import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
+import `in`.goldenskaraoke.sankalp.ui.GoldyDarkMonochromePalette
+import `in`.goldenskaraoke.sankalp.ui.GoldyLightMonochromePalette
+import `in`.goldenskaraoke.sankalp.ui.GoldyMonochromePalette
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.lang.ref.WeakReference
 
-/** Product questions can auto-scan. Book pages always require a separate, explicit review. */
+/** Optional in-app viewfinder. There is no shutter, gallery access, file or continuous upload. */
 class TouchlessCameraVisionActivity : ComponentActivity() {
-
     companion object {
         const val EXTRA_QUESTION = "spoken_question"
         const val EXTRA_LOCALE = "locale"
         const val BOOK_PAGE = "__BOOK_PAGE__"
+
+        @Volatile private var visible: WeakReference<TouchlessCameraVisionActivity>? = null
+
+        fun askIfVisible(question: String): Boolean {
+            val screen = visible?.get() ?: return false
+            screen.runOnUiThread {
+                if (visible?.get() === screen && !screen.isFinishing) screen.onQuestion(question)
+            }
+            return true
+        }
     }
 
-    private var imageCapture: ImageCapture? = null
-    private var statusText by mutableStateOf("")
-    private var explanationText by mutableStateOf("")
-    private var isScanning by mutableStateOf(false)
-    private var bookMode by mutableStateOf(false)
-    private var pendingPage by mutableStateOf<ReviewedPage?>(null)
-    private var pageReader: BookPageReader? = null
-    private var pageJob: Job? = null
-    private var ready by mutableStateOf(false)
-    private var autoPending by mutableStateOf(false)
-    private var retry by mutableStateOf(false)
-    private var bindingAttempt by mutableStateOf(0)
-    private var darkFrame by mutableStateOf(false)
-    private var torch by mutableStateOf(false)
-    private var camera: Camera? = null
-    private var previewView: PreviewView? = null
-    private var captureGeneration = 0
     private val bridge = PlatformBridge()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val camera = CameraSession(this)
+    private var owner: String? = null
+    private var reader: BookPageReader? = null
+    private var job: Job? = null
+    private var locale = "en-IN"
+    private var question by mutableStateOf("What do you see?")
+    private var message by mutableStateOf("")
+    private var foreground by mutableStateOf(false)
+    private var permitted by mutableStateOf(false)
+    private var blocked by mutableStateOf(false)
+    private var failed by mutableStateOf(false)
+    private var streaming by mutableStateOf(false)
+    private var generation by mutableStateOf(0)
+    private var busy by mutableStateOf(false)
+    private var book by mutableStateOf(false)
+    private var english by mutableStateOf(true)
+    private var pageReviewed by mutableStateOf(false)
+    private var voiceAllowed by mutableStateOf(false)
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permitted = granted
+        if (!granted) message = "Allow camera access to use live view."
+    }
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AndroidAudioCoordinator.initContext(applicationContext)
-        lifecycleScope.launch {
-            `in`.goldenskaraoke.sankalp.brain.VoiceLevel.stops.collect {
-                autoPending = false
-                discardPage()
-                bridge.stopAudio()
-                finish()
-            }
-        }
-        val original = intent.getStringExtra(EXTRA_QUESTION).orEmpty()
-        bookMode = original == BOOK_PAGE ||
-            Regex("""(?i)\b(?:book|page|document|chapter|textbook|handwriting)\b""").containsMatchIn(original)
-        val spokenQuestion = if (bookMode || original.isBlank()) "What is this product and how do I use it?" else original
-        val locale = intent.getStringExtra(EXTRA_LOCALE).orEmpty().ifBlank { "en-IN" }
-
-        val privateQuestion = CommandSafety.isSensitiveLabel(original) || CommandSafety.redactOtp(original).second ||
-            Regex("""(?i)\b(?:a+dha+r|passport|identity|id|pan card|voter card|licen[cs]e|banking|statement|atm|ssn|invoice|receipt|cheque)\b""")
-                .containsMatchIn(original)
-        autoPending = savedInstanceState == null && !bookMode && original.isNotBlank() && !privateQuestion
-        val palette = if (bridge.getLocalPref("ui_monochrome_light") == "true")
-            `in`.goldenskaraoke.sankalp.ui.GoldyLightMonochromePalette
-        else `in`.goldenskaraoke.sankalp.ui.GoldyDarkMonochromePalette
-        setContent {
-            BackHandler(enabled = pendingPage != null) { discardPage() }
-            LaunchedEffect(bindingAttempt, ready, autoPending) {
-                if (!ready) {
-                    delay(5000)
-                    if (!ready) retry = true
-                    return@LaunchedEffect
-                }
-                delay(1250)
-                // A streaming surface can precede the first exposed frame on slower cameras.
-                for (attempt in 0..3) {
-                    if (!ready || isFinishing || isDestroyed || isScanning || pendingPage != null || explanationText.isNotEmpty()) {
-                        return@LaunchedEffect
-                    }
-                    darkFrame = previewIsDark()
-                    if (!darkFrame || attempt == 3) break
-                    delay(850)
-                }
-                if (autoPending && !bookMode && !privateQuestion && !darkFrame && !isScanning && pendingPage == null) {
-                    autoPending = false
-                    isScanning = true
-                    captureAndExplain(spokenQuestion, locale)
-                }
-                if (darkFrame) autoPending = false
-            }
-
-            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF050505))) {
-                key(bindingAttempt) {
-                val attempt = bindingAttempt
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        PreviewView(ctx).also { previewView ->
-                            this@TouchlessCameraVisionActivity.previewView = previewView
-                            previewView.implementationMode = if (attempt % 2 == 0) PreviewView.ImplementationMode.COMPATIBLE
-                                else PreviewView.ImplementationMode.PERFORMANCE
-                            previewView.previewStreamState.observe(this@TouchlessCameraVisionActivity) { state ->
-                                if (attempt == bindingAttempt) {
-                                    ready = state == PreviewView.StreamState.STREAMING
-                                    if (ready) retry = false
-                                }
-                            }
-                            val providerFuture = ProcessCameraProvider.getInstance(ctx)
-                            providerFuture.addListener({
-                                if (attempt != bindingAttempt || isFinishing || isDestroyed) return@addListener
-                                val provider = runCatching { providerFuture.get() }.getOrElse {
-                                    isScanning = false
-                                    retry = true
-                                    statusText = "Couldn’t start the camera. Close and try again."
-                                    return@addListener
-                                }
-                                val preview = Preview.Builder().build().also {
-                                    it.setSurfaceProvider(previewView.surfaceProvider)
-                                }
-                                val cap = ImageCapture.Builder()
-                                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                                    .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(
-                                        ResolutionStrategy(Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
-                                    ).build())
-                                    .build()
-                                imageCapture = cap
-                                runCatching {
-                                    provider.unbindAll()
-                                    camera = provider.bindToLifecycle(
-                                        this@TouchlessCameraVisionActivity,
-                                        CameraSelector.DEFAULT_BACK_CAMERA,
-                                        preview,
-                                        cap
-                                    )
-                                }.onFailure {
-                                    imageCapture = null
-                                    isScanning = false
-                                    retry = true
-                                    statusText = "Allow camera access, then reopen the camera."
-                                }
-                            }, ContextCompat.getMainExecutor(ctx))
-                        }
-                    }
-                )
-                }
-
-                if (pendingPage == null) {
-                // Precision Monochrome 4-Corner Auto-Snap Viewfinder Reticle
-                Canvas(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(bottom = 120.dp)
-                        .size(230.dp)
-                ) {
-                    // Dual stroke keeps each corner visible on a bright or dark scene.
-                    for (outline in listOf(true, false)) {
-                    val c = if (outline) Color.Black.copy(alpha = 0.65f) else Color.White
-                    val sw = if (outline) 4.dp.toPx() else 2.dp.toPx()
-                    val l = 28.dp.toPx()
-                    // Top-left
-                    drawLine(c, Offset(0f, 0f), Offset(l, 0f), sw, StrokeCap.Round)
-                    drawLine(c, Offset(0f, 0f), Offset(0f, l), sw, StrokeCap.Round)
-                    // Top-right
-                    drawLine(c, Offset(size.width, 0f), Offset(size.width - l, 0f), sw, StrokeCap.Round)
-                    drawLine(c, Offset(size.width, 0f), Offset(size.width, l), sw, StrokeCap.Round)
-                    // Bottom-left
-                    drawLine(c, Offset(0f, size.height), Offset(l, size.height), sw, StrokeCap.Round)
-                    drawLine(c, Offset(0f, size.height), Offset(0f, size.height - l), sw, StrokeCap.Round)
-                    // Bottom-right
-                    drawLine(c, Offset(size.width, size.height), Offset(size.width - l, size.height), sw, StrokeCap.Round)
-                    drawLine(c, Offset(size.width, size.height), Offset(size.width, size.height - l), sw, StrokeCap.Round)
-                    // Center crosshair
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    drawCircle(c.copy(alpha = 0.65f), if (outline) 5.dp.toPx() else 3.dp.toPx(), Offset(cx, cy))
-                    }
-                }
-
-                // Minimal Monochrome Header
-                Surface(
-                    color = palette.surface,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, palette.border),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 14.dp, start = 16.dp, end = 16.dp)
-                ) {
-                    Text(
-                        when {
-                            bookMode -> "Goldy Camera · Book page"
-                            autoPending -> "Goldy Camera · Auto-scan"
-                            else -> "Goldy Camera"
-                        },
-                        color = palette.text,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-                }
-
-                // Bottom Monochrome Explanation Sheet
-                Surface(
-                    color = palette.surface,
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    border = BorderStroke(1.dp, palette.border),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (!isScanning && !privateQuestion && explanationText.isBlank()) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (book in listOf(false, true)) {
-                                    val selected = book == bookMode
-                                    Button(
-                                        onClick = {
-                                            autoPending = false
-                                            bookMode = book
-                                            statusText = ""
-                                        },
-                                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                                        border = BorderStroke(1.dp, if (selected) palette.ink else palette.border),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (selected) palette.ink else palette.surface,
-                                            contentColor = if (selected) palette.onInk else palette.text)
-                                    ) { Text(if (book) "Book page" else "Product") }
-                                }
-                            }
-                        }
-                        Text(
-                            when {
-                                privateQuestion -> "Keep IDs and payment details private. Close the camera."
-                                explanationText.isNotBlank() -> if (bookMode) statusText else "What I see & how to use it"
-                                statusText.isNotBlank() -> statusText
-                                retry -> "The camera hasn’t started. Check camera access or retry."
-                                !ready -> "Starting camera…"
-                                darkFrame -> "If the preview is dark, check the lens or turn on the light."
-                                bookMode -> "Frame one printed book page. Review it before sharing."
-                                autoPending -> "Hold steady. Goldy will send a product photo."
-                                else -> "Frame a label. Scan sends a photo for an explanation."
-                            },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.text
-                        )
-                        if (explanationText.isNotBlank()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 260.dp)
-                                    .verticalScroll(rememberScrollState())
-                            ) {
-                                Text(
-                                    explanationText,
-                                    fontSize = 14.sp,
-                                    lineHeight = 20.sp,
-                                    color = palette.text
-                                )
-                            }
-                        }
-                        if ((darkFrame || torch) && ready && explanationText.isBlank() && !isScanning) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (camera?.cameraInfo?.hasFlashUnit() == true) {
-                                    OutlinedButton(onClick = {
-                                        val light = !torch
-                                        val future = camera?.cameraControl?.enableTorch(light)
-                                        if (future != null) future.addListener({
-                                            runCatching { future.get() }.onSuccess {
-                                                torch = light
-                                                darkFrame = false
-                                            }.onFailure { statusText = "The light is unavailable." }
-                                        }, ContextCompat.getMainExecutor(this@TouchlessCameraVisionActivity))
-                                    }, modifier = Modifier.weight(1f).heightIn(min = 44.dp)) {
-                                        Text(if (torch) "Light off" else "Light on", color = palette.text)
-                                    }
-                                }
-                                OutlinedButton(onClick = { restartCamera() }, modifier = Modifier.weight(1f).heightIn(min = 44.dp)) {
-                                    Text("Restart", color = palette.text)
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(
-                                onClick = {
-                                    autoPending = false
-                                    when {
-                                        retry -> restartCamera()
-                                        bookMode && explanationText.isNotBlank() -> discardPage()
-                                        bookMode -> capturePage()
-                                        else -> {
-                                            isScanning = true
-                                            explanationText = ""
-                                            captureAndExplain(spokenQuestion, locale)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(999.dp),
-                                enabled = !isScanning && !privateQuestion && (ready || retry),
-                                colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = palette.onInk,
-                                    disabledContainerColor = palette.subtle, disabledContentColor = palette.muted)
-                            ) { Text(when {
-                                retry -> "Retry"
-                                isScanning -> "Scanning…"
-                                bookMode -> if (explanationText.isBlank()) "Capture" else "New page"
-                                explanationText.isBlank() -> "Scan"
-                                else -> "Scan again"
-                            }, fontWeight = FontWeight.Bold) }
-                            OutlinedButton(
-                                onClick = { bridge.stopAudio(); finish() },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, palette.danger)
-                            ) { Text("Stop & Close", color = palette.danger, fontWeight = FontWeight.SemiBold) }
-                        }
-                    }
-                }
-                }
-                pendingPage?.let { page ->
-                    BookPageReview(page, palette, isScanning, locale.startsWith("en"), ::discardPage) { english ->
-                        readPage(page, english)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun previewIsDark(): Boolean {
-        val preview = previewView ?: return true
-        val bitmap = runCatching {
-            val texture = preview.getChildAt(0) as? android.view.TextureView
-            if (texture != null) texture.getBitmap(32, 32) else preview.bitmap
-        }.getOrNull() ?: return true
-        return try {
-            var sum = 0
-            for (x in 1..8) for (y in 1..8) {
-                val pixel = bitmap.getPixel(bitmap.width * x / 9, bitmap.height * y / 9)
-                sum += (54 * android.graphics.Color.red(pixel) + 183 * android.graphics.Color.green(pixel) +
-                    19 * android.graphics.Color.blue(pixel)) / 256
-            }
-            sum / 64 < 18
-        } finally {
-            bitmap.recycle()
-        }
-    }
-
-    private fun restartCamera() {
-        previewView?.previewStreamState?.removeObservers(this)
-        camera?.cameraControl?.enableTorch(false)
-        ready = false
-        retry = false
-        torch = false
-        darkFrame = false
-        autoPending = false
-        statusText = ""
-        imageCapture = null
-        bindingAttempt++
-    }
-
-    private fun discardPage() {
-        captureGeneration++
-        pageReader?.cancel()
-        pageReader = null
-        pageJob?.cancel()
-        pageJob = null
-        pendingPage = null
-        explanationText = ""
-        statusText = ""
-        isScanning = false
-        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    }
-
-    private fun readPage(page: ReviewedPage, english: Boolean) {
-        if (page !== pendingPage || isScanning || !bookMode) return
-        val reader = BookPageReader()
-        pageReader = reader
-        isScanning = true
-        pageJob = lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) { reader.read(applicationContext, page, english) }
-            if (page.owner != ReminderReceiver.currentOwner(applicationContext)) {
-                discardPage()
-                return@launch
-            }
-            if (reader !== pageReader || pendingPage !== page) return@launch
-            pendingPage = null
-            pageReader = null
-            statusText = if (result.partial) "Book page · Partial text" else "Book page"
-            explanationText = result.text
-            isScanning = false
-        }
-    }
-
-    private fun capturePage() {
-        if (!ready || isScanning || !bookMode || pendingPage != null) return
-        val owner = ReminderReceiver.currentOwner(this) ?: run {
-            statusText = "Sign in before reading a book page."
-            return
-        }
-        val cap = imageCapture ?: return
-        val generation = ++captureGeneration
-        isScanning = true
-        statusText = "Preparing a private preview…"
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        cap.takePicture(ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageCapturedCallback() {
-            override fun onCaptureSuccess(image: ImageProxy) {
-                val rotation = image.imageInfo.rotationDegrees
-                val bytes = try {
-                    val src = image.planes[0].buffer
-                    if (src.remaining() in 1..12_000_000) ByteArray(src.remaining()).also { src.get(it) } else null
-                } finally {
-                    image.close()
-                }
-                if (generation != captureGeneration || isFinishing || isDestroyed) return
-                pageJob = lifecycleScope.launch {
-                    val reviewed = withContext(Dispatchers.Default) {
-                        bytes?.let { preparePage(it, rotation, owner) }
-                    }
-                    if (generation != captureGeneration) return@launch
-                    if (owner != ReminderReceiver.currentOwner(applicationContext)) {
-                        discardPage()
-                        return@launch
-                    }
-                    isScanning = false
-                    if (reviewed == null) {
-                        statusText = "Couldn’t capture this page. Check the lighting and try again."
-                        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    } else {
-                        pendingPage = reviewed
-                    }
-                }
-            }
-
-            override fun onError(exception: ImageCaptureException) {
-                if (generation != captureGeneration) return
-                discardPage()
-                statusText = "Camera busy. Try again."
-            }
-        })
+        AndroidAudioCoordinator.initContext(applicationContext)
+        val original = intent.getStringExtra(EXTRA_QUESTION).orEmpty()
+        locale = intent.getStringExtra(EXTRA_LOCALE).orEmpty().ifBlank { "en-IN" }
+        owner = if (savedInstanceState == null) ReminderReceiver.currentOwner(this) else savedInstanceState.getString("owner")
+        book = savedInstanceState?.getBoolean("book") ?: CameraPolicy.startsWithBook(original)
+        english = savedInstanceState?.getBoolean("english") ?: locale.startsWith("en")
+        when {
+            !sameAccount() -> block("Sign in to use Goldy’s live view.")
+            CameraPolicy.sensitive(original) -> block("Keep IDs and payment details private.")
+            original.isNotBlank() && !CameraPolicy.startsWithBook(original) -> question = original.take(400)
+        }
+        val light = bridge.getLocalPref("ui_monochrome_light") == "true"
+        val palette = if (light) GoldyLightMonochromePalette else GoldyDarkMonochromePalette
+        window.statusBarColor = palette.bg.toArgb()
+        window.navigationBarColor = palette.bg.toArgb()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+        lifecycleScope.launch { VoiceLevel.stops.collect { closeLiveView() } }
+        setContent {
+            BackHandler { closeLiveView() }
+            LiveView(palette)
+        }
+        if (!blocked && savedInstanceState == null && !hasCameraPermission()) {
+            permission.launch(Manifest.permission.CAMERA)
+        }
     }
 
-    private fun preparePage(bytes: ByteArray, rotation: Int, owner: String): ReviewedPage? = runCatching {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        val longEdge = maxOf(opts.outWidth, opts.outHeight)
-        if (longEdge !in 200..16_000 || opts.outMimeType != "image/jpeg") return null
-        opts.inJustDecodeBounds = false
-        while (longEdge / opts.inSampleSize.coerceAtLeast(1) > 2400) {
-            opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
-        }
-        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-        val scale = minOf(1f, 1800f / maxOf(source.width, source.height))
-        val matrix = Matrix().apply { postRotate(rotation.toFloat()); postScale(scale, scale) }
-        val straight = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-        if (source !== straight) source.recycle()
-        val out = ByteArrayOutputStream()
-        val ok = straight.compress(Bitmap.CompressFormat.JPEG, 87, out)
-        straight.recycle()
-        if (!ok || out.size() !in 1024..1_500_000) return null
-        val jpeg = out.toByteArray()
-        val preview = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
-        ReviewedPage(jpeg, preview, owner)
-    }.getOrNull()
+    private fun sameAccount() = owner != null && owner == ReminderReceiver.currentOwner(this)
+    private fun hasCameraPermission() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    private fun captureAndExplain(question: String, locale: String) {
-        if (bookMode || pendingPage != null) return
-        val generation = ++captureGeneration
-        val cap = imageCapture ?: run {
-            statusText = "Camera starting — tap Scan Again in a second."
-            isScanning = false
+    private fun block(reason: String) {
+        blocked = true
+        message = reason
+    }
+
+    private fun selectBook(selected: Boolean) {
+        if (busy || book == selected) return
+        bridge.stopAudio()
+        book = selected
+        message = ""
+        resetConsent()
+    }
+
+    private fun resetConsent() {
+        voiceAllowed = false
+        pageReviewed = false
+    }
+
+    private fun onQuestion(spoken: String) {
+        if (blocked || busy || spoken.isBlank()) return
+        if (CameraPolicy.sensitive(spoken)) {
+            resetConsent()
+            message = "Keep IDs and payment details private."
             return
         }
-        statusText = "Captured — reading product & instructions..."
-        cap.takePicture(
-            ContextCompat.getMainExecutor(this),
-            object : ImageCapture.OnImageCapturedCallback() {
-                override fun onCaptureSuccess(image: ImageProxy) {
-                    val dataUri = try {
-                        if (generation != captureGeneration || isDestroyed || isFinishing || bookMode) return
-                        imageProxyToBase64Jpeg(image)
-                    } finally { image.close() }
-                    if (dataUri == null) {
-                        statusText = "Could not capture frame. Tap Scan Again."
-                        isScanning = false
-                        return
-                    }
-                    lifecycleScope.launch {
-                        val (text, wav) = withContext(Dispatchers.IO) {
-                            callProductHowTo(dataUri, question, locale)
-                        }
-                        if (generation != captureGeneration || isFinishing || bookMode) return@launch
-                        explanationText = text
-                        isScanning = false
-                        wav?.let { bridge.playBase64Wav(it) }
-                    }
-                }
-
-                override fun onError(exception: ImageCaptureException) {
-                    if (generation != captureGeneration) return
-                    statusText = "Camera busy — tap Scan Again."
-                    isScanning = false
-                }
-            }
-        )
+        if (CameraPolicy.startsWithBook(spoken)) selectBook(true)
+        if (book) {
+            pageReviewed = false
+            message = "Review the page in live view before sharing."
+            return
+        }
+        question = spoken.take(400)
+        if (!voiceAllowed) {
+            message = "Tap Explain once, or allow voice questions and ask again."
+            return
+        }
+        ask(byVoice = true)
     }
 
-    private fun imageProxyToBase64Jpeg(image: ImageProxy): String? = runCatching {
-        val buf = image.planes[0].buffer
-        val bytes = ByteArray(buf.remaining())
-        buf.get(bytes)
-        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-        val rot = image.imageInfo.rotationDegrees.toFloat()
-        val bmp = if (rot != 0f) {
-            val m = Matrix().apply { postRotate(rot) }
-            Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-        } else raw
-        val scaled = if (bmp.width > 960) {
-            val nh = (bmp.height * (960f / bmp.width)).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(bmp, 960, nh, true)
-        } else bmp
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 74, out)
-        "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-    }.getOrNull()
-
-    private fun callProductHowTo(dataUri: String, question: String, locale: String): Pair<String, String?> {
-        return runCatching {
-            val conn = (URL("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 15_000
-                readTimeout = 35_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Authorization", "Bearer ${SankalpConfig.SUPABASE_REALTIME_JWT}")
+    private fun ask(byVoice: Boolean) {
+        if (!CameraPolicy.authorized(book, byVoice, voiceAllowed, pageReviewed,
+                foreground && hasWindowFocus() && !blocked && !isFinishing, streaming, sameAccount(), busy)) return
+        val account = owner ?: return
+        val request = BookPageReader()
+        val isPage = book
+        val useEnglish = english
+        val prompt = question
+        pageReviewed = false
+        bridge.stopAudio()
+        reader = request
+        busy = true
+        message = if (isPage) "Reading the page…" else "Looking…"
+        job = lifecycleScope.launch {
+            try {
+                val frame = camera.nextFrame(account, isPage)
+                if (frame == null) {
+                    message = "Couldn’t see clearly. Check the light and try again."
+                    return@launch
+                }
+                val result = try {
+                    if (!foreground || !hasWindowFocus() || !sameAccount() || request !== reader) return@launch
+                    withContext(Dispatchers.IO) {
+                        request.read(applicationContext, frame, isPage, useEnglish, prompt, locale)
+                    }
+                } finally {
+                    frame.jpeg.fill(0)
+                    frame.preview.recycle()
+                }
+                if (!foreground || request !== reader) return@launch
+                if (!sameAccount()) return@launch closeLiveView()
+                message = if (result.partial) "Partial text\n" + result.text else result.text
+                if (hasWindowFocus()) result.speech?.let { bridge.playBase64Wav(it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = "Couldn’t read this view. Try again."
+            } finally {
+                if (request === reader) {
+                    reader = null
+                    busy = false
+                }
             }
-            val payload = buildJsonObject {
-                put("action", "camera_product_howto")
-                put("imageDataUri", dataUri)
-                put("userQuestion", question)
-                put("locale", locale)
-            }.toString()
-            conn.outputStream.use { it.write(payload.toByteArray()) }
-            val resp = conn.inputStream.bufferedReader().readText()
-            val obj = json.parseToJsonElement(resp).jsonObject
-            val rawExp = obj["explanation"]?.jsonPrimitive?.content ?: "Could not identify the product clearly."
-            val exp = cleanMarkdownForDisplay(rawExp)
-            val wav = obj["audioBase64"]?.jsonPrimitive?.content
-            exp to wav
-        }.getOrElse {
-            "Hold the product in clear light and tap Scan Again." to null
         }
     }
 
-    private fun cleanMarkdownForDisplay(raw: String): String {
-        return raw.lines().joinToString("\n") { line ->
-            val stripped = line
-                .replace("**", "")
-                .replace("__", "")
-                .replace(Regex("^#{1,6}\\s*"), "")
-                .trimEnd()
-            if (stripped.startsWith("* ")) "• " + stripped.removePrefix("* ")
-            else if (stripped.startsWith("- ")) "• " + stripped.removePrefix("- ")
-            else stripped
-        }.replace(Regex("\n{3,}"), "\n\n").trim()
+    private fun stopRequest() {
+        reader?.cancel()
+        reader = null
+        job?.cancel()
+        job = null
+        if (busy) message = ""
+        busy = false
+        bridge.stopAudio()
+    }
+
+    private fun closeLiveView() {
+        if (visible?.get() === this) visible = null
+        resetConsent()
+        stopRequest()
+        camera.close()
+        finish()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        // Never persist a frame, access grant, voice permission, page confirmation or pending request.
+        outState.putString("owner", owner)
+        outState.putBoolean("book", book)
+        outState.putBoolean("english", english)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
         super.onResume()
+        if (!blocked && !sameAccount()) return closeLiveView()
         SkydiveOverlayService.appForeground = true
-        // A still-camera preview does not acquire audio. Leave the owner's Stop command available.
+        permitted = hasCameraPermission()
+        foreground = true
+        visible = WeakReference(this)
     }
 
     override fun onPause() {
-        autoPending = false
-        if (bookMode || isScanning) discardPage()
-        if (torch) camera?.cameraControl?.enableTorch(false)
-        torch = false
+        if (visible?.get() === this) visible = null
+        foreground = false
+        resetConsent()
+        stopRequest()
+        camera.close()
+        streaming = false
+        generation++
         SkydiveOverlayService.appForeground = false
         super.onPause()
     }
 
-    override fun onDestroy() {
-        bridge.stopAudio()
-        super.onDestroy()
+    private fun cameraFailed() {
+        camera.close()
+        resetConsent()
+        streaming = false
+        failed = true
+        message = "Couldn’t start live view. Close other cameras and try again."
+    }
+
+    @Composable
+    private fun LiveView(palette: GoldyMonochromePalette) {
+        val primary = ButtonDefaults.buttonColors(
+            containerColor = palette.ink, contentColor = palette.onInk,
+            disabledContainerColor = palette.subtle, disabledContentColor = palette.muted
+        )
+        val showCamera = foreground && permitted && !blocked && !failed
+        LaunchedEffect(showCamera, streaming, generation) {
+            if (showCamera && !streaming) {
+                delay(6500)
+                if (!streaming && foreground && !isFinishing) cameraFailed()
+            }
+        }
+        BoxWithConstraints(
+            Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding().padding(16.dp)
+        ) {
+            val panelHeight = maxHeight * 0.45f
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Live view", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = ::closeLiveView, modifier = Modifier.heightIn(min = 48.dp),
+                        border = BorderStroke(1.dp, palette.border)) {
+                        Text(if (busy) "Stop" else "Close", color = if (busy) palette.danger else palette.text)
+                    }
+                }
+                if (!showCamera) {
+                    Text(message.ifBlank { "Allow camera access to use live view." }, color = palette.text, fontSize = 16.sp)
+                    if (!blocked) Button(
+                        onClick = {
+                            if (!hasCameraPermission()) permission.launch(Manifest.permission.CAMERA)
+                            else {
+                                message = ""
+                                generation++
+                                permitted = true
+                                failed = false
+                            }
+                        }, colors = primary, modifier = Modifier.heightIn(min = 48.dp)
+                    ) { Text(if (failed) "Try again" else "Allow camera") }
+                    return@Column
+                }
+                key(generation) {
+                    AndroidView(
+                        factory = { context ->
+                            PreviewView(context).also { view ->
+                                camera.start(view, { active ->
+                                    streaming = active
+                                    if (!active) resetConsent()
+                                }, ::cameraFailed)
+                            }
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
+                }
+                key(book, message) {
+                    Column(
+                        Modifier.heightIn(max = panelHeight).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (message.isNotBlank()) Text(message, color = palette.text, fontSize = 16.sp, lineHeight = 22.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (isBook in listOf(false, true)) {
+                                Button(
+                                    onClick = { selectBook(isBook) }, enabled = !busy,
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    border = BorderStroke(1.dp, if (book == isBook) palette.ink else palette.border),
+                                    colors = if (book == isBook) primary else ButtonDefaults.buttonColors(
+                                        containerColor = palette.surface, contentColor = palette.text,
+                                        disabledContainerColor = palette.subtle, disabledContentColor = palette.muted
+                                    )
+                                ) { Text(if (isBook) "Book page" else "Product") }
+                            }
+                        }
+                        if (!book) Text(question, color = palette.text, fontSize = 16.sp, lineHeight = 22.sp)
+                        Text(
+                            if (book) "Goldy sends one live frame to Sarvam. By default, Sarvam keeps the frame and results for 45 days."
+                            else "Each question sends one live frame to Sarvam. Keep private details out of view. No picture is saved on your phone.",
+                            color = palette.muted, fontSize = 14.sp, lineHeight = 20.sp
+                        )
+                        if (book) {
+                            ReviewCheck("English text", english, !busy, palette) { english = it; pageReviewed = false }
+                            ReviewCheck("I’ve reviewed this page. I can share it and it contains no private details.",
+                                pageReviewed, streaming && !busy, palette) { pageReviewed = it }
+                        } else {
+                            ReviewCheck("Allow spoken questions until I leave live view", voiceAllowed, streaming && !busy,
+                                palette) { voiceAllowed = it }
+                        }
+                    }
+                }
+                Button(
+                    onClick = { ask(byVoice = false) },
+                    enabled = streaming && !busy && (!book || pageReviewed),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), colors = primary
+                ) { Text(when {
+                    !streaming -> "Starting camera…"
+                    busy -> "Working…"
+                    book -> "Read this page"
+                    else -> "Explain once"
+                }) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewCheck(
+    label: String, value: Boolean, enabled: Boolean, palette: GoldyMonochromePalette, change: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value, enabled = enabled, role = Role.Checkbox, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(value, onCheckedChange = null, enabled = enabled, colors = CheckboxDefaults.colors(
+            checkedColor = palette.ink, checkmarkColor = palette.onInk, uncheckedColor = palette.muted
+        ))
+        Text(label, Modifier.padding(start = 12.dp), color = palette.text, fontSize = 14.sp, lineHeight = 20.sp)
     }
 }

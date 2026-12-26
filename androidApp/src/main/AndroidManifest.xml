@@ -28,6 +28,7 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <queries>
+        <intent><action android:name="android.media.action.STILL_IMAGE_CAMERA" /></intent>
         <intent><action android:name="android.intent.action.SET_TIMER" /></intent>
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
@@ -90,7 +91,6 @@
         <activity
             android:name=".TouchlessCameraVisionActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:theme="@style/Theme.GoldenSankalp" />
 
         <receiver android:name=".ReminderReceiver" android:exported="false">

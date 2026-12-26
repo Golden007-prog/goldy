@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
+import `in`.goldenskaraoke.sankalp.platform.AuthSessions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -141,6 +142,12 @@ private fun GoldySession(
             consumerRepo.currentUserId = restoredUserId.ifBlank { null }
             legacyRepo.userAccessToken = restoredToken
             legacyRepo.signedInEmail = restoredEmail.ifBlank { null }
+            val renewed = AuthSessions.accessToken(bridge, restoredUserId)
+            if (!renewed.isNullOrBlank() && restoredUserId == bridge.getLocalPref("auth_user_id", "") &&
+                renewed == bridge.getLocalPref("auth_access_token", "")) {
+                consumerRepo.accessToken = renewed
+                legacyRepo.userAccessToken = renewed
+            }
         }
     }
 
@@ -165,7 +172,7 @@ private fun GoldySession(
         mutableStateOf(LanguageAndVoiceCatalog.findLanguage(savedOptId))
     }
     var selectedLang by remember { mutableStateOf(IndicLanguage.byCode(selectedLangOption.sttCode)) }
-    var strictLanguageLock by remember { mutableStateOf(bridge.getLocalPref("voice_strict_lang", "true") != "false") }
+    var strictLanguageLock by remember { mutableStateOf(bridge.getLocalPref("voice_strict_lang", "false") == "true") }
     var isLightMode by remember { mutableStateOf(bridge.getLocalPref("ui_monochrome_light", "false") == "true") }
 
     LaunchedEffect(isLightMode) {
@@ -218,6 +225,7 @@ private fun GoldySession(
                 voiceSection = target.substringAfter(':', "listen")
                 activeTab = "voice"
             }
+            target == "sheet:coach" || target.startsWith("coach:") -> openSheet = target
             target == "sheet:routines" -> {
                 routineGoal = ""
                 openSheet = target
@@ -279,6 +287,7 @@ private fun GoldySession(
             clearPendingReply()
             playingAudio = false
             isRecordingMic = false
+            if (openSheet == "sheet:coach" || openSheet.startsWith("coach:")) openSheet = ""
             statusNote = "Listening paused."
         }
     }
@@ -511,9 +520,7 @@ private fun GoldySession(
                             if (bridge.getLocalPref("auth_user_id", "") != auth.userId)
                                 bridge.setLocalPref("user_profile_json", "")
                         }
-                        bridge.setLocalPref("auth_access_token", auth.access_token)
-                        bridge.setLocalPref("auth_user_id", auth.userId)
-                        bridge.setLocalPref("auth_email", auth.email)
+                        AuthSessions.install(bridge, auth)
                         legacyRepo.userAccessToken = auth.access_token
                         legacyRepo.signedInEmail = auth.email
                         if (cloudProfile != null && cloudProfile.onboardingCompleted) {
@@ -714,6 +721,15 @@ private fun GoldySession(
                             }
                         }
 
+                        if (openSheet == "sheet:coach" || openSheet.startsWith("coach:")) {
+                            androidx.compose.runtime.key(openSheet, userProfile.userId) {
+                                CoachSheet(openSheet.substringAfter(':').toIntOrNull(), bridge, consumerRepo,
+                                    selectedLangOption.ttsCode, selectedLangOption.englishName, { openSheet = "" }) {
+                                    openSheet = ""
+                                    routeFromTarget(it)
+                                }
+                            }
+                        }
                         when (openSheet) {
                             "sheet:travel", "sheet:phrases" -> OfflineAccessSheet(bridge, openSheet == "sheet:phrases") { openSheet = "" }
                             "sheet:routines" -> GoalRoutinesSheet(routineGoal, bridge, { openSheet = "" }) { target, feedback ->
@@ -867,9 +883,7 @@ private fun GoldySession(
                                                 bridge.setTouchlessAlwaysListening(false, selectedLangOption.sttCode)
                                                 LocalCommands.pendingNavigation.value = null
                                                 `in`.goldenskaraoke.sankalp.brain.VoiceLevel.capsule.value = null
-                                                bridge.setLocalPref("auth_access_token", "")
-                                                bridge.setLocalPref("auth_user_id", "")
-                                                bridge.setLocalPref("auth_email", "")
+                                                AuthSessions.clear(bridge)
                                                 bridge.setLocalPref("user_profile_json", "")
                                                 consumerRepo.accessToken = null
                                                 consumerRepo.currentUserId = null

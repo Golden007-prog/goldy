@@ -77,19 +77,17 @@ class SankalpAccessibilityService : AccessibilityService() {
         }
     }
 
-    private var cameraController: UniversalCameraHudController? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        cameraController = UniversalCameraHudController(this)
         AndroidAudioCoordinator.initContext(applicationContext)
 
-        // Auto-start hands-free overlay service when user has Always Listen armed (default true in v4.1.0)
+        // Resume only when explicitly armed for the signed-in owner.
         val wantsListen = getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE)
-            .getBoolean("always_listen_v43", true)
+            .getBoolean("always_listen_v43", false)
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (wantsListen && hasMic && ReminderReceiver.currentOwner(this) != null && Settings.canDrawOverlays(this) && !SkydiveOverlayService.isRunning) {
+        if (wantsListen && hasMic && VoiceIdentityVerifier.isReadyForHandsFree(this) && ReminderReceiver.currentOwner(this) != null && Settings.canDrawOverlays(this) && !SkydiveOverlayService.isRunning) {
             runCatching {
                 val intent = Intent(this, SkydiveOverlayService::class.java)
                 ContextCompat.startForegroundService(this, intent)
@@ -100,14 +98,14 @@ class SankalpAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString() ?: return
-            cameraController?.onForegroundPackageChanged(pkg)
+            UniversalCameraHudController.onForegroundPackageChanged(pkg)
             if (ZeroTouchReadingDaemon.isReaderPackage(pkg)) {
                 SkydiveOverlayService.instance?.notifyReaderDetected(pkg)
             }
         }
     }
 
-    override fun onInterrupt() {}
+    override fun onInterrupt() = UniversalCameraHudController.cancel()
 
     fun dumpActiveScreenSummary(): String {
         val root = rootInActiveWindow ?: return ""
@@ -392,7 +390,7 @@ class SankalpAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
-        cameraController = null
+        UniversalCameraHudController.cancel()
         super.onDestroy()
     }
 }

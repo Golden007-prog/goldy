@@ -41,6 +41,8 @@ internal fun GoalsScreen(profile: UserOnboardingProfile, onRoute: (String) -> Un
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("My goals", color = p.text, fontSize = 27.sp, letterSpacing = (-0.9).sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            SelectPill("Coach", false, { onRoute("sheet:coach") })
+            Spacer(Modifier.width(8.dp))
             SelectPill("Routines", false, { schedule("") })
         }
         EverydayScenarios.goals.forEachIndexed { i, goal ->

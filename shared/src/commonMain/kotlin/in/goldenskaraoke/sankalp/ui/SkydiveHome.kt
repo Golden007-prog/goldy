@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -61,6 +62,39 @@ internal fun SkydiveHeader(
     }
 }
 
+/**
+ * Unit circle plus its second harmonic. Precompute cubic control points for both once.
+ * Each ring is a linear combination of these curves, including its live microphone twist.
+ */
+internal class SignalOutline {
+    private val u = FloatArray(37)
+    private val v = FloatArray(37)
+    private val harmonic = FloatArray(37)
+    init {
+        val step = 2 * PI / 12
+        val tangent = 4.0 / 3.0 * tan(step / 4)
+        val second = 4.0 / 3.0 * tan(step / 2)
+        for (point in 0..36) {
+            val direction = when (point % 3) { 1 -> 1; 2 -> -1; else -> 0 }
+            val angle = ((point - direction) / 3) * step
+            u[point] = (cos(angle) - direction * tangent * sin(angle)).toFloat()
+            v[point] = (sin(angle) + direction * tangent * cos(angle)).toFloat()
+            harmonic[point] = (cos(2 * angle) - direction * second * sin(2 * angle)).toFloat()
+        }
+    }
+    fun trace(path: Path, cx: Float, cy: Float, width: Float, slope: Float, depth: Float, twist: Float) {
+        val tilt = 0.13f * slope
+        fun x(j: Int) = cx + width * (u[j] + tilt * v[j])
+        fun y(j: Int) = cy + width * (depth * v[j] + slope * u[j] + twist * harmonic[j])
+        path.reset()
+        path.moveTo(x(0), y(0))
+        for (j in 1..36 step 3) {
+            path.cubicTo(x(j), y(j), x(j+1), y(j+1), x(j+2), y(j+2))
+        }
+        path.close()
+    }
+}
+
 /** Cross-sections of a tilted, rippling surface. Only the draw pass reads the animation clock. */
 @Composable
 private fun SkydiveSignal(active: Boolean, busy: Boolean, onTap: () -> Unit, modifier: Modifier = Modifier) {
@@ -73,11 +107,10 @@ private fun SkydiveSignal(active: Boolean, busy: Boolean, onTap: () -> Unit, mod
     val reduced = rememberCoroutineScope().coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor == 0f
     val path = remember { Path() }
     val stroke = remember(LocalDensity.current) { Stroke(2.2f) }
-    val coords = remember { FloatArray(97) { cos(it * PI / 48).toFloat() } }
-    val sines = remember { FloatArray(97) { sin(it * PI / 48).toFloat() } }
+    val outline = remember { SignalOutline() }
     val wave = remember(p) { Brush.linearGradient(listOf(p.ink, p.subtle, p.ink, p.muted, p.ink)) }
     val haze = remember(p) { Brush.radialGradient(listOf(p.muted.copy(alpha = 0.14f), p.bg.copy(alpha = 0f))) }
-    Canvas(modifier.semantics { contentDescription = if (active) "Finish voice command" else "Talk to Goldy" }.goldyClick(onTap)) {
+    Canvas(modifier.graphicsLayer().semantics { contentDescription = if (active) "Finish voice command" else "Talk to Goldy" }.goldyClick(onTap)) {
         val level = if (reduced) 0f else VoiceLevel.amplitude
         val t = if (reduced) 0f else phase
         val r = size.minDimension * 0.43f * scale * (1f + sin(t) * 0.026f)
@@ -94,15 +127,7 @@ private fun SkydiveSignal(active: Boolean, busy: Boolean, onTap: () -> Unit, mod
             val slope = sin(k + 0.2f) * (0.22f + level * 0.15f)
             val twist = (0.052f + level * 0.22f) * sin(k * 2f)
             val depth = 0.16f + cos(k) * 0.075f
-            path.reset()
-            for (j in coords.indices) {
-                val u = coords[j]
-                val w = sines[j]
-                val x = cx + dx + width * (u + 0.13f * w * slope)
-                val z = y + width * (w * depth + u * slope + twist * (2 * u * u - 1))
-                if (j == 0) path.moveTo(x, z) else path.lineTo(x, z)
-            }
-            path.close()
+            outline.trace(path, cx + dx, y, width, slope, depth, twist)
             val glint = 0.5f + 0.5f * cos(v * 10f - 2 * t)
             drawPath(path, wave, alpha = 0.33f + glint * 0.65f, style = stroke)
         }
@@ -172,7 +197,8 @@ internal fun SkydiveHome(
             } else if (!isThinking) {
                 Text(when {
                     live -> "What would you like to do?"
-                    handsFree -> "Only your voice • Say “Goldy stop” to pause"
+                    handsFree -> "Say “Goldy stop” to pause"
+                    bridge.isAndroid && !ready -> "Set up “Hey Goldy” or type a request"
                     else -> "Tap the mic or type a request"
                 }, color = p.muted, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(20.dp))

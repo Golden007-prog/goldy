@@ -564,7 +564,10 @@ actual class PlatformBridge actual constructor() {
         return prefs.getString(key, defaultValue) ?: defaultValue
     }
 
-    actual fun setLocalPref(key: String, value: String) {
+    actual fun setLocalPref(key: String, value: String) = updateLocalPref(key, value) {}
+
+    // Commit account, session and voice preferences together. No mixed-account interval.
+    internal fun updateLocalPref(key: String, value: String, extra: android.content.SharedPreferences.Editor.() -> Unit) {
         val ctx = AndroidAudioCoordinator.resolveContext() ?: return
         val prefs = ctx.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
         val editor = prefs.edit()
@@ -586,6 +589,7 @@ actual class PlatformBridge actual constructor() {
         }
         editor.apply {
             if (value.isEmpty()) remove(key) else putString(key, value)
+            extra()
         }.apply()
     }
 

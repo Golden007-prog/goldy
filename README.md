@@ -1,15 +1,18 @@
-# Goldy 5.1.1
+# Goldy 5.2.0
 
-[Download the signed Android app](https://goldenskaraoke.in/downloads/goldy-5.1.1.apk) · [Website](https://goldenskaraoke.in) · [File checksum](https://goldenskaraoke.in/downloads/goldy-5.1.1.sha256)
+[Download the signed Android app](https://goldenskaraoke.in/downloads/goldy-5.2.0.apk) · [Website](https://goldenskaraoke.in) · [File checksum](https://goldenskaraoke.in/downloads/goldy-5.2.0.sha256)
 
-Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Android build 10 runs on Android 8 or later. The iOS target has not been verified.
+Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Android build 11 runs on Android 8 or later. The iOS target has not been verified.
 
 1. Sign in and open **Voice → My voice**. Read the sample yourself. Online cloning is a separate option.
 2. Choose **Hands-free**, then **Start listening**. Allow the microphone and overlay for background listening. Screen control, contacts, notifications, camera and call access are separate choices.
-3. Say “Hey Goldy”, then your request. Say “Goldy stop” to pause listening and replies. Matching is local and imperfect. When listening is enabled, matching speech including the wake phrase goes online for transcription.
+3. Say “Hey Goldy”, then your request. Say “Goldy stop” to pause listening and replies. Matching is local and imperfect. Choose Longer pauses to wait up to 15 seconds after the chime. Two short samples can enable local recognition of your isolated wake phrase. Matching speech that is not handled locally goes online for transcription.
 4. Open **Goals → Routines** to choose a one-time reminder. [210 activities, scheduled by weekday and time](docs/EVERYDAY_SCENARIOS.md) provide 423,360 indexed combinations. Your phone may require **Voice → Access → Precise reminders** for exact timing.
 
-The [5.1.1 verification record](docs/GOLDY_5_1_RELEASE.md) covers the installed build, live download, test results and platform limits. Run `tools/prepare-goldy-release.ps1` after the signed build to populate the APK download before deploying the portal.
+5. In **Goals → Coach**, pick an activity and a tool. Try “Make a checklist to learn video editing” or “Quiz me to read one chapter”. 210 activities × 20 tools give 4,200 combinations, each with a distinct built-in guide request. These reuse 20 executors. Written notes stay in the sheet unless you choose to add a Focus task.
+6. **Open camera** uses the normal camera app. For questions on a compatible Samsung phone, open **Voice → Camera**, opt into Samsung Camera questions and allow Goldy in Accessibility. Ask “Hey Goldy, what do you see?” with Camera open. This shares a centre crop of that live window per question. Goldy saves no photo. For other devices or blocked windows, try **Live view** and review the on-screen sharing choices.
+
+The [5.2.0 verification record](docs/GOLDY_5_2_RELEASE.md) covers the installed build, live download, test results and platform limits. Run `tools/prepare-goldy-release.ps1` after the signed build to populate the APK download before deploying the portal.
 
 ## Try it
 
@@ -26,7 +29,7 @@ The [5.1.1 verification record](docs/GOLDY_5_1_RELEASE.md) covers the installed 
 | “Finish 100 pages at 25 pages per day” | Calculates four reading days without changing the reading log. |
 | “Open phrasebook” | Opens local travel phrases in 12 Indian languages. |
 
-Typed commands and transcribed speech use the same local router. Cloud speech recognition, voice cloning and camera explanations can require a network connection. The Home camera opens a preview before sending a photo. A spoken camera question starts hands-free capture. Android phone controls require device support and permissions. On iOS, unsupported controls give manual guidance.
+Typed commands and transcribed speech use the same local router. Cloud speech recognition, voice cloning and camera explanations can require a network connection. The Home camera opens the phone’s normal camera. Opening it alone does not transmit an image. Android phone controls require device support and permissions. On iOS, unsupported controls give manual guidance.
 
 Goals shows reading, workouts, savings, lessons, tasks and water. Existing undated hydration and savings totals are attributed to the first signed-in account for the current day and month. Later entries are scoped by account. Android restores future reminders after a normal reboot. A force-stop can suppress delivery.
 

@@ -95,7 +95,13 @@ object PhoneVoiceController {
     }
 
     fun executeLocalOrRoute(context: Context, rawTranscript: String): CommandOutcome {
-        val result = LocalCommands.handleChecked(rawTranscript, unavailable = { macroUnavailable(context, it) }) { step ->
+        val spoken = `in`.goldenskaraoke.sankalp.brain.EverydaySpeech.canonical(rawTranscript)
+        if (spoken.isNotBlank() && `in`.goldenskaraoke.sankalp.brain.WakeWordMatcher.extractAfterWake(spoken) == (true to "")) {
+            `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.playWakeAckTone()
+            val listening = SkydiveOverlayService.instance?.armWakeFollowUp() == true
+            return CommandOutcome.HandledLocally(if (listening) "I’m listening. What do you need?" else "Tap the mic and say your request, or start hands-free listening.")
+        }
+        val result = LocalCommands.handleChecked(spoken, unavailable = { macroUnavailable(context, it) }) { step ->
             when (step) {
                 is BasicVoiceIntent.SetAlarmOrTimer -> requestTimer(context, step, skipUi = true)
                 is BasicVoiceIntent.OpenSettingsPanel -> if (step.panel == "dnd_on") enableDnd(context)
@@ -112,7 +118,8 @@ object PhoneVoiceController {
         }
         if (result == "__STOP__") return CommandOutcome.EmergencyStop
         if (result != null) return CommandOutcome.HandledLocally(result)
-        val intent = BasicActions90kEngine.parseBasicIntent(rawTranscript)
+        if (UniversalCameraHudController.isSceneFollowUp(spoken)) return CommandOutcome.NeedsCameraVision(spoken)
+        val intent = BasicActions90kEngine.parseBasicIntent(spoken)
             ?: return CommandOutcome.NeedsAssistant(rawTranscript)
         return executeIntent(context, rawTranscript, intent)
     }
@@ -176,7 +183,8 @@ object PhoneVoiceController {
             }
 
             is BasicVoiceIntent.OpenApp -> {
-                val ok = launchAppThreeTier(context, intent.cleanAppName, intent.packageHint, intent.fallbackWebUrl)
+                val ok = if (intent.packageHint == "com.sec.android.app.camera") SystemCamera.open(context)
+                    else launchAppThreeTier(context, intent.cleanAppName, intent.packageHint, intent.fallbackWebUrl)
                 if (ok) CommandOutcome.HandledLocally("Opening ${intent.cleanAppName}.")
                 else CommandOutcome.HandledLocally("Couldn't find ${intent.cleanAppName} on this phone.")
             }
@@ -254,16 +262,13 @@ object PhoneVoiceController {
                     setTorch(context, false)
                     CommandOutcome.HandledLocally("Flashlight turned off.")
                 }
+                "native_camera" -> CommandOutcome.HandledLocally(
+                    if (SystemCamera.open(context)) "Opening camera." else "Couldn’t open the camera on this phone."
+                )
                 "goldy_vision" -> CommandOutcome.NeedsCameraVision(intent.question)
-                "selfie" -> {
-                    val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
-                        putExtra("android.intent.extras.CAMERA_FACING", 1)
-                        putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    runCatching { context.startActivity(i) }
-                    CommandOutcome.HandledLocally("Opening selfie camera.")
-                }
+                "selfie" -> CommandOutcome.HandledLocally(
+                    if (SystemCamera.open(context, front = true)) "Opening camera." else "Couldn’t open the camera."
+                )
                 "qr_scanner" -> {
                     val lens = context.packageManager.getLaunchIntentForPackage("com.google.ar.lens")
                         ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -273,11 +278,9 @@ object PhoneVoiceController {
                         CommandOutcome.NeedsCameraVision("Scan this QR code or product label.")
                     }
                 }
-                "video_camera" -> {
-                    val i = Intent(MediaStore.ACTION_VIDEO_CAPTURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { context.startActivity(i) }
-                    CommandOutcome.HandledLocally("Opening video camera.")
-                }
+                "video_camera" -> CommandOutcome.HandledLocally(
+                    if (SystemCamera.open(context, video = true)) "Opening video mode." else "Couldn’t open video mode."
+                )
                 else -> CommandOutcome.NeedsCameraVision(rawTranscript)
             }
 

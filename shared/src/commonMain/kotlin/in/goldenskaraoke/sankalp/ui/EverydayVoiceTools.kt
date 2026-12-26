@@ -36,6 +36,7 @@ import `in`.goldenskaraoke.sankalp.network.ToolDraft
 import `in`.goldenskaraoke.sankalp.network.VoiceTool
 import `in`.goldenskaraoke.sankalp.network.VoiceToolContract
 import `in`.goldenskaraoke.sankalp.network.VoiceToolWorker
+import `in`.goldenskaraoke.sankalp.platform.AuthSessions
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -140,8 +141,7 @@ private fun VoiceToolEditor(
         if (request != null || recording) return
         val source = input.trim()
         val target = language.id
-        val token = bridge.getLocalPref("auth_access_token")
-        if (owner.isBlank() || token.isBlank() || owner != bridge.getLocalPref("auth_user_id")) {
+        if (owner.isBlank() || bridge.getLocalPref("auth_access_token").isBlank() || owner != bridge.getLocalPref("auth_user_id")) {
             discard()
             error = "Sign in to use these tools."
             return
@@ -163,6 +163,13 @@ private fun VoiceToolEditor(
                     return@launch
                 }
                 if (owner != bridge.getLocalPref("auth_user_id")) return@launch
+                val token = AuthSessions.accessToken(bridge, owner)
+                ensureActive()
+                if (token == null) {
+                    error = "Check your connection or sign in again to use this tool."
+                    return@launch
+                }
+                if (owner != bridge.getLocalPref("auth_user_id") || token != bridge.getLocalPref("auth_access_token")) return@launch
                 val raw = worker.value.submit(token, body)
                 ensureActive()
                 if (owner != bridge.getLocalPref("auth_user_id")) return@launch

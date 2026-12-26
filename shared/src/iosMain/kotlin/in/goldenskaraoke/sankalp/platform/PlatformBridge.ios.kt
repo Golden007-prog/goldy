@@ -356,7 +356,8 @@ actual class PlatformBridge actual constructor() {
     }
 
     actual fun executeLocalVoiceCommand(transcript: String, locale: String): String? {
-        val result = LocalCommands.handleChecked(transcript, unavailable = { intent ->
+        val spoken = `in`.goldenskaraoke.sankalp.brain.EverydaySpeech.canonical(transcript)
+        val result = LocalCommands.handleChecked(spoken, unavailable = { intent ->
             manualControl(intent)?.let { "Nothing changed. $it" }
         }) { step ->
             val instruction = manualControl(step)
@@ -365,7 +366,7 @@ actual class PlatformBridge actual constructor() {
             else LocalCommands.Step.Done(answer)
         }
         if (result != null) return result
-        val intent = BasicActions90kEngine.parseBasicIntent(transcript) ?: return null
+        val intent = BasicActions90kEngine.parseBasicIntent(spoken) ?: return null
         return executeIntent(intent, transcript, locale)
     }
 
@@ -383,7 +384,7 @@ actual class PlatformBridge actual constructor() {
             is BasicVoiceIntent.InstantMathOrConvert -> intent.answerText
             is BasicVoiceIntent.InAppControl -> "__NAV__:${intent.routeOrOp}|${intent.confirmation}"
             is BasicVoiceIntent.ScreenReadOrExplain -> if (intent.mode == "explain_sentence") "__KINDLE__" else null
-            is BasicVoiceIntent.HardwareCameraTorch -> if (intent.op == "goldy_vision" || intent.op == "qr_scanner") {
+            is BasicVoiceIntent.HardwareCameraTorch -> if (intent.op in setOf("native_camera", "goldy_vision", "qr_scanner")) {
                 launchTouchlessCameraVision(transcript, locale)
                 "Opening camera..."
             } else null
