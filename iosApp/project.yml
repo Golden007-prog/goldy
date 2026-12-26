@@ -22,8 +22,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: in.goldenskaraoke.sankalp.ios
-        MARKETING_VERSION: "5.2.0"
-        CURRENT_PROJECT_VERSION: "11"
+        MARKETING_VERSION: "5.2.2"
+        CURRENT_PROJECT_VERSION: "13"
         TARGETED_DEVICE_FAMILY: "1,2"
         ENABLE_BITCODE: "NO"
         FRAMEWORK_SEARCH_PATHS:
@@ -51,8 +51,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: in.goldenskaraoke.sankalp.ios.BroadcastExtension
-        MARKETING_VERSION: "5.2.0"
-        CURRENT_PROJECT_VERSION: "11"
+        MARKETING_VERSION: "5.2.2"
+        CURRENT_PROJECT_VERSION: "13"
 
   LiveActivityExtension:
     type: app-extension
@@ -65,5 +65,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: in.goldenskaraoke.sankalp.ios.LiveActivityExtension
-        MARKETING_VERSION: "5.2.0"
-        CURRENT_PROJECT_VERSION: "11"
+        MARKETING_VERSION: "5.2.2"
+        CURRENT_PROJECT_VERSION: "13"

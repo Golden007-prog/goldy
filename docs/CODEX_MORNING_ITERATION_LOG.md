@@ -158,3 +158,15 @@ These are build attempts for the subsequent voice and camera requests. They are 
 The combined offline Deno run passed 86 / 0 / 0. All 4,200 goal-tool requests passed the dispatch and privacy checks. Deno and JVM runs are separate. Repeated runs are not additional test cases. See [5.2.0 evidence](GOLDY_5_2_RELEASE.md).
 
 The corrected install, published file and public checksum matched the final build on the A23. Twenty screenshots were inspected across candidates. The release warm Home sample showed 41 janky frames out of 1,326. Retained AndroidRuntime logs contained zero Goldy crashes at verification. After explicit approval, the steady foreground microphone was enabled with mixed-language recognition. One open, zero closes and zero recording errors were observed during the initial check.
+
+## Android 5.2.1 · Answer quality
+
+| Run | Change | Shared passed / failed / timed out | Android passed / failed / timed out | Outcome |
+| --- | --- | --- | --- | --- |
+| checks | Local clock, unified answer path and improved speech | Not completed | Not run | The Android caller exposed a shared date-time dependency. Added a string-only entry point. |
+| checks2 | Clock dispatch through the shared bridge | 689 / 1 / 0 | 8 / 0 / 0 | The comma in “Hey, Goldy” broke the wake prefix. Normalised the pause before matching. |
+| final | Punctuated wake phrase and clock variants | 690 / 0 / 0 | 8 / 0 / 0 | Signed build 12 passed and was installed on the A23. |
+
+Deno passed 101 / 0 / 0, including 44 router tests repeated against the drift-preserving production candidate. A separate focused JVM check went from 361 / 5 / 0 to 366 / 0 / 0 after restoring the Where Is My Train alias and fixing the test harness classpath. These checks overlap the final suite. The live router was read back at version 9. Device checks compared three typed requests to the A23 clock. The initial tap hit the device’s floating accessibility shortcut. Dismissing the keyboard before Send allowed the exact comparisons without changing the system shortcut. See [the release record](GOLDY_5_2_1_RELEASE.md).
+
+Build 13 (5.2.2) addressed Samsung TTS regional voice selection. The voicefix run passed 690 shared and 8 Android tests, 0 failures and 0 timeouts. The A23 clock matched at 07:40 and both TTS callbacks and Android audio events confirmed playback. The installed and downloaded APKs matched. See [release evidence](GOLDY_5_2_1_RELEASE.md).

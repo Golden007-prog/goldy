@@ -9,6 +9,7 @@ object LocalCommands {
     const val NAV = "__NAV__:"
     val pendingNavigation = MutableStateFlow<String?>(null)
     private val separator = Regex("""\s+and(?:\s+then)?\s+|(?<!\d),\s*|,(?!\d)\s*""", RegexOption.IGNORE_CASE)
+    private val explicitChain = Regex("""\band\s+then\b""", RegexOption.IGNORE_CASE)
     private val literal = Regex(
         """^(?:type|write|dictate|enter text|add text|likho|(?:send (?:a )?)?whatsapp|message|sms|text|take a note|make a note|save note|note|add task)\b""",
         RegexOption.IGNORE_CASE
@@ -103,7 +104,13 @@ object LocalCommands {
                 else -> {
                     val intent = if (q.replace(politeEnd, "").lowercase() in dnd)
                         BasicVoiceIntent.OpenSettingsPanel("dnd_on")
-                    else BasicActions90kEngine.parseBasicIntent(q) ?: return UNSUPPORTED
+                    else BasicActions90kEngine.parseBasicIntent(q) ?: run {
+                        // A conjunction or pause in a question is not a voice macro.
+                        // Never delegate a partial command sequence or bypass the guards above.
+                        if (actions.isEmpty() && !explicitChain.containsMatchIn(standalone) &&
+                            EverydaySpeech.isQuestion(standalone)) return null
+                        return UNSUPPORTED
+                    }
                     val allowed = when (intent) {
                         is BasicVoiceIntent.InstantMathOrConvert, is BasicVoiceIntent.InAppControl -> true
                         is BasicVoiceIntent.AudioMediaControl -> intent.op in setOf("vibrate_mode", "ring_mode", "media_pause", "media_play")

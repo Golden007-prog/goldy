@@ -147,13 +147,41 @@ object BasicActions90kEngine {
     private val stopTokens = (STOP_PHRASES + STOP_LISTENING_PHRASES).map { " $it " }
     private val stopPunctuation = Regex("""[\s.,!?।॥:—–-]+""")
     private val sentenceRequest = Regex(
-        """^(?:i (?:can(?:not|['’]?t| not)|don['’]?t) understan[dt]|(?:please )?explain this (?:sentence|line|paragraph)|sentence ka matlab)(?:\s|$)"""
+        """^(?:(?:(?:i )?(?:can(?:not|['’]?t| not)|don['’]?t) understan[dt]|understand|explain) """ +
+            """(?:this|that|the) (?:sentence|line|paragraph|passage|word)|sentence ka matlab)(?:\s|$)"""
     )
-    private val cameraRequest = Regex(
+
+    // Allow full follow-up questions after an explicit camera or scan request.
+    // Ambiguous "this" and "see" questions need a visual referent or a bare deictic phrase.
+    private val directedVision = Regex(
         """^(?:(?:open|start|use|launch)(?: the| my)? camera(?: app)? (?:.* )?(?:what|see|scan|read|check|how|identify|explain|describe|translate)|""" +
-            """what (?:is )?this(?: product)?|how (?:to|do i) use this|(?:scan|identify|describe|explain) (?:this |the |a )?(?:product|label|page|document|receipt|object)|""" +
-            """what (?:do|can) you see|what am i looking at|what is in front of me|describe (?:the |this )?scene|what is happening in front of me|क्या दिख रहा है|क्या देख रहे हो|क्या है ये|क्या हो रहा है सामने|কি দেখছো|কী দেখতে পাচ্ছ|kya dikh raha hai|kya dekh rahe ho|scan this|(?:read|translate) this (?:page|label|document) (?:with|using) (?:the |my )?camera|(?:can you )?see this|ye kya hai)(?:\s|$)"""
+            """(?:scan|identify|describe|explain) (?:this |the |a )?(?:product|label|page|document|receipt|object|bottle|package)|""" +
+            """scan this|(?:read|translate) this (?:page|label|document) (?:with|using) (?:the |my )?camera)(?:\s|$)"""
     )
+    private val visualQuestion = Regex(
+        """(?:(?:what (?:is )?this|how (?:to|do i) use this)(?: (?:product|object|item|thing|medicine|bottle|package|label|device|tool|plant|flower|fruit|food|place|sign|building|book|box|machine|ingredient|tablet|cream|charger|appliance))?""" +
+            """(?: called| used for| for|(?: and)? how (?:to|do i) use (?:this|it))?|""" +
+            """(?:what (?:do|can) you see|what am i looking at|(?:can you )?see this|describe (?:the |this )?scene)(?: here| in front of me| around me| through (?:the |my )?camera)?|""" +
+            """what is (?:happening )?in front of me|क्या दिख रहा है|क्या देख रहे हो|क्या है ये|क्या हो रहा है सामने|কি দেখছো|কী দেখতে পাচ্ছ|kya dikh raha hai|kya dekh rahe ho|ye kya hai)"""
+    )
+    private fun cameraRequest(q: String) = directedVision.containsMatchIn(q) || visualQuestion.matches(q)
+
+    private fun torchPattern(mode: String): Regex {
+        val light = """(?:my |the )?(?:flashlight|flash light|torch|flash|light)"""
+        return Regex("""(?:(?:turn|switch|put) $mode $light|(?:(?:turn|switch|put) )?$light $mode(?: karo)?)""")
+    }
+    private val torchOn = torchPattern("on")
+    private val torchOff = torchPattern("off")
+    private val batteryRequest = Regex(
+        """(?:(?:what(?:['’]s| is)(?: my| the)|tell me(?: my| the)?|check(?: my| the)?|my|show(?: my| the)?) )?""" +
+            """(?:phone['’]s )?battery(?: level| percent(?:age)?| status| charge)?(?: left| remaining)?|""" +
+            """(?:how much|what percent(?:age)?(?: of my)?) battery(?: (?:is )?(?:left|remaining)| do i have(?: left)?)?"""
+    )
+    private val storageRequest = Regex(
+        """(?:(?:check|show|tell me)(?: my| the)? |what(?: is|['’]s) my )?(?:free |available )?storage(?: space| status)?(?: (?:is )?(?:left|free|available|remaining))?|""" +
+            """how much (?:free |available )?storage(?: space)?(?: (?:is )?(?:left|available|free|remaining)| do i have(?: left)?)?"""
+    )
+    private val networkRequest = Regex("""(?:(?:show|check|what is|what['’]s)(?: my| the)? )?(?:wi-?fi|network) status|am i online""")
     private val qrRequest = Regex("""(?:(?:scan|open|read|use) )?(?:(?:this|the|a) )?(?:qr(?: code| scanner)?|google lens)""")
 
     // Whole requests only. A literal like "type take a selfie" must not switch apps.
@@ -169,7 +197,7 @@ object BasicActions90kEngine {
 
     fun isContextQuestion(text: String): Boolean {
         val q = cleanPoliteWrappers(WakeWordMatcher.extractAfterWake(text).second)
-        return sentenceRequest.containsMatchIn(q) || cameraRequest.containsMatchIn(q)
+        return sentenceRequest.containsMatchIn(q) || cameraRequest(q)
     }
 
     val FAMILIES: List<BasicActionFamilyMeta> = listOf(
@@ -615,6 +643,8 @@ object BasicActions90kEngine {
             return BasicVoiceIntent.ClickOnScreen(label, q.startsWith("long press ") || q.startsWith("hold "), paymentBlocked = true)
         }
 
+        ClockQuestions.simpleKind(q)?.let { return BasicVoiceIntent.ReadDeviceStatus(it) }
+
         // Ordinary photos stay in the device camera. Product questions use the explicit analysis flow below.
         when {
             photoCamera.matches(q) -> return BasicVoiceIntent.HardwareCameraTorch("native_camera")
@@ -674,9 +704,7 @@ object BasicActions90kEngine {
 
         val rawOriginalPayload = preserveOriginalAfterWake(rawTranscript)
         // 2. Kindle / Browser Sentence Explainer & Screen Reader
-        if (sentenceRequest.containsMatchIn(q) || q.startsWith("understand this sentence") ||
-            q.startsWith("can't understand") || q.startsWith("cannot understand")
-        ) {
+        if (sentenceRequest.containsMatchIn(q)) {
             return BasicVoiceIntent.ScreenReadOrExplain("explain_sentence", rawOriginalPayload)
         }
         if (q == "read this screen" || q == "read screen" || q == "read this page" || q == "read aloud" || q == "what is on my screen") {
@@ -684,17 +712,41 @@ object BasicActions90kEngine {
         }
 
         // 3. Hardware Camera Vision / Torch
-        if (q.contains("flashlight on") || q.contains("torch on") || q.contains("turn on flashlight") ||
-            q.contains("turn on torch") || q.contains("light on") || q.contains("flash on")
-        ) return BasicVoiceIntent.HardwareCameraTorch("torch_on")
-        if (q.contains("flashlight off") || q.contains("torch off") || q.contains("turn off flashlight") ||
-            q.contains("turn off torch") || q.contains("light off") || q.contains("flash off")
-        ) return BasicVoiceIntent.HardwareCameraTorch("torch_off")
+        if (torchOn.matches(q)) return BasicVoiceIntent.HardwareCameraTorch("torch_on")
+        if (torchOff.matches(q)) return BasicVoiceIntent.HardwareCameraTorch("torch_off")
         if (qrRequest.matches(q)) return BasicVoiceIntent.HardwareCameraTorch("qr_scanner")
-        if (cameraRequest.containsMatchIn(q)) return BasicVoiceIntent.HardwareCameraTorch("goldy_vision", rawOriginalPayload)
+        if (cameraRequest(q)) return BasicVoiceIntent.HardwareCameraTorch("goldy_vision", rawOriginalPayload)
 
         // 4. Voice Typing / Dictation ("type for me", "type for me hello", "write for me ...", "likho ...")
         parseTypingIntent(q, rawOriginalPayload)?.let { return it }
+
+        // Whole status requests take precedence over questions and settings keywords.
+        when {
+            batteryRequest.matches(q) ->
+                return BasicVoiceIntent.ReadDeviceStatus("battery")
+            q in listOf("what time is it", "tell me the time", "time", "current time", "what's the time", "kitne baje hain", "time kya hua") ->
+                return BasicVoiceIntent.ReadDeviceStatus("time")
+            q in listOf("what is the date", "today's date", "date", "what day is it", "aaj ki tareekh") ->
+                return BasicVoiceIntent.ReadDeviceStatus("date")
+            networkRequest.matches(q) ->
+                return BasicVoiceIntent.ReadDeviceStatus("network")
+            storageRequest.matches(q) ->
+                return BasicVoiceIntent.ReadDeviceStatus("storage")
+            q in setOf("ram", "free ram", "ram status", "ram left", "memory status", "free memory", "how much ram is left", "how much ram is free") ->
+                return BasicVoiceIntent.ReadDeviceStatus("memory")
+            q == "clear clipboard" || q == "empty clipboard" ->
+                return BasicVoiceIntent.ReadDeviceStatus("clear_clipboard")
+            q in listOf("read clipboard", "read my clipboard", "what is in my clipboard", "what is on my clipboard", "clipboard") ->
+                return BasicVoiceIntent.ReadDeviceStatus("clipboard")
+        }
+
+        if (EverydaySpeech.negatesAction(q)) return null
+        if (EverydaySpeech.isQuestion(q)) {
+            // "Where Is My Train khol do" names a real app. Do not resolve arbitrary
+            // question text as an unknown app just because it ends in a launch verb.
+            return if (q in appsByName || hinglishRe.matches(q))
+                parseOpenApp(q)?.takeIf { it.packageHint != null } else null
+        }
 
         // 5. Text Field Editing & Keyboard Controls
         when {
@@ -763,26 +815,6 @@ object BasicActions90kEngine {
 
         // 13. Quick Settings Panels
         parseSettingsPanel(q)?.let { return it }
-
-        // 14. Phone Status Readouts (Battery / Time / Date / Network)
-        when {
-            q.contains("battery") && (q.contains("level") || q.contains("percent") || q.contains("status") || q.contains("how much") || q == "battery") ->
-                return BasicVoiceIntent.ReadDeviceStatus("battery")
-            q in listOf("what time is it", "tell me the time", "time", "current time", "what's the time", "kitne baje hain", "time kya hua") ->
-                return BasicVoiceIntent.ReadDeviceStatus("time")
-            q in listOf("what is the date", "today's date", "date", "what day is it", "aaj ki tareekh") ->
-                return BasicVoiceIntent.ReadDeviceStatus("date")
-            q.contains("wifi status") || q.contains("network status") || q.contains("am i online") ->
-                return BasicVoiceIntent.ReadDeviceStatus("network")
-            q.contains("storage") && (q.contains("left") || q.contains("free") || q.contains("space") || q.contains("status") || q == "storage") ->
-                return BasicVoiceIntent.ReadDeviceStatus("storage")
-            q in setOf("ram", "free ram", "ram status", "ram left", "memory status", "free memory", "how much ram is left", "how much ram is free") ->
-                return BasicVoiceIntent.ReadDeviceStatus("memory")
-            q == "clear clipboard" || q == "empty clipboard" ->
-                return BasicVoiceIntent.ReadDeviceStatus("clear_clipboard")
-            q.contains("read clipboard") || q.contains("what is in my clipboard") || q == "clipboard" ->
-                return BasicVoiceIntent.ReadDeviceStatus("clipboard")
-        }
 
         // 15. System Global Navigation Keys
         when (q) {

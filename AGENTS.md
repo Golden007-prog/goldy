@@ -1,4 +1,4 @@
-# AGENTS.md — Goldy v5.2.0 Monochrome Motion AI Companion (`Golden007-prog/goldy`)
+# AGENTS.md — Goldy v5.2.2 Monochrome Motion AI Companion (`Golden007-prog/goldy`)
 
 Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 
@@ -17,12 +17,12 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
     - `model/LanguageAndVoiceCatalog.kt`: **`232` particular languages, regional dialects & global accents** + **`260` selectable voices** (`My Cloned Voice` + `222` `bulbul:v4-flash` personas + `37` `bulbul:v3` studio voices) + native 12s reading scripts & preview sentences for all 12 clone languages.
   - **Consumer screens** use `GoldenSankalpApp.kt`, the onboarding and profile flows, Voice studio, five Life sections, Family and Post. `LifeCommands.kt` owns account-scoped persistence and the eight progress values. The emergency card and 12-language phrasebook are in `OfflineAccessSheet.kt`.
   - **Platform bridges** call `LocalCommands.handleChecked` before platform-specific actions. Validate every step before a macro mutates state. Preserve unsupported-action guidance on iOS. Android uses a single background recorder with a 420 ms echo guard and an explicit handoff to the manual microphone.
-- **Native Android App (`androidApp/`)** uses package `in.goldenskaraoke.sankalp`, label **Goldy**, **`versionCode = 11`** and **`versionName = "5.2.0"`**.
+- **Native Android App (`androidApp/`)** uses package `in.goldenskaraoke.sankalp`, label **Goldy**, **`versionCode = 13`** and **`versionName = "5.2.2"`**.
   - `MainActivity.kt` syncs Android status/nav bar icon luminance via `WindowCompat.getInsetsController` + `OnSharedPreferenceChangeListener` (unregistered in `onDestroy`).
   - `PhoneVoiceController.kt` handles `InstantMathOrConvert`, `InAppControl` (`__NAV__:`), ringer modes, `StatFs` storage, `ActivityManager` RAM, OTP-redacted clipboard, QR/Lens, safe `ACTION_DIAL` for emergency shortcodes (`112`/`100`/`108`/`911`).
   - `SystemCamera.kt` opens the phone camera. `UniversalCameraHudController.kt` may process one live preview per question from the opted-in, unlocked, focused Samsung Camera window on Android 14+. The alternative `TouchlessCameraVisionActivity.kt` uses CameraX Preview and ImageAnalysis. Keep the shutter untouched. Never save preview frames, read the full display or bypass protected windows.
   - `SkydiveOverlayService.kt` uses only `specialUse | microphone`. `WakeTemplate.kt` matches the optional local wake pattern after owner verification. Local matches may only acknowledge the wake phrase. Keep call, playback, dictation, stop and account checks before all commands.
-- **Native iOS App (`iosApp/`)** uses bundle `in.goldenskaraoke.sankalp.ios`, display name **Goldy**, version **5.2.0** and build **11**.
+- **Native iOS App (`iosApp/`)** uses bundle `in.goldenskaraoke.sankalp.ios`, display name **Goldy**, version **5.2.2** and build **13**.
 - **Supabase** project `rxtwlaxkkmbhjfrldchi` in `eu-central-1`. Migration 008 defines the original phrase catalog. A read-only check on 26 December 2026 found 512 rows and a total of 524,288 phrase variants. The on-device planner index has separate semantics. Do not add these totals together.
 - **Vercel Portal (`vercel-portal/`)**: Deployed to `https://goldenskaraoke.in` (installer card, App Links, Universal Links, OAuth bounce, `/api/og`).
 
@@ -41,6 +41,10 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
   - `adb -s RZ8T50YNPMF pull /sdcard/goldy_shot.png <local-path.png>`
 - Connected device: Samsung Galaxy A23 (`RZ8T50YNPMF`, Android 14 / SDK 34).
 - **Verification record** is in `docs/CODEX_MORNING_ITERATION_LOG.md`. Run `python -B tools/verify_goldy_audits.py` to check the audit export. Use the completed run counts below.
+
+## 5.2.1 verification
+
+Android build 12 passed 690 shared, 8 Android and 101 offline edge tests. The live router is version 9. Both mobile command entry points consult `ClockQuestions.answer` for time and date before assistant requests. Keep questions about using a control separate from commands to operate it. The short-lived conversation context must never retain screen reads, private codes or payment requests. See [5.2.1 verification](docs/GOLDY_5_2_1_RELEASE.md).
 
 ## 5.2.0 verification
 

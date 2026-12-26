@@ -80,6 +80,9 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import `in`.goldenskaraoke.sankalp.engine.FrameDeltaGate
 import `in`.goldenskaraoke.sankalp.model.InkOverlayOp
 import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
+import `in`.goldenskaraoke.sankalp.network.Conversation
+import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
+import kotlinx.coroutines.ensureActive
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +126,7 @@ class SkydiveOverlayService : Service() {
     private lateinit var lifecycleOwner: OverlayLifecycleOwner
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val repo = SarvamSupabaseRepository()
+    private val answers = ConsumerRepository()
     private val bridge = PlatformBridge()
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -750,15 +754,7 @@ class SkydiveOverlayService : Service() {
         pendingVoiceReply?.cancel()
         if (!VoiceIdentityVerifier.isReadyForHandsFree(this)) return
         val v3Prefs = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
-        val selectedVoiceId = v3Prefs.getString("selected_voice_id", "").orEmpty()
-        val selectedVoiceModel = v3Prefs.getString("selected_voice_model", "").orEmpty()
-        val clonedVoiceId = v3Prefs.getString("cloned_voice_id", "").orEmpty()
-        val voicePace = v3Prefs.getString("voice_pace", "1.0")?.toFloatOrNull() ?: 1.0f
-        val dialectLabel = v3Prefs.getString("selected_dialect_label", locale).orEmpty()
-        val refAudio = if (selectedVoiceId == "cloned_owner" && !clonedVoiceId.startsWith("svc-")) {
-            VoiceIdentityVerifier.getReferenceWavBase64(this)
-        } else ""
-
+        val owner = ReminderReceiver.currentOwner(this) ?: return
         when (val out = PhoneVoiceController.executeLocalOrRoute(this, rawText)) {
             is PhoneVoiceController.CommandOutcome.EmergencyStop -> handleVoiceEmergencyStop()
             is PhoneVoiceController.CommandOutcome.ArmDictationMode -> {
@@ -767,6 +763,7 @@ class SkydiveOverlayService : Service() {
                 showAmbientCapsule("Typing Mode Ready", "Speak now — Goldy will type into the active box.", "listening")
             }
             is PhoneVoiceController.CommandOutcome.HandledLocally -> {
+                Conversation.clear()
                 if (out.message.startsWith("__NAV__:")) {
                     val payload = out.message.removePrefix("__NAV__:")
                     val op = payload.substringBefore("|")
@@ -790,8 +787,10 @@ class SkydiveOverlayService : Service() {
                 } else {
                     `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary = out.message
                     showAmbientCapsule("Goldy", out.message, "ripple")
-                    if (out.message.length <= 120) {
-                        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal(out.message)
+                    bridge.speakLocalAnswer(out.message)
+                    if (appForeground && out.message.isNotBlank() &&
+                        !`in`.goldenskaraoke.sankalp.brain.CommandSafety.isSensitiveField(out.message)) {
+                        Conversation.responses.tryEmit(Conversation.Spoken(owner, Conversation.local(out.message)))
                     }
                 }
             }
@@ -802,88 +801,22 @@ class SkydiveOverlayService : Service() {
                     `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal(feedback)
                 }
             }
-            is PhoneVoiceController.CommandOutcome.NeedsKindleExplain -> {
-                val pageText = SankalpAccessibilityService.instance?.dumpActiveScreenSummary().orEmpty()
-                showAmbientCapsule("Explaining Sentence...", "Matching on-screen text in your language.", "reader")
-                pendingVoiceReply = serviceScope.launch {
-                    val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        runCatching {
-                            val conn = (java.net.URL("${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_URL}/functions/v1/skydive-router").openConnection() as java.net.HttpURLConnection).apply {
-                                requestMethod = "POST"
-                                connectTimeout = 10_000
-                                readTimeout = 25_000
-                                doOutput = true
-                                setRequestProperty("Content-Type", "application/json")
-                                setRequestProperty("Authorization", "Bearer ${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_REALTIME_JWT}")
-                            }
-                            val body = kotlinx.serialization.json.buildJsonObject {
-                                put("action", kotlinx.serialization.json.JsonPrimitive("kindle_sentence_explain"))
-                                put("spokenUtterance", kotlinx.serialization.json.JsonPrimitive(out.spokenSentence))
-                                put("viewportParagraph", kotlinx.serialization.json.JsonPrimitive(pageText.take(2000)))
-                                put("locale", kotlinx.serialization.json.JsonPrimitive(locale))
-                                if (selectedVoiceId.isNotBlank()) put("speakerId", kotlinx.serialization.json.JsonPrimitive(selectedVoiceId))
-                                if (selectedVoiceModel.isNotBlank()) put("ttsModel", kotlinx.serialization.json.JsonPrimitive(selectedVoiceModel))
-                                if (clonedVoiceId.isNotBlank()) put("voiceId", kotlinx.serialization.json.JsonPrimitive(clonedVoiceId))
-                                if (refAudio.isNotBlank()) put("refAudioBase64", kotlinx.serialization.json.JsonPrimitive(refAudio))
-                                put("pace", kotlinx.serialization.json.JsonPrimitive(voicePace.toDouble()))
-                            }.toString()
-                            conn.outputStream.use { it.write(body.toByteArray()) }
-                            val raw = conn.inputStream.bufferedReader().readText()
-                            json.decodeFromString(kotlinx.serialization.json.JsonObject.serializer(), raw)
-                        }.getOrNull()
-                    }
-                    val meaning = reply?.get("simpleMeaningNative")?.toString()?.trim('"').orEmpty()
-                    val audioB64 = reply?.get("audioBase64")?.toString()?.trim('"').orEmpty()
-                    if (meaning.isNotBlank()) {
-                        showAmbientCapsule("Sentence Meaning", meaning, "reader")
-                    }
-                    if (audioB64.length > 100 && audioB64 != "null") {
-                        bridge.playBase64Wav(audioB64)
-                    }
-                }
-            }
+            is PhoneVoiceController.CommandOutcome.NeedsKindleExplain,
             is PhoneVoiceController.CommandOutcome.NeedsAssistant -> {
-                showAmbientCapsule("Thinking...", out.query.take(90), "listening")
+                val reading = out is PhoneVoiceController.CommandOutcome.NeedsKindleExplain
+                val question = if (reading) (out as PhoneVoiceController.CommandOutcome.NeedsKindleExplain).spokenSentence
+                    else (out as PhoneVoiceController.CommandOutcome.NeedsAssistant).query
+                showAmbientCapsule("Goldy", "Thinking…", "ripple")
                 pendingVoiceReply = serviceScope.launch {
-                    val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        runCatching {
-                            val conn = (java.net.URL("${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_URL}/functions/v1/skydive-router").openConnection() as java.net.HttpURLConnection).apply {
-                                requestMethod = "POST"
-                                connectTimeout = 10_000
-                                readTimeout = 25_000
-                                doOutput = true
-                                setRequestProperty("Content-Type", "application/json")
-                                setRequestProperty("Authorization", "Bearer ${`in`.goldenskaraoke.sankalp.network.SankalpConfig.SUPABASE_REALTIME_JWT}")
-                            }
-                            val screen = SankalpAccessibilityService.instance?.dumpActiveScreenSummary().orEmpty().take(2500)
-                            val body = kotlinx.serialization.json.buildJsonObject {
-                                put("action", kotlinx.serialization.json.JsonPrimitive("assistant_chat"))
-                                put("userQuery", kotlinx.serialization.json.JsonPrimitive(out.query))
-                                put("screenText", kotlinx.serialization.json.JsonPrimitive(screen))
-                                put("locale", kotlinx.serialization.json.JsonPrimitive(locale))
-                                put("dialectLabel", kotlinx.serialization.json.JsonPrimitive(dialectLabel))
-                                put("wantTts", kotlinx.serialization.json.JsonPrimitive(true))
-                                if (selectedVoiceId.isNotBlank()) put("speakerId", kotlinx.serialization.json.JsonPrimitive(selectedVoiceId))
-                                if (selectedVoiceModel.isNotBlank()) put("ttsModel", kotlinx.serialization.json.JsonPrimitive(selectedVoiceModel))
-                                if (clonedVoiceId.isNotBlank()) put("voiceId", kotlinx.serialization.json.JsonPrimitive(clonedVoiceId))
-                                if (refAudio.isNotBlank()) put("refAudioBase64", kotlinx.serialization.json.JsonPrimitive(refAudio))
-                                put("pace", kotlinx.serialization.json.JsonPrimitive(voicePace.toDouble()))
-                            }.toString()
-                            conn.outputStream.use { it.write(body.toByteArray()) }
-                            val raw = conn.inputStream.bufferedReader().readText()
-                            json.decodeFromString(kotlinx.serialization.json.JsonObject.serializer(), raw)
-                        }.getOrNull()
-                    }
-                    val text = reply?.get("replyText")?.toString()?.trim('"').orEmpty()
-                    val audioB64 = reply?.get("audioBase64")?.toString()?.trim('"').orEmpty()
-                    if (text.isNotBlank()) {
-                        showAmbientCapsule("Goldy", text.take(180), "ripple")
-                    } else {
-                        showAmbientCapsule("Goldy", "Could not reach assistant right now.", "idle")
-                    }
-                    if (audioB64.length > 100 && audioB64 != "null") {
-                        bridge.playBase64Wav(audioB64)
-                    }
+                    val response = Conversation.answer(answers, bridge, question, locale, reading)
+                    ensureActive()
+                    if (owner != ReminderReceiver.currentOwner(this@SkydiveOverlayService) ||
+                        !VoiceIdentityVerifier.isReadyForHandsFree(this@SkydiveOverlayService)) return@launch
+                    showAmbientCapsule(if (reading) "Meaning" else "Goldy", response.replyText, "reader")
+                    val audio = response.audioBase64
+                    if (audio != null) bridge.playBase64Wav(audio)
+                    else bridge.speakLocalAnswer(response.nativeSpokenText.ifBlank { response.replyText })
+                    if (appForeground) Conversation.responses.tryEmit(Conversation.Spoken(owner, response))
                 }
             }
         }
@@ -991,6 +924,8 @@ class SkydiveOverlayService : Service() {
         voiceEngine?.stop()
         voiceEngine = null
         serviceScope.cancel()
+        answers.close()
+        Conversation.clear()
         runCatching { edgeCanvasView?.let { wm.removeViewImmediate(it) } }
         runCatching { capsuleView?.let { wm.removeViewImmediate(it) } }
         edgeCanvasView = null

@@ -95,6 +95,9 @@ object PhoneVoiceController {
     }
 
     fun executeLocalOrRoute(context: Context, rawTranscript: String): CommandOutcome {
+        `in`.goldenskaraoke.sankalp.brain.ClockQuestions.answer(rawTranscript)?.let {
+            return CommandOutcome.HandledLocally(it)
+        }
         val spoken = `in`.goldenskaraoke.sankalp.brain.EverydaySpeech.canonical(rawTranscript)
         if (spoken.isNotBlank() && `in`.goldenskaraoke.sankalp.brain.WakeWordMatcher.extractAfterWake(spoken) == (true to "")) {
             `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.playWakeAckTone()

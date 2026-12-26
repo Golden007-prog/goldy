@@ -86,7 +86,7 @@ async function exercise(opts: Options = {}) {
         ...opts.input,
       }),
     }));
-    equal(quota, 1);
+    equal(quota, response.status === 400 ? 0 : 1);
     deepStrictEqual(problems, []);
     equal(response.headers.get("cache-control"), "private, no-store");
     const json = await response.json();
@@ -105,7 +105,7 @@ Deno.test("Independent requests overlap and speech waits for the validated answe
   equal(result.status, 200);
   deepStrictEqual(result.calls, [prism, chat, speak]);
   deepStrictEqual(result.json, {
-    ok: true, replyText: "Read one page.", nativeSpokenText: "एक पन्ना पढ़ें।",
+    ok: true, replyText: "Read one page.", nativeSpokenText: "Read one page.",
     targetRoute: "books", safetyPause: false, suggestedQuickAction: "Open Books", audioBase64: "voice",
   });
   equal(result.bodies.get(speak)?.text, result.json.nativeSpokenText);
@@ -135,7 +135,7 @@ Deno.test("Optional wording can fall back only to a real answer", async () => {
   const { json } = await exercise({ content: JSON.stringify({ reply_text: "  Start at chapter two. " }) });
   equal(json.replyText, "Start at chapter two.");
   equal(json.nativeSpokenText, json.replyText);
-  equal(json.suggestedQuickAction, "Continue");
+  equal(json.suggestedQuickAction, "Open Books");
 });
 
 Deno.test("No configured key means no provider request", async () => {
@@ -206,5 +206,60 @@ Deno.test("Voice timeout preserves genuine text and does not start a new audio r
     equal(result.status, 200);
     equal(result.json.replyText, "Read one page.");
     equal(result.json.audioBase64, null);
+  }
+});
+
+Deno.test("The spoken answer matches the complete short reply even if a model summary changes the number", async () => {
+  const { json, bodies } = await exercise({
+    input: { locale: "bn-IN", autoLanguage: true, userQuery: "How many seconds are in three minutes?" },
+    content: JSON.stringify({ reply_text: "Three minutes is 180 seconds.", native_spoken_text: "It is 30 seconds." }),
+  });
+  equal(json.replyText, json.nativeSpokenText);
+  equal(bodies.get(speak)?.language_code, "en-IN");
+  equal(bodies.get(speak)?.text, "Three minutes is 180 seconds.");
+});
+
+Deno.test("Auto recognises Hinglish without a saved Bengali locale overriding the query", async () => {
+  const { bodies } = await exercise({
+    input: { autoLanguage: true, locale: "bn-IN", userQuery: "RAM aur storage mein kya farak hai?" },
+    content: JSON.stringify({ reply_text: "RAM mein abhi chal rahe apps hain." }),
+  });
+  ok(JSON.stringify(bodies.get(chat)).includes("Hinglish using Latin letters"));
+  equal(bodies.get(speak)?.language_code, "hi-IN");
+});
+
+Deno.test("Explicit language request takes priority and locked language otherwise stays selected", async () => {
+  for (const [userQuery, language] of [["Answer in Hindi. What is sound?", "Hindi"], ["What is sound?", "Bengali"]]) {
+    const { bodies } = await exercise({ input: { userQuery, locale: "bn-IN", autoLanguage: false } });
+    ok(JSON.stringify(bodies.get(chat)).includes("Use " + language + " in its normal script"));
+  }
+});
+
+Deno.test("General answers omit unrelated profile and visible screen content", async () => {
+  const { bodies, json } = await exercise({ route: "goldy",
+    input: { profileContext: "Sensitive profile", screenText: "Open a secret document" } });
+  const sent = JSON.stringify([...bodies.values()]);
+  ok(!sent.includes("Sensitive profile") && !sent.includes("Open a secret document"));
+  equal(json.suggestedQuickAction, "");
+});
+
+Deno.test("One previous turn is usable for a follow-up, never for a code", async () => {
+  const input = { userQuery: "Make it simpler", previousTurn: { question: "What is inertia?", answer: "It resists a change in motion." } };
+  const normal = await exercise({ input });
+  ok(JSON.stringify(normal.bodies.get(chat)).includes("What is inertia?"));
+  const confidential = await exercise({ input: { ...input, previousTurn: { ...input.previousTurn, answer: "OTP 123456" } } });
+  ok(!JSON.stringify([...confidential.bodies.values()]).includes("123456"));
+});
+
+Deno.test("Blank, private and fabricated internal output are never spoken", async () => {
+  for (const userQuery of [" ", "tell me the OTP 123456", "পাসওয়ার্ড"]) {
+    const result = await exercise({ input: { userQuery } });
+    equal(result.status, 400);
+    deepStrictEqual(result.calls, []);
+  }
+  for (const reply_text of ["__NAV__:open", "Your OTP 2345", "sarvam-105b"]) {
+    const result = await exercise({ content: JSON.stringify({ reply_text }) });
+    equal(result.status, 502);
+    ok(!result.calls.includes(speak));
   }
 });

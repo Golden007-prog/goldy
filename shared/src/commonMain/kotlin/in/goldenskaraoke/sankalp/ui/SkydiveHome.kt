@@ -189,7 +189,7 @@ internal fun SkydiveHome(
                 Text(lastReply.replyText, color = p.text, lineHeight = 24.sp, fontSize = 16.sp,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite })
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (lastReply.audioBase64 != null) SelectPill(if (playingAudio) "Stop audio" else "Listen", true, onToggleAudio)
+                    if (lastReply.replyText.isNotBlank()) SelectPill(if (playingAudio) "Stop audio" else "Listen", true, onToggleAudio)
                     if (lastReply.targetRoute != "goldy" && lastReply.suggestedQuickAction.isNotBlank())
                         SelectPill(lastReply.suggestedQuickAction, false, { onRoute(lastReply.targetRoute) })
                     SelectPill("Done", false, onDismissReply)

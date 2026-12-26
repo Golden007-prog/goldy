@@ -1,5 +1,6 @@
 package `in`.goldenskaraoke.sankalp.platform
 
+import `in`.goldenskaraoke.sankalp.brain.CommandSafety
 import `in`.goldenskaraoke.sankalp.brain.VoiceLevel
 import android.content.Context
 import android.content.Intent
@@ -14,11 +15,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.PowerManager
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -26,7 +28,6 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
-import java.util.UUID
 
 interface AndroidNativeHost {
     fun getContext(): Context
@@ -128,23 +129,33 @@ object AndroidAudioCoordinator {
     var onUpdateVoiceLocale: ((String, Boolean) -> Unit)? = null
 
     private var mediaPlayer: MediaPlayer? = null
-    private var localTts: TextToSpeech? = null
+    // Speech engine discovery and voice selection can block on Binder. Keep them off the UI thread.
+    private val speechHandler by lazy {
+        Handler(HandlerThread("GoldySpeech").apply { start() }.looper)
+    }
+    private class LocalReply(val id: String, val text: String)
+    @Volatile private var localReply: LocalReply? = null
+    @Volatile private var localTts: TextToSpeech? = null
+    private var replySequence = 0L
+    private var engineGeneration = 0L
     private var localTtsReady: Boolean = false
-    private var pendingQuickSpeech: String? = null
+    private var queuedId: String? = null
+    private var speechTimeout: Runnable? = null
+    private var activeTones = 0
     private var recorder: AudioRecord? = null
     private var recordingThread: Thread? = null
     private var pcmBuffer = ByteArrayOutputStream()
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun initContext(ctx: Context) {
         appContext = ctx.applicationContext
     }
 
+    @Synchronized
     fun playWakeAckTone() {
-        val wasPlaying = isPlayingAudio
         val now = System.currentTimeMillis()
         muteVadUntilMs = now + 420L
-        if (!wasPlaying) isPlayingAudio = true
+        activeTones++
+        isPlayingAudio = true
         Thread {
             runCatching {
                 val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60)
@@ -152,64 +163,225 @@ object AndroidAudioCoordinator {
                 Thread.sleep(150)
                 tg.release()
             }
-            lastPlaybackEndedAtMs = System.currentTimeMillis()
-            if (!wasPlaying && mediaPlayer == null) {
-                isPlayingAudio = false
+            synchronized(this@AndroidAudioCoordinator) {
+                activeTones--
+                lastPlaybackEndedAtMs = System.currentTimeMillis()
+                isPlayingAudio = activeTones > 0 || answerIsPlaying()
             }
         }.apply { isDaemon = true; name = "GoldyAckTone" }.start()
     }
 
+    @Synchronized
+    fun answerIsPlaying(): Boolean = mediaPlayer != null || localReply != null
+
+    @Synchronized
     fun speakQuickLocal(text: String) {
-        val clean = text.trim()
-        if (clean.isEmpty() || clean.length > 220) return
-        val ctx = resolveContext() ?: return
-        mainHandler.post {
-            if (localTts == null) {
-                pendingQuickSpeech = clean
-                runCatching {
-                    localTts = TextToSpeech(ctx.applicationContext) { status ->
-                        localTtsReady = status == TextToSpeech.SUCCESS
-                        if (localTtsReady) {
-                            localTts?.language = Locale("en", "IN")
-                            localTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                                override fun onStart(utteranceId: String?) {
-                                    isPlayingAudio = true
-                                }
-                                override fun onDone(utteranceId: String?) {
-                                    lastPlaybackEndedAtMs = System.currentTimeMillis()
-                                    if (mediaPlayer == null) isPlayingAudio = false
-                                }
-                                @Deprecated("Deprecated in Java")
-                                override fun onError(utteranceId: String?) {
-                                    lastPlaybackEndedAtMs = System.currentTimeMillis()
-                                    if (mediaPlayer == null) isPlayingAudio = false
-                                }
-                            })
-                            pendingQuickSpeech?.let { msg ->
-                                pendingQuickSpeech = null
-                                speakQuickInternal(msg)
-                            }
-                        }
-                    }
+        if (text.isBlank() || isManualRecording || mediaPlayer != null) return
+        val ctx = resolveContext()?.applicationContext ?: return
+        cancelLocalReply()
+        val id = "goldy_" + ++replySequence
+        localReply = LocalReply(id, text)
+        // Gate echo while the engine starts, including the gap before its onStart callback.
+        isPlayingAudio = true
+        if (!speechHandler.post { prepareSpeech(ctx, id) }) finishLocalReply(id)
+    }
+
+    // Only speak device voices. Neither a screen read nor a local answer should cause a network lookup.
+    private fun speechText(raw: String): String {
+        // Check before shortening: the privacy keyword can occur after the sensitive digits.
+        if (raw.length > 16_384 || raw.contains("[BLOCKED_OTP]") || raw.contains("PAYMENT_GUARD_STOP") ||
+            CommandSafety.isSensitiveField(raw) || CommandSafety.redactOtp(raw).second || CommandSafety.blocksCommand(raw)
+        ) return "Please check your screen and handle private details yourself."
+        val clean = raw.trim()
+        val limit = minOf(1200, TextToSpeech.getMaxSpeechInputLength())
+        if (clean.length <= limit) return clean
+        val prefix = clean.take(limit)
+        val sentence = prefix.indexOfLast { it in ".!?।॥؟\n" }
+        if (sentence >= limit / 2) return prefix.take(sentence + 1).trimEnd()
+        val space = prefix.indexOfLast { it.isWhitespace() }
+        return if (space > 0) prefix.take(space) else prefix.dropLastWhile { it.isHighSurrogate() }
+    }
+
+    private fun answerLocale(text: String, preferred: Locale): Locale {
+        // Select by the actual answer script, because many device confirmations are in English.
+        val counts = mutableMapOf<String, Int>()
+        for (c in text) {
+            if (!c.isLetter()) continue
+            val language = when (c.code) {
+                in 0x0900..0x097f -> when (preferred.language) {
+                    "mr", "ne", "sa", "kok", "doi" -> preferred.language
+                    else -> "hi"
                 }
-            } else if (localTtsReady) {
-                speakQuickInternal(clean)
-            } else {
-                pendingQuickSpeech = clean
+                in 0x0980..0x09ff -> if (preferred.language == "as") "as" else "bn"
+                in 0x0a00..0x0a7f -> "pa"
+                in 0x0a80..0x0aff -> "gu"
+                in 0x0b00..0x0b7f -> "or"
+                in 0x0b80..0x0bff -> "ta"
+                in 0x0c00..0x0c7f -> "te"
+                in 0x0c80..0x0cff -> "kn"
+                in 0x0d00..0x0d7f -> "ml"
+                in 0x0600..0x06ff -> if (preferred.language == "ar") "ar" else "ur"
+                in 0x0041..0x007a -> "en"
+                else -> preferred.language
             }
+            counts[language] = (counts[language] ?: 0) + 1
+        }
+        val language = counts.maxByOrNull { it.value }?.key ?: preferred.language
+        return if (preferred.language == language) preferred else Locale(language, "IN")
+    }
+
+    private fun Voice.installedOffline(): Boolean =
+        !isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features.orEmpty()
+
+    // Samsung voices may expose ISO-639-2 (eng) while the requested language uses ISO-639-1 (en).
+    private fun sameLanguage(a: Locale, b: Locale): Boolean =
+        a.language.equals(b.language, true) ||
+            runCatching { a.getISO3Language().equals(b.getISO3Language(), true) }.getOrDefault(false)
+
+    @Suppress("DEPRECATION")
+    private fun chooseVoice(engine: TextToSpeech, locale: Locale): Boolean {
+        // Reuse the engine's installed regional variant instead of requiring en-IN on a UK/US phone.
+        val current = runCatching { engine.voice }.getOrNull()
+        if (current != null && sameLanguage(current.locale, locale) && current.installedOffline()) return true
+        val best = runCatching { engine.voices }.getOrNull().orEmpty().asSequence()
+            .filter { sameLanguage(it.locale, locale) && it.installedOffline() }
+            .maxByOrNull { it.quality + (if (it.locale.country == locale.country) 1000 else 0) }
+        if (best != null && engine.setVoice(best) == TextToSpeech.SUCCESS) return true
+        // Some preinstalled engines expose embedded synthesis without a complete Voice catalogue.
+        val variants = if (locale.language == "en") listOf(locale, Locale.UK, Locale.US) else listOf(locale)
+        return variants.any { candidate ->
+            val features = runCatching { engine.getFeatures(candidate) }.getOrNull().orEmpty()
+            TextToSpeech.Engine.KEY_FEATURE_EMBEDDED_SYNTHESIS in features &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features &&
+                engine.setLanguage(candidate) >= TextToSpeech.LANG_AVAILABLE &&
+                engine.voice?.isNetworkConnectionRequired != true
         }
     }
 
-    private fun speakQuickInternal(text: String) {
-        runCatching {
+    private val publicClock = Regex("""(?:It’s [0-9]{1,2}:[0-9]{2} (?:AM|PM)\.|Abhi [0-9]{1,2}:[0-9]{2} (?:AM|PM) hai\.)""")
+
+    private val speechEvents = object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) { android.util.Log.d("GoldySpeech", "Playback started") }
+        override fun onDone(utteranceId: String?) {
+            android.util.Log.d("GoldySpeech", "Playback completed")
+            finishLocalReply(utteranceId)
+        }
+        override fun onStop(utteranceId: String?, interrupted: Boolean) = finishLocalReply(utteranceId)
+        @Deprecated("Deprecated in Java")
+        override fun onError(utteranceId: String?) = finishLocalReply(utteranceId)
+        override fun onError(utteranceId: String?, errorCode: Int) = finishLocalReply(utteranceId)
+    }
+
+    private fun prepareSpeech(ctx: Context, id: String) {
+        if (localReply?.id != id) return
+        if (localTtsReady) return speakPending(ctx)
+        if (localTts != null) return // The pending engine callback will take the newest reply.
+        val generation = ++engineGeneration
+        try {
+            localTts = TextToSpeech(ctx) { status ->
+                // Some engines invoke onInit before the constructor returns.
+                speechHandler.post {
+                    if (generation != engineGeneration) return@post
+                    val attached = status == TextToSpeech.SUCCESS && runCatching {
+                        localTts?.setOnUtteranceProgressListener(speechEvents) == TextToSpeech.SUCCESS
+                    }.getOrDefault(false)
+                    if (!attached) return@post discardEngine()
+                    localTtsReady = true
+                    speakPending(ctx)
+                }
+            }
+            speechHandler.postDelayed({
+                if (generation == engineGeneration && !localTtsReady) discardEngine()
+            }, 8_000L)
+        } catch (_: Exception) {
+            discardEngine()
+        }
+    }
+
+    private fun discardEngine() {
+        engineGeneration++
+        localTtsReady = false
+        val failed = localTts
+        localTts = null
+        finishLocalReply(localReply?.id)
+        runCatching { failed?.shutdown() }
+    }
+
+    private fun speakPending(ctx: Context) {
+        val engine = localTts ?: return
+        val reply = localReply ?: return
+        val id = reply.id
+        if (queuedId == id) return
+        queuedId = id
+        try {
+            val prefs = ctx.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
+            val selected = Locale.forLanguageTag(prefs.getString("active_voice_locale", "en-IN").orEmpty().replace('_', '-'))
+            val preferred = selected.takeIf { it.language.isNotBlank() } ?: Locale("en", "IN")
+            var text = speechText(reply.text)
+            val target = answerLocale(text, preferred)
+            if (!chooseVoice(engine, target)) {
+                // Only a fixed, non-personal clock readout can use the system language fallback.
+                // Never use an unknown network voice for screen text, clipboard or personal replies.
+                if (publicClock.matches(text)) {
+                    val ready = listOf(Locale.UK, Locale.US, Locale.ENGLISH).any {
+                        engine.setLanguage(it) >= TextToSpeech.LANG_AVAILABLE
+                    }
+                    if (!ready || engine.voice?.isNetworkConnectionRequired == true) {
+                        android.util.Log.w("GoldySpeech", "No installed clock voice")
+                        return finishLocalReply(id)
+                    }
+                } else {
+                    if (target.language == "en" || !chooseVoice(engine, Locale("en", "IN"))) {
+                        android.util.Log.w("GoldySpeech", "No installed voice")
+                        return finishLocalReply(id)
+                    }
+                    text = "Please read the answer on your screen. This language voice is unavailable."
+                }
+            }
+            val pace = prefs.getString("voice_pace", null)?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 1f
+            engine.setSpeechRate(pace.coerceIn(0.65f, 1.5f))
             val params = Bundle().apply {
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                @Suppress("DEPRECATION")
+                putString(TextToSpeech.Engine.KEY_FEATURE_EMBEDDED_SYNTHESIS, "true")
             }
-            isPlayingAudio = true
-            localTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "goldy_${UUID.randomUUID()}")
-        }.onFailure {
-            if (mediaPlayer == null) isPlayingAudio = false
+            synchronized(this) {
+                // Stop, account change or a new media reply may have arrived during voice discovery.
+                if (localReply !== reply) return
+                if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) {
+                    return finishLocalReply(id)
+                }
+                val timeout = Runnable {
+                    synchronized(this) {
+                        if (localReply?.id == id) {
+                            finishLocalReply(id)
+                            runCatching { engine.stop() }
+                        }
+                    }
+                }
+                speechTimeout = timeout
+                speechHandler.postDelayed(timeout, 10_000L + text.length * 180L)
+            }
+        } catch (failure: Exception) {
+            android.util.Log.w("GoldySpeech", "Local playback unavailable: " + failure.javaClass.simpleName)
+            finishLocalReply(id)
         }
+    }
+
+    @Synchronized
+    private fun finishLocalReply(id: String?) {
+        if (id == null || localReply?.id != id) return
+        localReply = null
+        speechTimeout?.let { speechHandler.removeCallbacks(it) }
+        speechTimeout = null
+        lastPlaybackEndedAtMs = System.currentTimeMillis()
+        isPlayingAudio = mediaPlayer != null || activeTones > 0
+    }
+
+    private fun cancelLocalReply() {
+        val id = localReply?.id ?: return
+        finishLocalReply(id)
+        runCatching { localTts?.stop() }
     }
 
     fun resolveContext(): Context? = AndroidBridgeHolder.host?.getContext() ?: appContext
@@ -284,9 +456,8 @@ object AndroidAudioCoordinator {
     private fun stopAudioInternal() {
         val mp = mediaPlayer
         mediaPlayer = null
-        pendingQuickSpeech = null
-        runCatching { localTts?.stop() }
-        isPlayingAudio = false
+        cancelLocalReply()
+        isPlayingAudio = activeTones > 0
         lastPlaybackEndedAtMs = System.currentTimeMillis()
         if (mp != null) {
             runCatching { mp.stop() }
@@ -499,6 +670,12 @@ actual class PlatformBridge actual constructor() {
     actual fun playBase64Wav(base64Wav: String) {
         AndroidAudioCoordinator.playBase64Wav(base64Wav)
     }
+
+    actual fun speakLocalAnswer(text: String) {
+        AndroidAudioCoordinator.speakQuickLocal(text)
+    }
+
+    actual fun isAnswerPlaying(): Boolean = AndroidAudioCoordinator.answerIsPlaying()
 
     actual fun stopAudio() {
         AndroidAudioCoordinator.stopAudio()

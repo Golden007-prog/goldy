@@ -1,8 +1,8 @@
-# Goldy 5.2.0
+# Goldy 5.2.2
 
-[Download the signed Android app](https://goldenskaraoke.in/downloads/goldy-5.2.0.apk) · [Website](https://goldenskaraoke.in) · [File checksum](https://goldenskaraoke.in/downloads/goldy-5.2.0.sha256)
+[Download the signed Android app](https://goldenskaraoke.in/downloads/goldy-5.2.2.apk) · [Website](https://goldenskaraoke.in) · [File checksum](https://goldenskaraoke.in/downloads/goldy-5.2.2.sha256)
 
-Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Android build 11 runs on Android 8 or later. The iOS target has not been verified.
+Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Android build 13 runs on Android 8 or later. The iOS target has not been verified.
 
 1. Sign in and open **Voice → My voice**. Read the sample yourself. Online cloning is a separate option.
 2. Choose **Hands-free**, then **Start listening**. Allow the microphone and overlay for background listening. Screen control, contacts, notifications, camera and call access are separate choices.
@@ -12,12 +12,14 @@ Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking q
 5. In **Goals → Coach**, pick an activity and a tool. Try “Make a checklist to learn video editing” or “Quiz me to read one chapter”. 210 activities × 20 tools give 4,200 combinations, each with a distinct built-in guide request. These reuse 20 executors. Written notes stay in the sheet unless you choose to add a Focus task.
 6. **Open camera** uses the normal camera app. For questions on a compatible Samsung phone, open **Voice → Camera**, opt into Samsung Camera questions and allow Goldy in Accessibility. Ask “Hey Goldy, what do you see?” with Camera open. This shares a centre crop of that live window per question. Goldy saves no photo. For other devices or blocked windows, try **Live view** and review the on-screen sharing choices.
 
-The [5.2.0 verification record](docs/GOLDY_5_2_RELEASE.md) covers the installed build, live download, test results and platform limits. Run `tools/prepare-goldy-release.ps1` after the signed build to populate the APK download before deploying the portal.
+The [5.2.1 and 5.2.2 verification record](docs/GOLDY_5_2_1_RELEASE.md) covers the installed build, live download, test results and platform limits. Run `tools/prepare-goldy-release.ps1` after the signed build to populate the APK download before deploying the portal.
 
 ## Try it
 
 | Say or type | Result |
 | --- | --- |
+| “What time it is?” | Uses the clock and time zone on the phone. Try “Time batao” or “এখন কটা বাজে?” too. |
+| “Explain inertia”, then “Give me an example” | Uses the last eligible answer for a short follow-up. Done clears that context. |
 | “Log 1 glass of water” | Adds one glass to today's local count. “How much water today” reads it back. |
 | “Skipped coffee 250” | Adds ₹250 to this month's savings. |
 | “Read 15 pages” | Advances the current book or starts a reading log. |

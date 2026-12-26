@@ -53,6 +53,8 @@ expect class PlatformBridge() {
     fun startMicRecording(): Boolean
     fun stopMicRecordingWav(): ByteArray?
     fun playBase64Wav(base64Wav: String)
+    fun speakLocalAnswer(text: String)
+    fun isAnswerPlaying(): Boolean
     fun stopAudio()
     fun captureCameraJpegDataUri(onResult: (String?) -> Unit)
     fun openExternalUrl(url: String)

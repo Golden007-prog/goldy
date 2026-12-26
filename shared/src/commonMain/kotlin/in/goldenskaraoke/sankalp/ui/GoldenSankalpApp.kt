@@ -75,7 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import `in`.goldenskaraoke.sankalp.brain.BixbySkydiveBrain
+import `in`.goldenskaraoke.sankalp.network.Conversation
 import `in`.goldenskaraoke.sankalp.model.AssistantChatResult
 import `in`.goldenskaraoke.sankalp.model.ConsumerHelpers
 import `in`.goldenskaraoke.sankalp.model.ExclusiveCameraMode
@@ -241,13 +241,6 @@ private fun GoldySession(
         }
     }
 
-    fun activeVoiceParams(): Triple<String, String, String> {
-        val spkId = bridge.getLocalPref("selected_voice_id", "")
-        val mdl = bridge.getLocalPref("selected_voice_model", "")
-        val vid = bridge.getLocalPref("cloned_voice_id", "")
-        return Triple(spkId, mdl, vid)
-    }
-
     fun applyVoiceNav(op: String, msg: String) {
         for (step in op.split(',')) when (step) {
             "sheet:travel", "sheet:phrases", "sheet:password" -> openSheet = step
@@ -285,6 +278,7 @@ private fun GoldySession(
     LaunchedEffect(Unit) {
         `in`.goldenskaraoke.sankalp.brain.VoiceLevel.stops.collect {
             clearPendingReply()
+            Conversation.clear()
             playingAudio = false
             isRecordingMic = false
             if (openSheet == "sheet:coach" || openSheet.startsWith("coach:")) openSheet = ""
@@ -300,103 +294,91 @@ private fun GoldySession(
         }
     }
 
-    fun sendQueryToGoldy(queryText: String) {
+    fun playAnswer(reply: AssistantChatResult) {
+        val wav = reply.audioBase64
+        if (!wav.isNullOrBlank()) bridge.playBase64Wav(wav)
+        else bridge.speakLocalAnswer(reply.nativeSpokenText.ifBlank { reply.replyText })
+        playingAudio = true
+    }
+
+    LaunchedEffect(playingAudio, lastAssistantReply) {
+        if (playingAudio) {
+            do { kotlinx.coroutines.delay(300) } while (bridge.isAnswerPlaying())
+            playingAudio = false
+        }
+    }
+
+    fun sendQueryToGoldy(queryText: String, spoken: Boolean = false) {
         val clean = queryText.trim()
         if (clean.isEmpty()) return
         clearPendingReply()
-
-        // Local plans, device controls and safety checks run before cloud routing.
-        when (val local = bridge.executeLocalVoiceCommand(clean, selectedLang.code)) {
-            "__STOP__" -> {
-                bridge.stopAllVoiceNow()
-                playingAudio = false
-                isThinking = false
-                statusNote = "Stopped immediately."
-                return
-            }
-            "__KINDLE__" -> {
-                isThinking = true
-                pendingReply = scope.launch {
-                    val pageText = bridge.latestBackgroundScreenContext()
-                    val (spkId, mdl, vid) = activeVoiceParams()
-                    val pace = bridge.getLocalPref("voice_pace", "1.0").toFloatOrNull() ?: 1.0f
-                    val refB64 = if (spkId == "cloned_owner" && !vid.startsWith("svc-")) bridge.getOwnerReferenceWavBase64() else ""
-                    val (meaning, words, audio) = consumerRepo.explainKindleSentence(clean, pageText, selectedLangOption.ttsCode, spkId, mdl, vid, refB64, pace)
-                    ensureActive()
-                    val body = if (words.isNotBlank()) "$meaning\nKey words: $words" else meaning
-                    lastAssistantReply = AssistantChatResult(
-                        ok = true,
-                        replyText = body,
-                        nativeSpokenText = meaning,
-                        suggestedQuickAction = "Open Books",
-                        targetRoute = "life:books",
-                        audioBase64 = audio
-                    )
-                    audio?.let { bridge.playBase64Wav(it); playingAudio = true }
-                    isThinking = false
+        if (playingAudio || bridge.isAnswerPlaying()) bridge.stopAudio()
+        playingAudio = false
+        statusNote = null
+        val local = bridge.executeLocalVoiceCommand(clean, selectedLang.code)
+        if (local != null && local != "__KINDLE__") {
+            Conversation.clear()
+            lastAssistantReply = null
+            when {
+                local == "__STOP__" -> {
+                    bridge.stopAllVoiceNow()
+                    statusNote = "Stopped."
                 }
-                return
-            }
-            null -> { /* Fall through to cloud assistant */ }
-            else -> {
-                if (local.startsWith("__NAV__:")) {
-                    val payload = local.removePrefix("__NAV__:")
-                    val op = payload.substringBefore("|")
-                    val msg = payload.substringAfter("|", "Done.")
-                    applyVoiceNav(op, msg)
-                    return
+                local.startsWith(LocalCommands.NAV) -> {
+                    val payload = local.removePrefix(LocalCommands.NAV)
+                    val message = payload.substringAfter("|", "")
+                    applyVoiceNav(payload.substringBefore("|"), message)
+                    if (spoken && message.isNotBlank() && !payload.startsWith("coach:")) bridge.speakLocalAnswer(message)
                 }
-                statusNote = local
-                lastAssistantReply = AssistantChatResult(
-                    ok = true,
-                    replyText = local,
-                    nativeSpokenText = local,
-                    suggestedQuickAction = "More tools",
-                    targetRoute = "voice",
-                    audioBase64 = null
-                )
-                return
+                local.isNotBlank() -> {
+                    val answer = Conversation.local(local)
+                    lastAssistantReply = answer
+                    if (spoken && !bridge.isAnswerPlaying()) playAnswer(answer)
+                }
             }
+            return
         }
 
-        val localMatch = BixbySkydiveBrain.matchIntent(clean)
-        if (localMatch != null && (clean.lowercase().contains("call maa") || clean.lowercase().contains("call mom") || clean.lowercase().contains("call papa"))) {
-            val targetContact = familyList.firstOrNull { clean.contains(it.name, ignoreCase = true) }
-            if (targetContact != null) {
-                bridge.placePhoneCall(targetContact.phone)
-                statusNote = "Opening phone dialer for ${targetContact.name}..."
+        // Only an explicit call command should open a dialler. Questions about calling are ordinary chat.
+        val contact = Regex("""^(?:call|dial) (maa|mom|papa)$""", RegexOption.IGNORE_CASE)
+            .matchEntire(`in`.goldenskaraoke.sankalp.brain.WakeWordMatcher.commandPayload(clean))?.groupValues?.get(1)
+        if (contact != null) {
+            familyList.firstOrNull { contact.equals(it.name, true) }?.let { family ->
+                bridge.placePhoneCall(family.phone)
+                statusNote = "Opening the dialler for ${family.name}."
                 return
             }
         }
 
         isThinking = true
-        statusNote = null
+        val owner = bridge.getLocalPref("auth_user_id")
         pendingReply = scope.launch {
-            val profSummary = "Name: ${userProfile.fullName}, Age: $currentAge, Gender: ${userProfile.gender}, Role/Dream: ${userProfile.roleAmbition}, Schedule: ${userProfile.scheduleStyle}, Hands-Free: ${userProfile.handsFreeMode}, Savings goal: INR ${userProfile.monthlySavingsGoalInr}/mo"
-            val screen = bridge.latestBackgroundScreenContext()
-            val (spkId, mdl, vid) = activeVoiceParams()
-            val pace = bridge.getLocalPref("voice_pace", "1.0").toFloatOrNull() ?: 1.0f
-            val refB64 = if (spkId == "cloned_owner" && !vid.startsWith("svc-")) bridge.getOwnerReferenceWavBase64() else ""
-            val res = consumerRepo.askGoldyAssistant(
-                userQuery = clean,
-                profileContext = profSummary,
-                screenText = screen,
-                locale = selectedLangOption.ttsCode,
-                wantTts = true,
-                dialectLabel = selectedLangOption.englishName,
-                speakerId = spkId,
-                ttsModel = mdl,
-                voiceId = vid,
-                refAudioBase64 = refB64,
-                pace = pace
-            )
+            val result = Conversation.answer(consumerRepo, bridge, clean, selectedLangOption.ttsCode, local == "__KINDLE__")
             ensureActive()
-            lastAssistantReply = res
-            res.audioBase64?.let { bridge.playBase64Wav(it); playingAudio = true }
-            if (res.audioBase64 == null && localMatch != null) {
-                statusNote = "Quick shortcut ready: ${localMatch.title}"
-            }
             isThinking = false
+            if (owner != bridge.getLocalPref("auth_user_id")) return@launch
+            lastAssistantReply = result
+            if (spoken || result.audioBase64 != null) playAnswer(result)
+        }
+    }
+
+    LaunchedEffect(isSignedIn, switchingAccount) {
+        if (isSignedIn && !switchingAccount) Conversation.foregroundRequests.collect { (owner, question) ->
+            if (bridge.getLocalPref("auth_user_id") == owner && !isRecordingMic) {
+                activeTab = "goldy"
+                sendQueryToGoldy(question, spoken = true)
+            }
+        }
+    }
+
+    LaunchedEffect(isSignedIn, switchingAccount) {
+        if (isSignedIn && !switchingAccount) Conversation.responses.collect { event ->
+            if (event.owner == bridge.getLocalPref("auth_user_id") && !isRecordingMic && activeTab == "goldy") {
+                clearPendingReply()
+                statusNote = null
+                lastAssistantReply = event.answer
+                playingAudio = bridge.isAnswerPlaying()
+            }
         }
     }
 
@@ -442,52 +424,10 @@ private fun GoldySession(
                     statusNote = "Couldn't catch that clearly — tap mic and speak a little closer."
                     return@launch
                 }
-                when (val local = bridge.executeLocalVoiceCommand(transcript, selectedLang.code)) {
-                    "__STOP__" -> {
-                        bridge.stopAllVoiceNow()
-                        playingAudio = false
-                        isThinking = false
-                        statusNote = "Stopped immediately."
-                    }
-                    "__KINDLE__" -> {
-                        val pageText = bridge.latestBackgroundScreenContext()
-                        val (spkId, mdl, vid) = activeVoiceParams()
-                        val pace = bridge.getLocalPref("voice_pace", "1.0").toFloatOrNull() ?: 1.0f
-                        val refB64 = if (spkId == "cloned_owner" && !vid.startsWith("svc-")) bridge.getOwnerReferenceWavBase64() else ""
-                        val (meaning, words, audio) = consumerRepo.explainKindleSentence(transcript, pageText, selectedLangOption.ttsCode, spkId, mdl, vid, refB64, pace)
-                        ensureActive()
-                        val body = if (words.isNotBlank()) "$meaning\nKey words: $words" else meaning
-                        lastAssistantReply = AssistantChatResult(
-                            ok = true,
-                            replyText = body,
-                            nativeSpokenText = meaning,
-                            suggestedQuickAction = "Open Books",
-                            targetRoute = "life:books",
-                            audioBase64 = audio
-                        )
-                        audio?.let { bridge.playBase64Wav(it); playingAudio = true }
-                        isThinking = false
-                        activeTab = "goldy"
-                    }
-                    null -> {
-                        statusNote = "You said: \"$transcript\""
-                        activeTab = "goldy"
-                        sendQueryToGoldy(transcript)
-                    }
-                    else -> {
-                        isThinking = false
-                        if (local.startsWith("__NAV__:")) {
-                            val payload = local.removePrefix("__NAV__:")
-                            applyVoiceNav(payload.substringBefore("|"), payload.substringAfter("|", "Done."))
-                        } else {
-                            statusNote = local
-                            lastAssistantReply = AssistantChatResult(
-                                ok = true, replyText = local, nativeSpokenText = local,
-                                suggestedQuickAction = "More tools", targetRoute = "voice", audioBase64 = null
-                            )
-                        }
-                    }
-                }
+                // Clear the transcription job before starting the answer. Execute the command exactly once.
+                pendingReply = null
+                activeTab = "goldy"
+                sendQueryToGoldy(transcript, spoken = true)
             }
         }
     }
@@ -520,7 +460,11 @@ private fun GoldySession(
                             if (bridge.getLocalPref("auth_user_id", "") != auth.userId)
                                 bridge.setLocalPref("user_profile_json", "")
                         }
+                        Conversation.clear()
+                        lastAssistantReply = null
                         AuthSessions.install(bridge, auth)
+                        consumerRepo.accessToken = auth.access_token
+                        consumerRepo.currentUserId = auth.userId
                         legacyRepo.userAccessToken = auth.access_token
                         legacyRepo.signedInEmail = auth.email
                         if (cloudProfile != null && cloudProfile.onboardingCompleted) {
@@ -610,6 +554,7 @@ private fun GoldySession(
                                             bridge.stopAudio()
                                             playingAudio = false
                                             lastAssistantReply = null
+                                            Conversation.clear()
                                             statusNote = null
                                         },
                                         lastReply = lastAssistantReply,
@@ -620,9 +565,8 @@ private fun GoldySession(
                                         onSubmitQuery = { sendQueryToGoldy(it) },
                                         onRoute = { routeFromTarget(it) },
                                         onToggleAudio = {
-                                            val wav = lastAssistantReply?.audioBase64
                                             if (playingAudio) { bridge.stopAudio(); playingAudio = false }
-                                            else if (wav != null) { bridge.playBase64Wav(wav); playingAudio = true }
+                                            else lastAssistantReply?.let(::playAnswer)
                                         }
                                     )
 
@@ -883,6 +827,8 @@ private fun GoldySession(
                                                 bridge.setTouchlessAlwaysListening(false, selectedLangOption.sttCode)
                                                 LocalCommands.pendingNavigation.value = null
                                                 `in`.goldenskaraoke.sankalp.brain.VoiceLevel.capsule.value = null
+                                                Conversation.clear()
+                                                lastAssistantReply = null
                                                 AuthSessions.clear(bridge)
                                                 bridge.setLocalPref("user_profile_json", "")
                                                 consumerRepo.accessToken = null

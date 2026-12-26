@@ -131,13 +131,9 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
             if (fallbackVoiceEngine == null) {
                 fallbackVoiceEngine = GoldyTouchlessVoiceEngine(
                     context = applicationContext,
-                    onCommand = { cmd ->
-                        val res = executeLocalVoiceCommand(cmd, locale)
-                        if (res?.startsWith(LocalCommands.NAV) == true) LocalCommands.pendingNavigation.value = res
-                        if (res != null && !res.startsWith("__")) {
-                            AndroidAudioCoordinator.lastActionSummary = res
-                            AndroidAudioCoordinator.speakQuickLocal(res)
-                        }
+                    onCommand = foreground@{ cmd ->
+                        val owner = ReminderReceiver.currentOwner(this@MainActivity) ?: return@foreground
+                        `in`.goldenskaraoke.sankalp.network.Conversation.foregroundRequests.tryEmit(owner to cmd)
                     },
                     onEmergencyStop = { AndroidAudioCoordinator.stopAllVoiceNow() },
                     onPauseSpeechOnly = { GoldyClonedCallAutopilot.onUserStartTalking(this) },

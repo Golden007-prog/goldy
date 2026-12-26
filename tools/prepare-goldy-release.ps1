@@ -16,16 +16,16 @@ try {
         throw 'Release signing verification failed. Check the certificate against Android App Links.'
     }
     $badging = & "$BuildTools/aapt.exe" dump badging $file
-    if ($LASTEXITCODE -ne 0 -or $badging[0] -notmatch "^package: name='in\.goldenskaraoke\.sankalp' versionCode='11' versionName='5\.2\.0'" -or
+    if ($LASTEXITCODE -ne 0 -or $badging[0] -notmatch "^package: name='in\.goldenskaraoke\.sankalp' versionCode='13' versionName='5\.2\.2'" -or
         $badging -match '^application-debuggable') { throw 'Unexpected application, version or debug flags.' }
-    $filename = 'goldy-5.2.0.apk'
+    $filename = 'goldy-5.2.2.apk'
     $public = New-Item -ItemType Directory -Path 'vercel-portal/public/downloads' -Force
     $target = Join-Path $public.FullName $filename
     $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
     Copy-Item -LiteralPath $file -Destination $target -Force
     if ((Get-FileHash -LiteralPath $target).Hash -ne $digest) { throw 'Copy verification failed.' }
-    Set-Content -LiteralPath (Join-Path $public.FullName 'goldy-5.2.0.sha256') -Encoding ascii -Value "$digest  $filename"
-    Write-Output "Verified Android 5.2.0 build 11, SHA-256 $digest"
+    Set-Content -LiteralPath (Join-Path $public.FullName 'goldy-5.2.2.sha256') -Encoding ascii -Value "$digest  $filename"
+    Write-Output "Verified Android 5.2.2 build 13, SHA-256 $digest"
 } finally {
     Pop-Location
 }

@@ -38,6 +38,7 @@ actual class PlatformBridge actual constructor() {
     actual val isAndroid: Boolean = false
 
     private var audioPlayer: AVAudioPlayer? = null
+    private val localVoice by lazy { platform.AVFAudio.AVSpeechSynthesizer() }
     private var audioRecorder: AVAudioRecorder? = null
     private var recordedUrl: NSURL? = null
     private val appGroup = NSUserDefaults(suiteName = "group.in.goldenskaraoke.sankalp")
@@ -164,7 +165,17 @@ actual class PlatformBridge actual constructor() {
         }
     }
 
+    actual fun speakLocalAnswer(text: String) {
+        if (text.isBlank() || text.length > 1200) return
+        stopAudio()
+        val line = platform.AVFAudio.AVSpeechUtterance.speechUtteranceWithString(text)
+        localVoice.speakUtterance(line)
+    }
+
+    actual fun isAnswerPlaying(): Boolean = audioPlayer?.playing == true || localVoice.speaking
+
     actual fun stopAudio() {
+        if (localVoice.speaking) localVoice.stopSpeakingAtBoundary(platform.AVFAudio.AVSpeechBoundaryImmediate)
         runCatching { audioPlayer?.stop() }
         audioPlayer = null
     }
@@ -356,6 +367,7 @@ actual class PlatformBridge actual constructor() {
     }
 
     actual fun executeLocalVoiceCommand(transcript: String, locale: String): String? {
+        `in`.goldenskaraoke.sankalp.brain.ClockQuestions.answer(transcript)?.let { return it }
         val spoken = `in`.goldenskaraoke.sankalp.brain.EverydaySpeech.canonical(transcript)
         val result = LocalCommands.handleChecked(spoken, unavailable = { intent ->
             manualControl(intent)?.let { "Nothing changed. $it" }

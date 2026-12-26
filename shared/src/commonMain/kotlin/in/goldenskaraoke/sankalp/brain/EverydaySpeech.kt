@@ -116,6 +116,34 @@ object EverydaySpeech {
     private val study = Regex("""(?:study for|focus for|start a study timer for|start a focus session for) ([0-9]{1,3}) (?:min|mins|minutes?)""")
     private val studyHindi = Regex("""([0-9]{1,3}) (?:min|mins|minutes?|मिनट) (?:ka focus timer lagao|ka study timer lagao|padhai shuru karo|ke liye focus karo|का फोकस टाइमर लगाओ|पढ़ाई शुरू करो|के लिए फोकस करो)""")
 
+    // Used only after exact local tools and privacy checks. A question about an
+    // action is not permission to perform it, even if it names a button verbatim.
+    private val questionLead = Regex(
+        """^(?:what(?:['’]s)?|why|how|where|when|which|who|whose|can i|could i|should i|would it|""" +
+            """is|are|am i|do|does|did|will|would|should|could|can|explain|describe|define|definition of|""" +
+            """compare|difference between|tell me (?:about|how|why|what)|teach me|help me understand|""" +
+            """i (?:can(?:not|['’]?t| not)|don['’]?t) understan[dt]|(?:cannot|can['’]?t) understand)(?: |$)"""
+    )
+    private val regionalQuestion = Regex(
+        """(?:^| )(?:kya|kaise|kyun|kyu|kyon|kab|kaun|matlab|क्या|क्यों|कब|कौन|कैसे|कैसी|कैसा|मतलब|समझाओ|""" +
+            """কী|কি|কেন|কখন|কোন|কেমন|কীভাবে|কিভাবে|মানে|বোঝাও|বুঝিয়ে)(?: |$)"""
+    )
+    private val literalOrAction = Regex(
+        """^(?:type|write|dictate|enter|likho|add|note|save|remind|schedule|send|whatsapp|message|text|sms|""" +
+            """open|launch|start|run|call|dial|play|watch|search|find|navigate|read|set|tap|click|press|hold) """
+    )
+    private val negative = Regex("""^(?:don['’]?t|do not(?! disturb)|never|please don['’]?t)(?: |$)""")
+
+    internal fun isQuestion(text: String): Boolean {
+        val q = text.lowercase()
+        if (q.startsWith("how to go to ") || q == "do not disturb" || q == "do not disturb settings") return false
+        if (questionLead.containsMatchIn(q)) return true
+        return !literalOrAction.containsMatchIn(q) && regionalQuestion.containsMatchIn(q)
+    }
+
+    internal fun negatesAction(q: String): Boolean = negative.containsMatchIn(q) ||
+        (!literalOrAction.containsMatchIn(q) && (" मत " in q || " mat " in q || q.endsWith(" না")))
+
     fun canonical(text: String): String {
         if (text.length !in 2..112) return text
         requests[text]?.let { return it }

@@ -29,6 +29,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -109,6 +110,8 @@ class ConsumerRepository {
 
     var accessToken: String? = null
     var currentUserId: String? = null
+
+    fun close() = client.close()
 
     private fun routerUrl() = "${SankalpConfig.SUPABASE_URL}/functions/v1/skydive-router"
     private fun authHeaderValue() = "Bearer ${accessToken ?: SankalpConfig.SUPABASE_REALTIME_JWT}"
@@ -296,13 +299,17 @@ class ConsumerRepository {
         ttsModel: String = "",
         voiceId: String = "",
         refAudioBase64: String = "",
-        pace: Float = 1.0f
+        pace: Float = 1.0f,
+        autoLanguage: Boolean = false,
+        previousTurn: JsonObject? = null
     ): AssistantChatResult = runCatching {
         val raw = client.post(routerUrl()) {
             header(HttpHeaders.Authorization, authHeaderValue())
             contentType(ContentType.Application.Json)
             setBody(buildJsonObject {
                 put("action", "assistant_chat")
+                put("autoLanguage", autoLanguage)
+                previousTurn?.let { put("previousTurn", it) }
                 put("userQuery", userQuery)
                 put("profileContext", profileContext)
                 put("screenText", screenText)
@@ -316,8 +323,11 @@ class ConsumerRepository {
                 put("pace", pace.toDouble())
             }.toString())
         }.bodyAsText()
-        json.decodeFromString(AssistantChatResult.serializer(), raw)
+        json.decodeFromString(AssistantChatResult.serializer(), raw).also {
+            require(it.replyText.isNotBlank() && it.replyText.length <= 4500)
+        }
     }.getOrElse {
+        if (it is CancellationException) throw it
         AssistantChatResult(
             ok = false,
             replyText = "I could not reach the voice service right now. Please try again in a moment."
@@ -530,11 +540,15 @@ class ConsumerRepository {
                 }.toString())
             }.bodyAsText()
             val obj = json.parseToJsonElement(raw).jsonObject
-            val meaning = obj["simpleMeaningNative"]?.jsonPrimitive?.content.orEmpty()
-            val words = obj["keyWords"]?.jsonPrimitive?.content.orEmpty()
-            val audio = obj["audioBase64"]?.jsonPrimitive?.content
+            val meaning = obj["simpleMeaningNative"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            require(meaning.isNotEmpty())
+            val words = obj["keyWords"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val audio = obj["audioBase64"]?.jsonPrimitive?.contentOrNull?.takeIf { it.length >= 100 }
             Triple(meaning, words, audio)
-        }.getOrElse { Triple("Could not explain right now. Please try again.", "", null) }
+        }.getOrElse {
+            if (it is CancellationException) throw it
+            Triple("Could not explain right now. Please try again.", "", null)
+        }
     }
 
     suspend fun transcribeVoiceWav(
