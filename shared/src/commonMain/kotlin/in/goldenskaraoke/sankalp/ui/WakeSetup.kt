@@ -53,55 +53,107 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
-internal fun WakeSetup(bridge: PlatformBridge) {
+internal fun WakeSetup(bridge: PlatformBridge, onMode: (Boolean) -> Unit) {
     val owner = bridge.getLocalPref("auth_user_id")
     if (!bridge.isAndroid || owner.isBlank()) return
     key(bridge, owner) {
         val p = LocalGoldyPalette.current
         val preference = "wake_template_v1_" + owner
-        var saved by remember { mutableStateOf(bridge.getLocalPref(preference).isNotBlank()) }
+        val stopPreference = "stop_template_v1_" + owner
+        val privateKey = "wake_first_" + owner
+        var saved by remember { mutableStateOf(bridge.getLocalPref(preference).startsWith("wake2.")) }
+        var stopSaved by remember { mutableStateOf(bridge.getLocalPref(stopPreference).startsWith("wake2.")) }
+        var privateMode by remember { mutableStateOf(bridge.getLocalPref(privateKey) == "yes") }
         var open by remember { mutableStateOf(false) }
+        var stopSetup by remember { mutableStateOf(false) }
+        var note by remember { mutableStateOf("") }
+        fun sameOwner() = owner.isNotBlank() && bridge.getLocalPref("auth_user_id") == owner
+        fun pause() {
+            if (bridge.isTouchlessAlwaysListening()) bridge.setTouchlessAlwaysListening(false, bridge.getLocalPref("active_voice_locale", "en-IN"))
+        }
         SmokedGlassCard(cornerRadius = 20.dp) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Offline wake phrase", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (saved) "Say “Hey Goldy” and wait for the chime. If it misses your voice, try recording again."
-                    else "Get a quicker chime when you say “Hey Goldy” on its own. Both samples stay on this phone.",
+                    if (saved) "Say “Hey Goldy”, wait for the chime, then ask one question."
+                    else "Teach Goldy your normal pace. Say “Hey Goldy” in two short recordings.",
                     color = p.muted, fontSize = 16.sp, lineHeight = 22.sp
                 )
+                if (note.isNotBlank()) Text(note, color = p.text, fontSize = 15.sp, lineHeight = 21.sp,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 Button(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk),
-                    onClick = { if (bridge.getLocalPref("auth_user_id") == owner) open = true }
+                    onClick = { if (sameOwner()) { note = ""; stopSetup = false; open = true } }
                 ) {
                     Text(if (saved) "Record again" else "Set up wake phrase", fontSize = 16.sp)
                 }
-                if (saved) TextButton(
+                if (saved || privateMode) {
+                    Text("Wait for a wake phrase", color = p.text, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Text("For shared rooms. While waiting, Goldy keeps speech here. After the chime it checks your voice before sending your next request online. Dictation and camera follow-ups still work.",
+                        color = p.muted, fontSize = 15.sp, lineHeight = 21.sp)
+                    if (saved && !stopSaved) SelectPill("Teach “Goldy stop”", false, {
+                        if (sameOwner()) { stopSetup = true; note = ""; open = true }
+                    }, Modifier.fillMaxWidth())
+                    if (saved && stopSaved || privateMode) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(
+                            value = privateMode, role = Role.Switch
+                        ) { enabled ->
+                            if (sameOwner() && (!enabled || saved && stopSaved)) {
+                                pause()
+                                privateMode = enabled
+                                onMode(enabled)
+                                bridge.setLocalPref(privateKey, if (enabled) "yes" else "no")
+                                note = if (enabled) "Ready. Start listening and wait for the chime before each request."
+                                    else "When listening starts, matching speech may go online before the wake phrase."
+                            }
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (privateMode) "Wake first is on" else "Wake first is off",
+                                Modifier.weight(1f), color = p.text, fontSize = 16.sp)
+                            Switch(privateMode, null, colors = SwitchDefaults.colors(checkedTrackColor = p.ink, checkedThumbColor = p.onInk))
+                        }
+                        WakeHint(if (saved && stopSaved)
+                            "Say “Goldy stop” to pause. You can always use the Stop button. Speak in two turns in this mode."
+                            else "Record both phrases again or turn this option off before resuming.")
+                    }
+                }
+                if (saved || stopSaved) TextButton(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     onClick = {
-                        if (bridge.getLocalPref("auth_user_id") == owner) {
+                        if (sameOwner()) {
+                            pause()
                             bridge.setLocalPref(preference, "")
+                            bridge.setLocalPref(stopPreference, "")
                             saved = false
+                            stopSaved = false
+                            note = "Local patterns removed. Listening is paused."
                         }
                     }
-                ) {
-                    Text("Remove offline phrase", color = p.text, fontSize = 16.sp)
-                }
+                ) { Text("Remove local phrases", color = p.text, fontSize = 16.sp) }
             }
         }
-        if (open) {
-            // Keep the existing phrase until two fresh recordings pass all checks.
-            Dialog(onDismissRequest = { open = false }) {
-                WakeSamples(bridge, owner, onClose = { open = false }) { template ->
-                    if (open && bridge.getLocalPref("auth_user_id") == owner && bridge.isOwnerVoiceLockEnabled()) {
-                        bridge.setLocalPref(preference, template.serialize())
-                        saved = true
+        if (open) Dialog(onDismissRequest = { open = false }) {
+            WakeSamples(bridge, owner, phrase = if (stopSetup) "Goldy stop" else "Hey Goldy",
+                onClose = { open = false }) { template ->
+                if (open && sameOwner() && bridge.isOwnerVoiceLockEnabled()) {
+                    val other = WakeTemplate.parse(bridge.getLocalPref(if (stopSetup) preference else stopPreference))
+                    if (other != null && template.conflicts(other)) {
+                        note = "Those phrases sound too similar. Record again, saying each word clearly."
+                    } else {
+                        bridge.setLocalPref(if (stopSetup) stopPreference else preference, template.serialize())
+                        if (stopSetup) stopSaved = true else saved = true
+                        note = if (stopSetup) "Stop phrase ready. You can turn on Wake first now." else "Wake phrase ready."
                     }
-                    open = false
                 }
+                open = false
             }
         }
     }
+}
+
+@Composable
+private fun WakeHint(text: String) {
+    Text(text, color = LocalGoldyPalette.current.muted, fontSize = 14.sp, lineHeight = 20.sp)
 }
 
 private fun Setup.Retry.guidance() = when (this) {
@@ -111,19 +163,20 @@ private fun Setup.Retry.guidance() = when (this) {
     Setup.Retry.CLIPPED -> "That was too loud. Hold the phone a little farther away."
     Setup.Retry.NOISY -> "There’s too much background sound. Try a quieter spot."
     Setup.Retry.SHORT -> "I missed part of the phrase. Say both words after tapping Record."
-    Setup.Retry.LONG -> "I heard extra sound. Say just “Hey Goldy” once."
-    Setup.Retry.SPLIT -> "Try a shorter pause between “Hey” and “Goldy”."
+    Setup.Retry.LONG -> "I heard extra sound. Say just the two words once."
+    Setup.Retry.SPLIT -> "Say both words together with a shorter pause."
     Setup.Retry.UNCLEAR -> "I couldn’t hear the words clearly. Try your usual speaking voice."
     Setup.Retry.OWNER -> "I couldn’t match your saved voice. Speak naturally or update your voice match in Setup."
-    Setup.Retry.PHRASE -> "That sounded different. Say “Hey Goldy” again at a similar pace."
+    Setup.Retry.PHRASE -> "Try once more at your normal pace. I’ll compare both earlier attempts."
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun WakeSamples(bridge: PlatformBridge, owner: String, onClose: () -> Unit, save: (WakeTemplate) -> Unit) {
+private fun WakeSamples(bridge: PlatformBridge, owner: String, phrase: String, onClose: () -> Unit, save: (WakeTemplate) -> Unit) {
     val p = LocalGoldyPalette.current
     val window = LocalWindowInfo.current
     val scope = rememberCoroutineScope()
+    var calibration by remember { mutableStateOf(WakeTemplate.Calibration()) }
     var first by remember { mutableStateOf<Setup.First?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var finish by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
@@ -136,8 +189,17 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, onClose: () -> Un
         bridge.isOwnerVoiceEnrolled()
 
     fun cancelSamples() {
-        job?.cancel()
+        val pending = job
+        val previous = calibration
+        calibration = WakeTemplate.Calibration()
         job = null
+        // A cancelled owner check can still be finishing on a worker thread.
+        // Wipe only its own session, and only once it has released the sample.
+        if (pending == null) previous.clear()
+        else {
+            pending.cancel()
+            pending.invokeOnCompletion { previous.clear() }
+        }
         first = null
         if (finish != null) {
             finish = null
@@ -168,7 +230,7 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, onClose: () -> Un
             note = "The microphone is busy. Try again in a moment."
             return
         }
-        val previous = first
+        val session = calibration
         val done = CompletableDeferred<Unit>()
         finish = done
         left = seconds
@@ -186,7 +248,7 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, onClose: () -> Un
                 val result = try {
                     if (!current()) return@launch
                     withContext(Dispatchers.Default) {
-                        WakeTemplate.calibrate(wav, previous, bridge::verifyWakeSample)
+                        session.add(wav, bridge::verifyWakeSample)
                     }
                 } finally {
                     wav.fill(0)
@@ -218,7 +280,7 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, onClose: () -> Un
     Surface(shape = RoundedCornerShape(24.dp), color = p.surface, contentColor = p.text) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Say “Hey Goldy”", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text("Say “$phrase”", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Text("Say it once per recording. We’ll trim the silence and save only two sound patterns on this phone.",
                 color = p.muted, fontSize = 16.sp, lineHeight = 22.sp)
             Text(when {
@@ -252,10 +314,10 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, onClose: () -> Un
                 }
                 Button(onClick = ::startSample, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)) {
-                    Text(if (first == null) "Record 1 of 2" else "Record 2 of 2", fontSize = 16.sp)
+                    Text(if (first == null) "First reading" else if (note.isBlank()) "Confirm phrase" else "Try again", fontSize = 16.sp)
                 }
                 if (first != null && note.isNotBlank()) {
-                    TextButton(onClick = { first = null; note = "" }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    TextButton(onClick = { calibration.clear(); first = null; note = "" }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Start over", color = p.text, fontSize = 16.sp)
                     }
                 }

@@ -406,6 +406,7 @@ fun PersonalOnboardingScreen(
     initialProfile: UserOnboardingProfile,
     onToggleTheme: () -> Unit,
     onCancelEdit: (() -> Unit)? = null,
+    onPlanWithAi: (() -> Unit)? = null,
     onComplete: (UserOnboardingProfile, FamilyContact?) -> Unit
 ) {
     val p = LocalGoldyPalette.current
@@ -569,7 +570,20 @@ fun PersonalOnboardingScreen(
 
                     1 -> {
                         Text("Your goal & daily rhythm", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
-                        Text("Goldy adjusts daily next steps to match who you want to become — and stays calm when days shift.", fontSize = 13.sp, color = LocalGoldyPalette.current.muted)
+                        if (onPlanWithAi != null && !initialProfile.onboardingCompleted) {
+                            SmokedGlassCard(cornerRadius = 22.dp) {
+                                Text("Skip the forms", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, color = p.text)
+                                Text("Finish setup with your details so far. Say one goal or choose an example, then review a week that fits.", color = p.muted, fontSize = 15.sp, lineHeight = 21.sp)
+                                Spacer(Modifier.height(12.dp))
+                                SelectPill("Set up a goal with AI", true, {
+                                    onComplete(initialProfile.copy(fullName = fullName.trim(), gender = gender,
+                                        birthDate = formattedBirthDate, ageYears = computedAge,
+                                        preferredLocale = preferredLocale, onboardingCompleted = true), null)
+                                    onPlanWithAi()
+                                }, Modifier.fillMaxWidth())
+                            }
+                            Text("Or choose your own schedule", fontSize = 16.sp, color = p.text)
+                        }
 
                         SmokedGlassCard(cornerRadius = 22.dp) {
                             Text("What path or dream fits you best?", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)

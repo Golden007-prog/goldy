@@ -81,7 +81,8 @@ class GoldyTouchlessVoiceEngine(
     private class Capture(
         val wav: ByteArray, val owner: String, val generation: Long, val capturedAt: Long, val stopOnly: Boolean,
         val endedAt: Long, val callSession: Long?, val dictation: VoiceTurn?, val camera: VoiceTurn?,
-        val reference: String
+        val reference: String, val earlyWake: Boolean, val privateAtOnset: Boolean,
+        val silentFrames: Int
     )
     @Volatile private var generation = 0L
     @Volatile private var activeOwner: String? = null
@@ -277,13 +278,24 @@ class GoldyTouchlessVoiceEngine(
 
         var ownerAtOnset: String? = null
         var ownerPrintAtOnset = ""
+        var privateAtOnset = false
+        var registeredWake: String? = null
+        var matcher: WakeTemplate? = null
         var epoch = 0L
         var callSession: Long? = null
         var dictationAtOnset: VoiceTurn? = null
         var cameraAtOnset: VoiceTurn? = null
-        val stream = SpeechSegmenter { onset ->
+        lateinit var stream: SpeechSegmenter
+        stream = SpeechSegmenter { onset ->
             val owner = activeOwner.orEmpty()
             ownerAtOnset = owner
+            privateAtOnset = prefs.getString("wake_first_$owner", "") == "yes"
+            val sample = prefs.getString("wake_template_v1_$owner", null)
+            if (sample != registeredWake) {
+                registeredWake = sample
+                matcher = sample?.takeIf { it.startsWith("wake2.") }?.let(WakeTemplate::parse)
+            }
+            stream.earlyWakeEnabled = matcher != null
             ownerPrintAtOnset = VoiceIdentityVerifier.getOwnerPrintJson(context)
             epoch = generation
             callSession = GoldyClonedCallAutopilot.activeSession()
@@ -293,6 +305,13 @@ class GoldyTouchlessVoiceEngine(
                 prefs.getString("voice_long_pauses", "false") == "true",
                 followUp?.covers(owner, onset) == true || dictationAtOnset != null || cameraAtOnset != null
             )
+        }
+        stream.earlyWakeMatch = early@{ pcm ->
+            val match = matcher ?: return@early false
+            if (callSession != null || dictationAtOnset != null || cameraAtOnset != null ||
+                AndroidAudioCoordinator.isPlayingAudio) return@early false
+            val wave = AndroidAudioCoordinator.wrapPcmAsWav(pcm, SAMPLE_RATE, 1, 16)
+            try { match.matches(wave) } finally { wave.fill(0) }
         }
         try {
             rec.startRecording()
@@ -326,7 +345,7 @@ class GoldyTouchlessVoiceEngine(
                         finally { pcm.fill(0) }
                     dispatchUtterance(Capture(wav, ownerAtOnset.orEmpty(), epoch, segment.onsetMs,
                         segment.stopOnly, SystemClock.elapsedRealtime(), callSession, dictationAtOnset,
-                        cameraAtOnset, ownerPrintAtOnset))
+                        cameraAtOnset, ownerPrintAtOnset, segment.earlyWake, privateAtOnset, segment.silentFrames))
                 }
             }
         } catch (t: Throwable) {
@@ -413,13 +432,36 @@ class GoldyTouchlessVoiceEngine(
             return clip.dictation != null || (active != null && clip.capturedAt < active.untilMs)
         }
         fun callActive() = clip.callSession != null || GoldyClonedCallAutopilot.activeSession() != null
+        fun permitsTranscription(): Boolean {
+            val ownerTurn = followUp?.covers(clip.owner, clip.capturedAt) == true ||
+                (clip.dictation != null && clip.dictation === dictation) ||
+                (clip.camera != null && clip.camera === cameraWindow && UniversalCameraHudController.previewActive())
+            return HandsFreePolicy.allowTranscription(
+                clip.earlyWake, clip.privateAtOnset, prefs.getString("wake_first_" + clip.owner, "") == "yes",
+                ownerTurn, clip.stopOnly, callActive()
+            )
+        }
+        // A separately enrolled stop pattern is local, including while a reply is playing.
+        if (clip.wav.size <= WakeTemplate.MAX_WAKE_BYTES &&
+            (clip.privateAtOnset || prefs.getString("wake_first_" + clip.owner, "") == "yes")) {
+            val stopKey = "stop_template_v1_" + clip.owner
+            val pattern = prefs.getString(stopKey, null)
+            if (pattern != null && pattern.startsWith("wake2.") &&
+                WakeTemplate.parse(pattern)?.matches(clip.wav) == true &&
+                VoiceIdentityVerifier.verifyWakeOnly(context, clip.wav)) {
+                mainHandler.postAtFrontOfQueue {
+                    if (current(clip) && pattern == prefs.getString(stopKey, null)) emergencyStop()
+                }
+                return
+            }
+        }
         val destination = HandsFreePolicy.destination(
             eligibleForWake = !template.isNullOrBlank() && !clip.stopOnly && !dictationActive() &&
                 !callActive() && !AndroidAudioCoordinator.isPlayingAudio,
             paired = template?.startsWith("wake2.") == true,
             matches = { template?.let { WakeTemplate.parse(it) }?.matches(clip.wav) == true },
             verifyWakeOnly = { VoiceIdentityVerifier.verifyWakeOnly(context, clip.wav) },
-            verifyCommand = { VoiceIdentityVerifier.verifyIsOwner(context, clip.wav).first }
+            verifyCommand = { permitsTranscription() && VoiceIdentityVerifier.verifyIsOwner(context, clip.wav).first }
         )
         if (!current(clip)) return
         if (destination == HandsFreePolicy.Destination.DROP) {
@@ -451,8 +493,8 @@ class GoldyTouchlessVoiceEngine(
             return
         }
         val verified = destination == HandsFreePolicy.Destination.TRANSCRIBE
-        if (!verified || clip.callSession != GoldyClonedCallAutopilot.activeSession()) return
-        val transcript = callSaarasTranscribe(clip, localeTag, strictLanguage)
+        if (!verified || !permitsTranscription() || clip.callSession != GoldyClonedCallAutopilot.activeSession()) return
+        val transcript = callSaarasTranscribe(clip, localeTag, strictLanguage, ::permitsTranscription)
         if (transcript.isBlank() || !current(clip)) return
         if (BasicActions90kEngine.isEmergencyStop(transcript)) {
             // A verified stop supersedes queued requests, including late network results.
@@ -520,7 +562,7 @@ class GoldyTouchlessVoiceEngine(
         onEmergencyStop()
     }
 
-    private fun callSaarasTranscribe(clip: Capture, locale: String, strict: Boolean): String {
+    private fun callSaarasTranscribe(clip: Capture, locale: String, strict: Boolean, allowed: () -> Boolean): String {
         return runCatching {
             val conn = (URL("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -531,19 +573,28 @@ class GoldyTouchlessVoiceEngine(
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer ${SankalpConfig.SUPABASE_REALTIME_JWT}")
             }
+            // Keep 300 ms of trailing context while reducing silent upload bytes. Verification
+            // above always sees the complete original clip, including pauses between speakers.
+            val reduced = VoiceUpload.prepare(clip.wav, clip.silentFrames)
+            val encoded = try { Base64.encodeToString(reduced, Base64.NO_WRAP) }
+                finally { if (reduced !== clip.wav) reduced.fill(0) }
             val payload = buildJsonObject {
                 put("action", "saaras_transcribe")
-                put("audioBase64", Base64.encodeToString(clip.wav, Base64.NO_WRAP))
+                put("audioBase64", encoded)
                 put("locale", locale)
                 put("strictLanguage", strict)
             }.toString().toByteArray()
             conn.setFixedLengthStreamingMode(payload.size)
             inFlight = conn
             val raw = try {
-                if (!current(clip)) return ""
-                conn.outputStream.use { it.write(payload) }
+                if (!current(clip) || !allowed()) return ""
+                conn.outputStream.use {
+                    if (!current(clip) || !allowed()) return ""
+                    it.write(payload)
+                }
                 conn.inputStream.bufferedReader().use { it.readText() }
             } finally {
+                payload.fill(0)
                 inFlight = null
                 conn.disconnect()
             }

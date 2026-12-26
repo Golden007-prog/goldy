@@ -1,6 +1,7 @@
 package `in`.goldenskaraoke.sankalp.brain
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import `in`.goldenskaraoke.sankalp.network.GoalCompanionApi
 
 /** Plan the entire utterance before performing even the first action. */
 object LocalCommands {
@@ -59,8 +60,16 @@ object LocalCommands {
         if (standalone.lowercase() in setOf("open my week", "show my week", "my weekly plan", "my goal plan",
                 "mera plan dikhao", "मेरा प्लान दिखाओ", "আমার প্ল্যান দেখাও")) return "${NAV}sheet:week|Your week."
         when (standalone.lowercase()) {
+            "show my study plan" -> return "${NAV}sheet:study_week|Your study plan."
             "app shortcuts", "open app shortcuts", "show my apps", "show app tools" -> return "${NAV}sheet:apps|App shortcuts."
             "important notifications", "read important notifications", "check notifications", "check my notifications",
+            "read my important updates", "my important updates", "read important updates", "important updates",
+            "read my important notifications", "read my important alerts", "read important alerts", "important alerts",
+            "important updates batao", "mere important updates batao", "important alerts sunao", "koi zaroori update hai",
+            "ज़रूरी अपडेट सुनाओ", "जरूरी अपडेट सुनाओ", "मेरे जरूरी अपडेट बताओ", "मेरे ज़रूरी अपडेट बताओ",
+            "জরুরি আপডেট বলো", "গুরুত্বপূর্ণ আপডেট পড়ে শোনাও", "முக்கிய தகவல்களைப் படி", "ముఖ్యమైన అప్‌డేట్లు చెప్పు",
+            "महत्त्वाच्या सूचना वाच", "મહત્વની સૂચનાઓ વાંચો", "ಮುಖ್ಯ ಸೂಚನೆಗಳನ್ನು ಓದು",
+            "പ്രധാന അറിയിപ്പുകൾ വായിക്കൂ", "ਜ਼ਰੂਰੀ ਸੂਚਨਾਵਾਂ ਪੜ੍ਹੋ", "ଗୁରୁତ୍ୱପୂର୍ଣ୍ଣ ସୂଚନା ପଢ଼",
             "what's important", "what’s important", "what is important", "what did i miss", "anything important",
             "important notifications batao", "जरूरी सूचनाएं दिखाओ", "ज़रूरी नोटिफिकेशन बताओ",
             "গুরুত্বপূর্ণ নোটিফিকেশন দেখাও", "முக்கிய அறிவிப்புகள்", "ముఖ్యమైన నోటిఫికేషన్లు" ->
@@ -68,6 +77,9 @@ object LocalCommands {
             "my streaks", "show my streaks", "open streaks", "snapchat streaks", "open snapchat streaks" ->
                 return "${NAV}sheet:streaks|Your streaks."
         }
+        DiscoveryRoutes.route(standalone)?.let { return "${NAV}$it|Review before opening." }
+        ActivityWeek.request(standalone)?.let { return "${NAV}${it.route}|Review the week before saving." }
+        GoalCompanionApi.draftRoute(standalone)?.let { return "${NAV}$it|Choose what goes in your draft." }
         PracticeRequests.companionRoute(standalone)?.let { return "${NAV}$it|Review before you start." }
         PracticeRequests.recognize(standalone)?.let { return "${NAV}${it.route}|${it.tool.label}. ${it.routine.title}." }
         GoalCoach.parse(standalone)?.let { return "${NAV}coach:${it.id}|${it.routine.title}. ${it.tool.help}" }

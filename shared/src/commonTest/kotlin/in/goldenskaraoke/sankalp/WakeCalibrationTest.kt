@@ -64,6 +64,29 @@ class WakeCalibrationTest {
         WakeTemplate.calibrate(phrase(duration = 2750), first()) { true }
     ).template
 
+    @Test fun hesitantFirstTryCanBeReplacedByTwoConsistentVerifiedSamples() {
+        val session = WakeTemplate.Calibration()
+        val mistaken = phrase(tones = listOf(1880, 1520, 300, 860, 1320, 520))
+        assertIs<Setup.First>(session.add(mistaken) { true })
+        assertEquals(Retry.PHRASE,session.add(phrase()) { true })
+        assertEquals(Retry.OWNER,session.add(phrase()) { false })
+        val pair = assertIs<Setup.Ready>(session.add(phrase(duration=2700)) { true }).template
+        assertTrue(pair.matches(phrase()))
+        assertFalse(pair.matches(mistaken))
+        assertTrue(pair.conflicts(saved()))
+        assertFalse(session.hasFirst)
+    }
+
+    @Test fun otherSpeakersCannotSeedTheBackupSample() {
+        val session = WakeTemplate.Calibration()
+        assertIs<Setup.First>(session.add(phrase()) { true })
+        val mistaken = phrase(tones = listOf(1880,1520,300,860,1320,520))
+        assertEquals(Retry.OWNER, session.add(mistaken) { false })
+        assertEquals(Retry.PHRASE,session.add(mistaken) { true })
+        session.clear()
+        assertIs<Setup.First>(session.add(mistaken) { true })
+    }
+
     @Test fun bothRecordingsRequireIndependentOwnerApproval() {
         val firstWav = phrase()
         val secondWav = phrase(duration = 2750)

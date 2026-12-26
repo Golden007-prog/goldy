@@ -15,7 +15,16 @@ class SpeechSegmenter(private val onStart: (Long) -> Int) {
         private const val STABLE_FRAMES = 6
     }
 
-    class Clip(val pcm: ByteArray, val onsetMs: Long, val stopOnly: Boolean)
+    class Clip(
+        val pcm: ByteArray, val onsetMs: Long, val stopOnly: Boolean,
+        val earlyWake: Boolean = false, val silentFrames: Int = 0
+    )
+
+    // A single local check on a natural pause, never an instruction to issue a command.
+    // A non-match stays in the ring until the ordinary end-of-utterance rule.
+    var earlyWakeMatch: ((ByteArray) -> Boolean)? = null
+    var earlyWakeEnabled = false
+    private var wakeTried = false
 
     private val ring = VoiceFrameBuffer(FRAME, LIMIT)
     val writeFrame: ShortArray get() = ring.writeFrame
@@ -57,6 +66,7 @@ class SpeechSegmenter(private val onStart: (Long) -> Int) {
         consecutive = 0
         voiced = 0
         quiet = 0
+        wakeTried = false
         ring.clear()
     }
 
@@ -133,6 +143,18 @@ class SpeechSegmenter(private val onStart: (Long) -> Int) {
         } else quiet++
         // Keep short wake phrases and interruptions responsive. Give a sustained
         // utterance more room for a natural pause before the next word.
+        val check = earlyWakeMatch
+        if (earlyWakeEnabled && check != null && !wakeTried && quiet == 4 && voiced in 3..25 && !interruptionOnly &&
+            !continuation && pause == 6 && ring.size < LIMIT) {
+            wakeTried = true
+            val candidate = ring.pcm16()
+            if (runCatching { check(candidate) }.getOrDefault(false)) {
+                val fast = Clip(candidate, lastSpeechAt, false, earlyWake = true, silentFrames = quiet)
+                clearClip()
+                return fast
+            }
+            candidate.fill(0)
+        }
         val end = if (voiced >= 6 && !interruptionOnly) maxOf(pause, 9) else pause
         if (quiet < end && ring.size < LIMIT) return null
         val truncated = quiet < end
@@ -140,7 +162,7 @@ class SpeechSegmenter(private val onStart: (Long) -> Int) {
             continuation = true
             continuationQuiet = quiet
         }
-        val result = if (voiced >= 2) Clip(ring.pcm16(), lastSpeechAt, interruptionOnly || truncated) else null
+        val result = if (voiced >= 2) Clip(ring.pcm16(), lastSpeechAt, interruptionOnly || truncated, silentFrames = quiet) else null
         clearClip()
         return result
     }

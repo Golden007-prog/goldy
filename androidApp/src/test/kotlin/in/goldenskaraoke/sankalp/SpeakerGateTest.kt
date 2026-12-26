@@ -116,4 +116,88 @@ class SpeakerGateTest {
         assertEquals(2, lengths.size)
         assertTrue(lengths.all { it in 125..135 })
     }
+
+    @Test fun aForeignShortRequestAfterAWakeCanRejectOnFirstInference() {
+        val joined = voice(50) + ShortArray(9600) + voice(30)
+        val sizes = mutableListOf<Int>()
+        assertFalse(SpeakerGate.accepts(profile(0), joined) {
+            sizes += it.size / 320
+            identity(if (it.size < 40 * 320) 1 else 0)
+        })
+        assertEquals(listOf(32), sizes)
+    }
+
+    @Test fun matchingRequestStillRequiresVerificationOfTheEarlierWake() {
+        val joined = voice(50) + ShortArray(9600) + voice(30)
+        val sizes = mutableListOf<Int>()
+        assertFalse(SpeakerGate.accepts(profile(0), joined) {
+            sizes += it.size / 320
+            identity(if (it.size < 40 * 320) 0 else 1)
+        })
+        assertEquals(listOf(32, 52), sizes)
+    }
+
+    @Test fun twoSeparatelyPlausibleVoicesStillMustAgree() {
+        val joined = voice(50) + ShortArray(9600) + voice(30)
+        val a = identity(1).also { it[0] = 0.8f }
+        val b = identity(1).also { it[0] = 0.8f; it[1] = -1f }
+        assertTrue(SpeakerGate.accepts(profile(0), voice(50)) { a })
+        assertTrue(SpeakerGate.accepts(profile(0), voice(50)) { b })
+        assertFalse(SpeakerGate.accepts(profile(0), joined) { if (it.size < 40 * 320) a else b })
+    }
+
+    @Test fun reorderedRequestsKeepTheMeanAndPerWindowFloors() {
+        val joined = voice(50) + ShortArray(9600) + voice(30)
+        fun candidate(score: Float) =
+            identity(1).also { it[0] = score; it[1] = kotlin.math.sqrt(1f - score * score) }
+        for ((first, second) in listOf(.399f to .85f, .85f to .399f, .57f to .57f)) {
+            assertFalse(SpeakerGate.accepts(profile(0), joined) {
+                candidate(if (it.size < 40 * 320) first else second)
+            })
+        }
+        assertTrue(SpeakerGate.accepts(profile(0), joined) { candidate(.58f) })
+    }
+
+    @Test fun aThirdWindowAlwaysKeepsChronologicalChecks() {
+        val gap = ShortArray(9600)
+        val joined = voice(50) + gap + voice(40) + gap + voice(30)
+        val sizes = mutableListOf<Int>()
+        assertTrue(SpeakerGate.accepts(profile(0), joined) {
+            sizes += it.size / 320
+            identity(0)
+        })
+        assertEquals(listOf(52, 44, 32), sizes)
+    }
+
+    @Test fun directTensorInputIsClearedEvenAfterFailure() {
+        val scratch = SpeakerInput()
+        var retained: java.nio.FloatBuffer? = null
+        val failure = runCatching {
+            scratch.useSamples(FloatArray(SpeakerGate.MAX_SAMPLES) { .83f }) {
+                assertTrue(it.isDirect)
+                retained = it.duplicate()
+                throw IllegalStateException("synthetic failure")
+            }
+        }
+        assertTrue(failure.isFailure)
+        val remaining = checkNotNull(retained)
+        while (remaining.hasRemaining()) assertEquals(0f, remaining.get(), 0f)
+        scratch.useSamples(floatArrayOf(.1f, .5f)) {
+            assertEquals(2, it.remaining())
+            assertEquals(.1f, it.get(), 0f)
+            assertEquals(.5f, it.get(), 0f)
+        }
+        remaining.rewind()
+        while (remaining.hasRemaining()) assertEquals(0f, remaining.get(), 0f)
+    }
+
+    @Test fun invalidDirectInputNeverReachesInference() {
+        val scratch = SpeakerInput()
+        for (size in listOf(0, SpeakerGate.MAX_SAMPLES + 1)) {
+            var invoked = false
+            val result = runCatching { scratch.useSamples(FloatArray(size)) { invoked = true } }
+            assertTrue(result.isFailure)
+            assertFalse(invoked)
+        }
+    }
 }

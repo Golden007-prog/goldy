@@ -20,83 +20,225 @@ import `in`.goldenskaraoke.sankalp.brain.HandsFreePolicy
  * for new speakers, overlapping live voices, microphones or room noise.
  */
 class SpeakerCheck : Instrumentation() {
+    private var requestedThreads = 2
+    private var fixtureCount = 12
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        requestedThreads = arguments?.getString("threads")?.toIntOrNull()?.takeIf { it in 1..4 } ?: 2
+        if (arguments?.getString("fixtures") == "8") fixtureCount = 8
         start()
     }
 
-    private fun clip(speaker: Int, item: Int): ShortArray {
+    private fun clip(speaker: Int, item: Int): ShortArray? = runCatching {
         val data = context.assets.open("test-$speaker-$item.wav").use { it.readBytes() }
         val riff = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-        check(riff.getInt(0) == 0x46464952 && riff.getInt(24) == 16000 && riff.getShort(22).toInt() == 1 &&
-            riff.getShort(34).toInt() == 16 && riff.getInt(36) == 0x61746164 && riff.getInt(40) == data.size - 44)
+        check(data.size in 46..2_080_044 && data.size % 2 == 0 && riff.getInt(0) == 0x46464952 &&
+            riff.getInt(24) == 16000 && riff.getShort(22).toInt() == 1 && riff.getShort(34).toInt() == 16 &&
+            riff.getInt(36) == 0x61746164 && riff.getInt(40) == data.size - 44)
         riff.position(44)
-        return ShortArray((data.size - 44) / 2).also { riff.asShortBuffer().get(it) }
+        ShortArray((data.size - 44) / 2).also { riff.asShortBuffer().get(it) }
+    }.getOrNull()
+
+    private class Counts {
+        var allowed = 0
+        var old = 0
+        var completed = 0
+        var failed = 0
+        var skipped = 0
+
+        fun report() = "$allowed/$completed old=$old failed=$failed skipped=$skipped"
+    }
+
+    private class Timings {
+        val ns = mutableListOf<Long>()
+        fun summary(): String {
+            if (ns.isEmpty()) return "n=0"
+            val ordered = ns.sorted()
+            fun percentile(p: Int) = ordered[(ordered.size * p + 99) / 100 - 1] / 1000
+            return "n=${ordered.size} mean_us=${ordered.sum() / ordered.size / 1000} p50_us=${percentile(50)} p95_us=${percentile(95)}"
+        }
+    }
+
+    private fun overlap(owner: ShortArray, second: ShortArray, ratio: Double): ShortArray {
+        // Center the second phrase over the first one and normalize both
+        // signals to equal RMS before applying the specified gain ratio.
+        val n = minOf(owner.size, second.size)
+        val a = (owner.size - n) / 2
+        val b = (second.size - n) / 2
+        fun rms(data: ShortArray, start: Int): Double {
+            var power = 0.0
+            for (i in start until start + n) power += data[i].toDouble() * data[i]
+            return kotlin.math.sqrt(power / n)
+        }
+        val left = rms(owner, a)
+        val right = rms(second, b)
+        require(left > 0 && right > 0)
+        val gain = ratio * left / right
+        var peak = 1.0
+        for (i in 0 until n) peak = maxOf(peak, kotlin.math.abs(owner[a + i] + gain * second[b + i]))
+        val scale = minOf(1.0, 32_000.0 / peak)
+        return ShortArray(n) { ((owner[a + it] + gain * second[b + it]) * scale).toInt().toShort() }
     }
 
     override fun onStart() {
         val result = Bundle()
         try {
+            // All asset reads precede timing. Files are synthetic and exist only in the test APK.
+            val audio = Array(fixtureCount) { speaker -> Array(5) { item -> clip(speaker, item) } }
+            val people = audio.indices
+            result.putInt("fixtures", fixtureCount)
+            result.putBoolean("cold_session", SpeakerEncoder.activeThreads == 0)
+            val create = SystemClock.elapsedRealtimeNanos()
+            val loaded = SpeakerEncoder.prepare(targetContext, requestedThreads)
+            result.putLong("session_init_us", (SystemClock.elapsedRealtimeNanos() - create) / 1000)
+            result.putInt("threads", SpeakerEncoder.activeThreads)
+            if (!loaded) {
+                result.putString("failure", "Model unavailable")
+                result.putInt("enrol_failed", fixtureCount)
+                result.putBoolean("ran", false)
+                finish(Activity.RESULT_CANCELED, result)
+                return
+            }
+            // Measure one fresh, fixed-size forward pass separately from enrollment.
+            val source = audio.firstNotNullOfOrNull { it[0]?.takeIf { pcm -> pcm.size >= 16_000 } }
+            if (source != null) {
+                val oneSecond = FloatArray(16_000) { source[it] / 32768f }
+                val first = SystemClock.elapsedRealtimeNanos()
+                val ready = try { SpeakerEncoder.encode(targetContext, oneSecond) != null }
+                    finally { oneSecond.fill(0f) }
+                result.putLong("first_inference_us", (SystemClock.elapsedRealtimeNanos() - first) / 1000)
+                result.putBoolean("first_inference_ok", ready)
+            }
+            val refs = arrayOfNulls<FloatArray>(fixtureCount)
+            val old = arrayOfNulls<FloatArray>(fixtureCount)
+            val errors = mutableListOf<String>()
             val began = SystemClock.elapsedRealtime()
-            val infer: (FloatArray) -> FloatArray? = { SpeakerEncoder.encode(targetContext, it) }
-            val people = 0..7
-            val old = people.map { checkNotNull(HandsFreePolicy.extractVoiceprint(clip(it, 0), 32)) }
-            val refs = people.map { checkNotNull(SpeakerGate.enrol(clip(it, 0), infer)) }
-            result.putLong("enrol_ms", SystemClock.elapsedRealtime() - began)
-            val latencies = mutableListOf<Long>()
-            val byVoice = IntArray(people.count())
-            var correct = 0
-            var incorrect = 0
-            var cross = 0
-            var switched = 0
-            var priorCross = 0
-            var priorOK = 0
-            var priorSwitch = 0
-            var laterOwn = 0
-            var laterCross = 0
-            var laterMixed = 0
-            fun allowed(person: Int, pcm: ShortArray, type: String): Boolean {
-                val p = HandsFreePolicy.extractVoiceprint(pcm) ?: return false
-                if (HandsFreePolicy.similarity(old[person], p) < HandsFreePolicy.MIN_SIMILARITY) return false
-                when (type) {
-                    "same" -> priorOK++
-                    "cross" -> priorCross++
-                    else -> priorSwitch++
+            for (i in people) {
+                val pcm = audio[i][0]
+                if (pcm == null) {
+                    errors += "$i missing enrollment"
+                    continue
                 }
-                return SpeakerGate.accepts(refs[person], pcm, infer)
+                old[i] = runCatching { HandsFreePolicy.extractVoiceprint(pcm, 32) }.getOrNull()
+                refs[i] = runCatching {
+                    SpeakerGate.enrol(pcm) { SpeakerEncoder.encode(targetContext, it) }
+                }.getOrNull()
+                if (old[i] == null || refs[i] == null) {
+                    errors += "$i failed enrollment"
+                    old[i] = null
+                    refs[i] = null
+                }
+            }
+            result.putLong("enrol_ms", SystemClock.elapsedRealtime() - began)
+            result.putInt("enrol_failed", errors.size)
+            result.putString("enrol_failures", errors.joinToString(", "))
+            val warmInference = Timings()
+            val warmOwner = Timings()
+            val warmWithModel = Timings()
+            val warmReject = Timings()
+            val byVoice = IntArray(fixtureCount)
+            val labels = listOf("same", "cross", "mixed", "overlap_equal", "overlap_half", "noise")
+            val total = labels.associateWith { Counts() }
+            val unseen = labels.associateWith { Counts() }
+            var samplesEvaluated = 0L
+            fun checkClip(i: Int, j: Int, type: String, pcm: ShortArray?) {
+                val counters = listOfNotNull(total[type], unseen[type]?.takeIf { i >= 8 || j >= 8 })
+                val legacy = old[i]
+                val reference = refs[i]
+                if (legacy == null || reference == null) {
+                    counters.forEach { it.skipped++ }
+                    return
+                }
+                if (pcm == null) {
+                    counters.forEach { it.failed++ }
+                    return
+                }
+                val start = SystemClock.elapsedRealtimeNanos()
+                var failed = false
+                var prior = false
+                var usedModel = false
+                val accepted = runCatching {
+                    val probe = HandsFreePolicy.extractVoiceprint(pcm)
+                    prior = probe != null && HandsFreePolicy.similarity(legacy, probe) >= HandsFreePolicy.MIN_SIMILARITY
+                    prior && SpeakerGate.accepts(reference, pcm) { samples ->
+                        usedModel = true
+                        val at = SystemClock.elapsedRealtimeNanos()
+                        val vector = SpeakerEncoder.encode(targetContext, samples)
+                        val elapsed = SystemClock.elapsedRealtimeNanos() - at
+                        if (vector == null) failed = true else {
+                            samplesEvaluated += samples.size
+                            warmInference.ns += elapsed
+                        }
+                        vector
+                    }
+                }.getOrElse { failed = true; false }
+                val elapsed = SystemClock.elapsedRealtimeNanos() - start
+                if (failed) {
+                    counters.forEach { it.failed++ }
+                    return
+                }
+                counters.forEach {
+                    it.completed++
+                    if (prior) it.old++
+                    if (accepted) it.allowed++
+                }
+                if (type == "same") {
+                    if (accepted) byVoice[i]++
+                    warmOwner.ns += elapsed
+                    if (usedModel) warmWithModel.ns += elapsed
+                } else if (type == "cross" || type == "mixed") warmReject.ns += elapsed
             }
             for (i in people) {
-                for (n in 2..4) {
-                    val start = SystemClock.elapsedRealtime()
-                    if (allowed(i, clip(i, n), "same")) {
-                        correct++
-                        byVoice[i]++
-                        if (i >= 4) laterOwn++
-                    } else incorrect++
-                    latencies.add(SystemClock.elapsedRealtime() - start)
-                }
+                for (n in 2..4) checkClip(i, i, "same", audio[i][n])
                 for (j in people) if (j != i) {
-                    for (n in 2..4) if (allowed(i, clip(j, n), "cross")) {
-                        cross++
-                        if (i >= 4 || j >= 4) laterCross++
-                    }
-                    // A wake followed by a different synthetic speaker after a short pause.
-                    val joined = clip(i, 1) + ShortArray(9600) + clip(j, 2)
-                    if (allowed(i, joined, "mixed")) {
-                        switched++
-                        if (i >= 4 || j >= 4) laterMixed++
-                    }
+                    for (n in 2..4) checkClip(i, j, "cross", audio[j][n])
+                    val wake = audio[i][1]
+                    val command = audio[j][2]
+                    val joined = if (wake != null && command != null) wake + ShortArray(9600) + command else null
+                    checkClip(i, j, "mixed", joined)
                 }
+                // Pair within each cohort so the new voices remain an independent check.
+                val j = if (i < 8) (i + 1) % 8 else 8 + (i - 8 + 1) % 4
+                val owner = audio[i][2]
+                val other = audio[j][4]
+                for ((name, ratio) in listOf("overlap_equal" to 1.0, "overlap_half" to 0.5)) {
+                    val pair = if (owner != null && other != null)
+                        runCatching { overlap(owner, other, ratio) }.getOrNull() else null
+                    checkClip(i, j, name, pair)
+                }
+                val noise = kotlin.random.Random(5400 + i)
+                val noisy = audio[i][3]?.let { data ->
+                    ShortArray(data.size) { (data[it] + noise.nextInt(-250, 251)).coerceIn(-32768, 32767).toShort() }
+                }
+                checkClip(i, i, "noise", noisy)
             }
-            result.putString("summary", "same=$correct/24 old=$priorOK cross=$cross/168 old=$priorCross mixed=$switched/56 old=$priorSwitch")
-            result.putString("calibration_by_voice", byVoice.joinToString(","))
-            result.putString("calibration_subset_4_7", "same=$laterOwn/12 cross=$laterCross/132 mixed=$laterMixed/44")
-            result.putString("ms", latencies.joinToString(","))
-            result.putInt("rejected", incorrect)
+            fun summary(counters: Map<String, Counts>, names: List<String>) =
+                names.joinToString(" ") { "$it=${counters.getValue(it).report()}" }
+            result.putString("summary", summary(total, labels.take(3)))
+            result.putString("stress", summary(total, labels.drop(3)))
+            if (fixtureCount > 8) {
+                result.putString("unseen", summary(unseen, labels.take(3)))
+                result.putString("unseen_stress", summary(unseen, labels.drop(3)))
+            }
+            result.putString("same_by_voice", people.joinToString(",") { if (refs[it] == null) "failed" else byVoice[it].toString() })
+            result.putString("warm_inference", warmInference.summary())
+            result.putLong("model_audio_ms", samplesEvaluated / 16)
+            result.putString("warm_same", warmOwner.summary())
+            result.putString("warm_same_requiring_inference", warmWithModel.summary())
+            result.putString("warm_cross_and_mixed", warmReject.summary())
+            result.putString("ms", warmOwner.ns.joinToString(",") { (it / 1_000_000).toString() })
+            val same = total.getValue("same")
+            result.putString("same_available", "${same.allowed}/${fixtureCount * 3}")
+            result.putInt("rejected", same.completed - same.allowed)
+            val complete = errors.isEmpty() && total.values.all { it.failed == 0 && it.skipped == 0 } &&
+                result.getBoolean("first_inference_ok")
             result.putBoolean("ran", true)
-            finish(Activity.RESULT_OK, result)
+            result.putBoolean("complete", complete)
+            finish(if (complete) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
         } catch (e: Throwable) {
             result.putString("failure", e.javaClass.simpleName + " " + e.stackTrace.firstOrNull()?.lineNumber)
+            result.putBoolean("complete", false)
             finish(Activity.RESULT_CANCELED, result)
         }
     }

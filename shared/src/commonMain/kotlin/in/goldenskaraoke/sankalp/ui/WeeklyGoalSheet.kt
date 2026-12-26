@@ -90,7 +90,7 @@ private fun WeekHint(text: String) {
 @Composable
 internal fun WeeklyGoalSheet(
     bridge: PlatformBridge, repo: ConsumerRepository, locale: String, profile: UserOnboardingProfile,
-    setup: Boolean, seed: String, signIn: (String) -> Unit, onTargets: (UserOnboardingProfile) -> Unit, close: () -> Unit, navigate: (String) -> Unit
+    setup: Boolean, seed: String, initial: ActivityWeek? = null, study: Boolean = false, signIn: (String) -> Unit, onTargets: (UserOnboardingProfile) -> Unit, close: () -> Unit, navigate: (String) -> Unit
 ) {
     val p = LocalGoldyPalette.current
     val owner = remember { bridge.getLocalPref("auth_user_id") }
@@ -101,16 +101,23 @@ internal fun WeeklyGoalSheet(
     val focus = LocalFocusManager.current
     val revision by GoalStarter.revision.collectAsState()
     val saved = remember(revision, owner) { store.all(owner) }
-    var selected by remember { mutableStateOf(saved.firstOrNull()?.plan?.area) }
+    val studyArea = remember { if (study) listOf(GoalArea.Focus, GoalArea.Skills).firstOrNull { area ->
+        saved.any { it.plan.area == area }
+    } else null }
+    val suggestStudy = study && studyArea == null
+    var selected by remember { mutableStateOf(studyArea ?: saved.firstOrNull()?.plan?.area) }
     val current = saved.firstOrNull { it.plan.area == selected } ?: saved.firstOrNull()
-    var adding by remember { mutableStateOf(setup || saved.isEmpty()) }
-    var text by remember { mutableStateOf(seed) }
-    var category by remember { mutableStateOf<GoalArea?>(null) }
+    var adding by remember { mutableStateOf(setup || suggestStudy || saved.isEmpty()) }
+    val ready = remember(initial, owner) {
+        initial?.preview(readingGoal = LifeCommands.ledger.snapshot().readingGoal, savingsTarget = profile.monthlySavingsGoalInr)
+    }
+    var text by remember { mutableStateOf(if (initial != null && ready != null) initial.suggestion(ready) else if (suggestStudy) GoalArea.Focus.seed else seed) }
+    var category by remember { mutableStateOf(if (suggestStudy) GoalArea.Focus else initial?.area) }
     val suggested = category ?: GoalStarter.suggest(text)
-    var preview by remember { mutableStateOf<GoalPlan?>(null) }
+    var preview by remember { mutableStateOf(ready) }
     var alerts by remember { mutableStateOf(false) }
-    var updateTargets by remember { mutableStateOf(true) }
-    var message by remember { mutableStateOf("") }
+    var updateTargets by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf(if (suggestStudy) "No study week saved yet. Here’s an example to edit." else "") }
     var request by remember { mutableStateOf<Job?>(null) }
     var recording by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -158,7 +165,7 @@ internal fun WeeklyGoalSheet(
                 when (result) {
                     is GoalReply.Draft -> {
                         preview = result.plan
-                        updateTargets = true
+                        updateTargets = false
                         alerts = false
                     }
                     is GoalReply.Error -> message = result.message
@@ -239,11 +246,22 @@ internal fun WeeklyGoalSheet(
                 when {
                     plan != null -> {
                         val old = saved.firstOrNull { it.plan.goal == plan.goal }
-                        PlanEditor(plan, bridge, old != null, updateTargets, alerts, saving,
+                        if (initial != null && plan == ready) {
+                            WeekHint("On this phone · Say “Hey Goldy, ${initial.speech}” to open this plan again.")
+                            SelectPill("Personalise with AI", false, {
+                                preview = null
+                                adding = true
+                                message = "Edit the description, then choose Plan with AI. Your changes here haven’t been saved."
+                            }, Modifier.fillMaxWidth())
+                        }
+                        PlanEditor(plan, bridge, old != null, updateTargets, alerts, saving, initial?.takeIf { plan == ready },
                             onChange = { preview = it }, onTargets = { updateTargets = it }, onAlerts = { alerts = it }) {
                             if (WeeklyGoals.valid(it)) {
                                 val week = WeeklyGoals.start(it, Clock.System.now(), TimeZone.currentSystemDefault())
-                                save(week, old, alerts, updateTargets)
+                                val aligned = if (initial != null && plan == ready)
+                                    initial.alignStart(it, week.start.dayOfWeek.ordinal + 1) else it
+                                if (aligned == it) save(week, old, alerts, updateTargets)
+                                else message = "The start time just passed. Review the new dates before saving."
                             }
                         }
                     }
@@ -252,8 +270,14 @@ internal fun WeeklyGoalSheet(
                             WeekButton("Sign in again") { signIn(text) }
                             WeekHint("Choose the same account to return to this draft. Nothing is saved yet.")
                         }
+                        if (!busy && text.isBlank()) {
+                            SelectPill("Pick an activity without typing", false, {
+                                leave()
+                                navigate("sheet:coach")
+                            }, Modifier.fillMaxWidth())
+                        }
                         WeekHint("What would you like to do more often? A sentence is enough.")
-                        OutlinedTextField(text, { text = it.take(500); message = "" }, enabled = !busy, minLines = 2, maxLines = 5,
+                        OutlinedTextField(text, { text = it.take(500); message = "" }, enabled = !busy, minLines = 2, maxLines = if (initial == null) 5 else 10,
                             modifier = Modifier.fillMaxWidth(), colors = goldyFieldColors(), shape = RoundedCornerShape(18.dp),
                             placeholder = { Text("I want to learn video editing…", maxLines = 1) })
                         if (request == null) OwnedSpeechInput(bridge, repo, locale, "Say my goal", { recording = it },
@@ -321,7 +345,7 @@ internal fun WeeklyGoalSheet(
 @Composable
 private fun PlanEditor(
     plan: GoalPlan, bridge: PlatformBridge, replacing: Boolean, targets: Boolean, alerts: Boolean,
-    saving: Boolean, onChange: (GoalPlan) -> Unit, onTargets: (Boolean) -> Unit, onAlerts: (Boolean) -> Unit, onSave: (GoalPlan) -> Unit
+    saving: Boolean, activity: ActivityWeek?, onChange: (GoalPlan) -> Unit, onTargets: (Boolean) -> Unit, onAlerts: (Boolean) -> Unit, onSave: (GoalPlan) -> Unit
 ) {
     val p = LocalGoldyPalette.current
     val area = plan.area
@@ -338,7 +362,8 @@ private fun PlanEditor(
     val updated = plan.copy(title = title.trim(), settings = configured)
     val valid = remember(updated) { WeeklyGoals.valid(updated) }
     val start = if (valid) WeeklyGoals.start(updated, Clock.System.now(), TimeZone.currentSystemDefault()).start else lifeToday()
-    val sorted = SavedWeek(updated, start)
+    val displayed = activity?.alignStart(plan, start.dayOfWeek.ordinal + 1) ?: plan
+    val sorted = SavedWeek(updated.copy(days = displayed.days), start)
     val today = lifeToday()
     val time = "${configured.minutesPerDay} min · ${plan.activeCount} days · ${configured.preferredTime}"
     Text(area.label, fontSize = 14.sp, color = p.muted, fontWeight = FontWeight.SemiBold)
@@ -346,7 +371,7 @@ private fun PlanEditor(
     WeekHint(plan.summary)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(time, Modifier.weight(1f), color = p.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        SelectPill(if (edit) "Done" else "Adjust", edit, { edit = !edit })
+        SelectPill(if (edit) "Done" else "Adjust", edit, { edit = !edit }, Modifier.padding(end = 32.dp))
     }
     if (edit) {
         PlanField("Goal name", title) { title = it.take(70) }
@@ -378,8 +403,8 @@ private fun PlanEditor(
                 if (day.active && !open) Text(day.task, color = p.text, fontSize = 16.sp, lineHeight = 22.sp)
             }
             if (open) {
-                WeekSwitch("Include this day", day.active) { onChange(plan.change(day.copy(active = it))) }
-                PlanField("Step for this day", day.task, lines = 4) { onChange(plan.change(day.copy(task = it.take(140)))) }
+                WeekSwitch("Include this day", day.active) { onChange(displayed.change(day.copy(active = it))) }
+                PlanField("Step for this day", day.task, lines = 4) { onChange(displayed.change(day.copy(task = it.take(140)))) }
                 Spacer(Modifier.height(6.dp))
             }
         }
@@ -399,7 +424,7 @@ private fun PlanEditor(
     })
     WeekButton(when { saving -> "Saving…"; replacing -> "Replace this week"; else -> "Save this week" }, valid && !saving) {
         if (valid) {
-            onSave(updated)
+            onSave(sorted.plan)
         }
     }
 }

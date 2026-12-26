@@ -51,4 +51,20 @@ class SnapchatControlsTest {
         assertFalse(permit.matches("owner", 12, 999))
         assertFalse(permit.matches("owner", 12, 46001))
     }
+
+    @Test fun rejectDuplicatedCameraOrEditorControls() {
+        assertNull(SnapchatControls.target(SnapRequest.Photo, camera + Role.Flip))
+        assertNull(SnapchatControls.target(SnapRequest.Photo, camera + Role.Flash))
+        assertNull(SnapchatControls.target(SnapRequest.Save, preview + Role.TextTool))
+        assertNull(SnapchatControls.target(SnapRequest.Save, preview + Role.Draw))
+    }
+
+    @Test fun regionalControlsStillRequireAnExactMatch() {
+        assertEquals(Role.Shutter, SnapchatControls.role(prefix + "camera_capture_button", "படம் எடு"))
+        assertEquals(Role.Shutter, SnapchatControls.role(prefix + "shutter_button", "ફોટો લો"))
+        assertEquals(Role.TextTool, SnapchatControls.role(null, "টেক্সট যোগ করুন"))
+        assertEquals(Role.Draw, SnapchatControls.role(null, "আঁকুন"))
+        assertEquals(Role.Ambiguous, SnapchatControls.role(prefix + "shutter_button", "ছবি তুলুন এবং পাঠান"))
+        assertNull(SnapchatControls.role(null, "Save to story"))
+    }
 }

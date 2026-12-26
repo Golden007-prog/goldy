@@ -132,10 +132,12 @@ enum class SnapRequest {
 
     companion object {
         const val STREAKS_ROUTE = SnapList.ROUTE
+        private val spokenApp = Regex("""\bsnap chat\b""")
+        private val polite = Regex("""^(?:(?:can|could|would|will) you )?(?:please |kindly |zara )?""")
         private val photo = Regex(
             """(?:(?:(?:take|click|capture|snap) (?:a |one )?(?:photo|picture|pic|snap) (?:in|on|with|using) snapchat)|""" +
                 """(?:(?:open |launch )?snapchat (?:and |then |and then )?(?:take|click|capture|snap) (?:a |one )?(?:photo|picture|pic|snap))|""" +
-                """(?:take|click) (?:a )?snapchat (?:photo|picture|pic)|snapchat (?:pe |par |mein |kholo |khol do )?(?:photo|pic) (?:lo|kheecho|khicho))"""
+                """(?:take|click) (?:a )?snapchat (?:photo|picture|pic)|snapchat (?:pe |par |mein |kholo |khol do |khol ke |open karke )?(?:photo|pic) (?:lo|kheecho|khicho|khincho))"""
         )
         private val reserved = Regex("""(?:^|\s)(?:snapchat|snap chat|a snap|this snap|my snap|snaps)(?:\s|$)""")
         private val sharing = Regex("""(?:^|\s)(?:send|share|publish|story|post|forward|bhejo|भेजो|भेज दो|পাঠাও)(?:\s|$)""")
@@ -143,15 +145,17 @@ enum class SnapRequest {
         fun parse(raw: String): SnapRequest? {
             if (raw.length !in 2..180 || BasicActions90kEngine.isEmergencyStop(raw) ||
                 CommandSafety.isSensitiveLabel(raw) || CommandSafety.blocksCommand(raw)) return null
-            val payload = WakeWordMatcher.commandPayload(raw).lowercase()
-                .removePrefix("can you ").removePrefix("please ").removeSuffix(" please").removeSuffix(" for me")
+            val payload = WakeWordMatcher.commandPayload(raw).lowercase().replace(spokenApp, "snapchat")
+                .replaceFirst(polite, "").removeSuffix(" please").removeSuffix(" for me")
             if (payload in setOf("open streaks", "my streaks", "show my streaks", "open snap streaks", "open snapchat streaks",
                     "show my snapchat streaks", "snapchat streaks", "snap streaks", "streaks kholo",
-                    "मेरी स्ट्रीक दिखाओ", "স্ট্রিক দেখাও")) return Streaks
+                    "check my streaks", "snapchat streaks kholo", "मेरी स्ट्रीक दिखाओ", "স্ট্রিক দেখাও")) return Streaks
             if (payload in setOf("open snapchat", "open snapchat camera", "snapchat", "snapchat kholo",
                     "snapchat khol do", "launch snapchat", "स्नैपचैट खोलो", "স্ন্যাপচ্যাট খোলো")) return Launch
             if (photo.matches(payload) || payload in setOf("snapchat kholo, photo lo", "snapchat पर फोटो लो",
-                    "स्नैपचैट पर फोटो लो", "स्नैपचैट में फोटो खींचो", "স্ন্যাপচ্যাটে ছবি তোলো")) return Photo
+                    "स्नैपचैट पर फोटो लो", "स्नैपचैट में फोटो खींचो", "स्नैपचैट खोलकर फोटो लो", "स्नैपचैट खोलो फोटो लो",
+                    "স্ন্যাপচ্যাটে ছবি তোলো", "স্ন্যাপচ্যাট খুলে ছবি তোলো", "ஸ்னாப்சாட்டில் படம் எடு",
+                    "స్నాప్‌చాట్‌లో ఫోటో తీయి", "स्नॅपचॅटवर फोटो काढ", "સ્નેપચેટમાં ફોટો લો")) return Photo
             if (payload in setOf("save this snap", "save my snap", "save this snapchat photo", "save the snapchat preview",
                     "save this snapchat preview", "snapchat photo save karo", "स्नैप सेव करो", "স্ন্যাপ সেভ করো")) return Save
             if (reserved.containsMatchIn(payload) && sharing.containsMatchIn(payload) &&

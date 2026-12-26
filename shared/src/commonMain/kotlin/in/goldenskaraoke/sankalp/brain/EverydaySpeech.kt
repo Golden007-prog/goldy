@@ -95,13 +95,19 @@ object EverydaySpeech {
             "পড়ার টাইমার থামাও", "படிப்பு டைமரை நிறுத்து", "చదువు టైమర్ ఆపు", "अभ्यासाचा टाइमर थांबव",
             "અભ્યાસનો ટાઇમર રોકો", "ಓದುವ ಟೈಮರ್ ನಿಲ್ಲಿಸು", "പഠന ടൈമർ നിർത്തൂ", "ਪੜ੍ਹਾਈ ਦਾ ਟਾਈਮਰ ਰੋਕੋ", "ପଢ଼ା ଟାଇମର ବନ୍ଦ କର")
         hear("list my tasks",
-            "show my tasks", "read my tasks", "what do i need to do today", "what are my tasks today",
+            "show my tasks", "show me my tasks", "read me my tasks", "read my tasks", "what do i need to do today", "what are my tasks today",
             "what's on my to do list", "show my to do list", "show my to-do list", "what's left to do today",
             "mere kaam batao", "aaj kya karna hai", "aaj ke kaam batao", "meri task list dikhao",
             "आज क्या करना है", "आज के काम बताओ", "मेरे काम दिखाओ", "मेरे काम बताओ", "मेरी लिस्ट दिखाओ",
             "আজ কী কী কাজ আছে", "আমার কাজগুলো দেখাও", "இன்று என்ன வேலை இருக்கிறது", "నా పనులు చూపించు",
             "आजची कामं दाखव", "મારા કામ બતાવો", "ನನ್ನ ಕೆಲಸಗಳನ್ನು ತೋರಿಸು", "എന്റെ ജോലികൾ കാണിക്കൂ",
             "ਮੇਰੇ ਕੰਮ ਦਿਖਾਓ", "ମୋ କାମ ଦେଖାଅ", "آج کیا کرنا ہے")
+        hear("show my study plan",
+            "my study plan", "show me my study plan", "open my study plan", "mera study plan dikhao",
+            "मेरा study plan दिखाओ", "मेरा स्टडी प्लान दिखाओ", "मेरा पढ़ाई का प्लान दिखाओ", "मेरी पढ़ाई का प्लान दिखाओ",
+            "আমার পড়ার প্ল্যান দেখাও", "என் படிப்பு திட்டத்தைக் காட்டு", "నా చదువు ప్లాన్ చూపించు",
+            "माझा अभ्यासाचा प्लॅन दाखव", "મારો અભ્યાસ પ્લાન બતાવો", "ನನ್ನ ಓದಿನ ಯೋಜನೆ ತೋರಿಸು",
+            "എന്റെ പഠന പദ്ധതി കാണിക്കൂ", "ਮੇਰਾ ਪੜ੍ਹਾਈ ਦਾ ਪਲਾਨ ਦਿਖਾਓ", "ମୋ ପଢ଼ା ପ୍ଲାନ ଦେଖାଅ")
         hear("open family",
             "show my family", "open my family list", "show my family list", "family list kholo", "परिवार की सूची दिखाओ",
             "পরিবারের তালিকা দেখাও", "குடும்பப் பட்டியலைக் காட்டு", "కుటుంబ జాబితా చూపించు")

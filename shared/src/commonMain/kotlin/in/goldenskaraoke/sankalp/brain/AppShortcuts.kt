@@ -114,11 +114,16 @@ internal enum class AppShortcut(
     }
 }
 
+/** Only plans that explicitly went through a review screen can reach the platform launcher. */
+internal sealed interface ShortcutLaunch {
+    val url: String?
+}
+
 /** Deliberately not a data class. Rendered logs must not contain drafts or search terms. */
 internal class ShortcutPlan internal constructor(
-    val action: AppShortcut, val input: String, val subject: String, val url: String?,
+    val action: AppShortcut, val input: String, val subject: String, override val url: String?,
     val beginMillis: Long = 0, val endMillis: Long = 0
-)
+) : ShortcutLaunch
 
 internal object AppShortcuts {
     val durations = listOf(15, 30, 45, 60, 90, 120)

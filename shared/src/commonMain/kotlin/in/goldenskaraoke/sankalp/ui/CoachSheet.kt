@@ -28,7 +28,7 @@ import kotlin.time.TimeSource
 @Composable
 internal fun CoachSheet(
     id: Int?, bridge: PlatformBridge, repo: ConsumerRepository, locale: String, dialect: String,
-    close: () -> Unit, go: (String) -> Unit
+    close: () -> Unit, signIn: (String) -> Unit, go: (String) -> Unit
 ) {
     val p = LocalGoldyPalette.current
     val initial = remember(id) { id?.let(GoalCoach::at) }
@@ -36,11 +36,12 @@ internal fun CoachSheet(
     var tool by remember { mutableStateOf(initial?.tool) }
     var query by remember { mutableStateOf("") }
     var group by remember { mutableStateOf("") }
+    var styles by remember { mutableStateOf(false) }
     var practice by remember { mutableStateOf(false) }
     var companion by remember { mutableStateOf<Boolean?>(null) }
     val forPractice = activity
     if (companion != null && forPractice != null) {
-        GoalCompanionSheet(forPractice, companion == true, locale, bridge, repo) { companion = null }
+        GoalCompanionSheet(forPractice, companion == true, locale, bridge, repo, signIn = signIn) { companion = null }
         return
     }
     if (practice && forPractice != null) {
@@ -58,6 +59,7 @@ internal fun CoachSheet(
                     fontSize = 23.sp, lineHeight = 27.sp, modifier = Modifier.weight(1f))
                 SelectPill(if (chosen == null) "Close" else "Back", false, {
                     when {
+                        styles -> styles = false
                         mode != null -> tool = null
                         chosen != null -> activity = null
                         else -> close()
@@ -87,10 +89,18 @@ internal fun CoachSheet(
                         }
                     }
                 }
+            } else if (styles) {
+                Text("Choose a week to review. You can adjust the days, time and reminders.", color = p.muted, lineHeight = 22.sp)
+                LazyColumn(Modifier.weight(1f, false), contentPadding = PaddingValues(bottom = 24.dp)) {
+                    items(WeekStyle.entries, key = { it.name }) { style ->
+                        CoachRowItem(style.label, style.intent) { go(ActivityWeek(chosen, style).route) }
+                    }
+                }
             } else if (mode == null) {
                 Text(chosen.instruction, color = p.muted, lineHeight = 20.sp, fontSize = 14.sp)
                 CoachRow {
-                    SelectPill("Draft with AI", true, { companion = false })
+                    SelectPill("Plan a week", true, { styles = true })
+                    SelectPill("Draft with AI", false, { companion = false })
                     SelectPill("Talk it through", false, { companion = true })
                     SelectPill("Guided practice", false, { practice = true })
                 }

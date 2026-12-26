@@ -185,3 +185,19 @@ The earlier timed run was interrupted. This release continued under the later re
 | full53b | 820 / 0 / 0 | 31 / 0 / 0 | Integrated app shortcuts, private streaks, important alerts, Cowork and spoken practice. |
 
 Earlier Deno runs passed 144 with 1 failed, then 146/146 and 171/171. The final combined suite passed 172/172 with zero timeouts. The first four-voice A23 test accepted 9/12 matching, 3/36 other and 1/12 switched voices. A stricter candidate accepted only 14/24 matching requests. Duration-specific enrollment and longer windows recovered 18/24 with no accepted wrong or switched voices in the same eight-voice calibration set. [Release evidence](GOLDY_5_3_RELEASE.md) records limitations and deployment.
+
+## 5.4.0 • Android build 15
+
+The run names below identify separate cached Gradle invocations on Windows. Results are passed / failed / timed out. A build blocked before tests contributes no passing tests.
+
+| Run | Shared | Android | Finding and change |
+| --- | --- | --- | --- |
+| first54 | 841 / 0 / 0 | 45 / 0 / 0 | Added early paired wake, upload trimming, enrollment retries and an in-memory streak card. Ran separate speaker instrumentation on the A23. |
+| integrate54 | No completed suite | No completed suite | A Windows process held the runtime JAR during bundling. Isolated the compiler checks. |
+| retry54 | No completed suite | No completed suite | Bengali suffixes were parsed as variable names. Braced the spoken alert counts. |
+| weekly54 | 863 / 0 / 0 | 45 / 0 / 0 | Goal planning, alert expiry and 70 draft formats. Isolated plan tests first passed 8 with 1 failure. Rephrased 50 safety collisions and passed all 9. |
+| candidate54 | 868 / 0 / 0 | 45 / 0 / 0 | Added mixed-language task and study requests, local clock replies and plan ordering across clock edits. |
+| final54 | 869 / 0 / 0 | 45 / 0 / 0 | An expired session left the draft button unavailable. Added explicit sign-in and local writing. Tested that only a catalog choice can be resumed. |
+| apk54 | 869 / 0 / 0 | 45 / 0 / 0 | Updated Voice settings after A23 review, kept the entire switch row tappable, removed stale replies when paused and rebuilt the signed APK. |
+
+All seven offline edge suites passed 176 / 0 / 0. The three workstreams covered speaker performance and drafts, streaks and camera safety, and study handoffs and alert expiry. These were separate from the previously verified 1,056 audit records. See the [5.4.0 release evidence](GOLDY_5_4_RELEASE.md) for device results and limits.

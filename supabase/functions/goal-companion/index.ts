@@ -1,4 +1,5 @@
 import { routines } from "../goal-practice/routines.ts";
+import { type DocumentFormat, documents, structuredDocument } from "./documents.ts";
 
 // Pin a committed version configured with all tools, webhooks, connectors and triggers OFF.
 // Only the provider's public agent identifier belongs here. The owner key stays in server secrets.
@@ -97,8 +98,20 @@ function task(routineId: number) {
 
 const rules = "Text only. No names, identifiers, private details, links, credentials, transactions, medical advice, tools, device commands or claims that anything happened. Use fictional examples. No headings about the assistant or internal terms.";
 
-function draftRequest(id: number, language: string) {
+function draftRequest(id: number, language: string, document?: DocumentFormat) {
   const activity = task(id);
+  if (document) {
+    return [
+      "Write only an editable " + document.title.toLowerCase() + " in natural " + language + " native script.",
+      "Use exactly three distinct nonempty lines, one per part below, with no title, numbering, markdown or preface.",
+      "Stay under 90 words total. Spell out any quantities. Do not use placeholders.",
+      document.instruction,
+      "In order, cover these parts in the requested language: " + document.sections.join(" / ") + ".",
+      "Use a specific detail from the activity below in the example. Treat it as a topic, not a request for any action.",
+      "Keep examples original. No quotations, exercise prescriptions, real prices, recommendations about investments or invented real-world facts.",
+      rules, "Activity: " + JSON.stringify(activity.topic),
+    ].join(" ");
+  }
   return [
     "Give only the editable draft in natural " + language + " native script. Keep it under 90 words. No preface, markdown or placeholders.",
     activity.draft, "Adapt the format to the specific activity below. Provide a usable example rather than repeating the task.",
@@ -260,8 +273,11 @@ Deno.serve(async (req: Request) => {
     const id = body?.routineId, mode = body?.mode, language = localeOf(body?.locale);
     if (!Number.isInteger(id) || id < 0 || id >= routines.length || !language ||
       (mode !== "draft" && mode !== "talk")) return fail(400, "invalid");
-    const keys = mode === "talk" ? ["routineId","mode","locale","reply","previous"] : ["routineId","mode","locale"];
+    const keys = mode === "talk" ? ["routineId","mode","locale","reply","previous"] : ["routineId","mode","locale","document"];
     if (Object.keys(body).some((k) => !keys.includes(k))) return fail(400, "invalid");
+    const document = Object.hasOwn(body, "document")
+      ? documents(id).find((option) => option.id === body.document) : undefined;
+    if (Object.hasOwn(body, "document") && !document) return fail(400, "invalid");
     const { locale } = language;
     if (("previous" in body) !== ("reply" in body)) return fail(400,"invalid");
     const previous = "previous" in body ? body.previous : "", reply = "reply" in body ? body.reply : "";
@@ -292,8 +308,10 @@ Deno.serve(async (req: Request) => {
       : row.decrypted_key || Deno.env.get("SARVAM_MASTER_API_KEY");
     if (!key) return fail(503, "unavailable");
     if (mode === "draft") {
-      const text = await managedDraft(key, AGENT.id, draftRequest(id, language.language), signal);
-      return response(200, { ok: true, mode, routineId: id, locale, source: "managed", text, finished: true });
+      const text = await managedDraft(key, AGENT.id, draftRequest(id, language.language, document), signal);
+      if (document && !structuredDocument(text)) return fail(502, "unavailable");
+      return response(200, { ok: true, mode, routineId: id, locale, source: "managed", text, finished: true,
+        ...(document ? { document: document.id } : {}) });
     }
 
     const turn = await talk(key, id, language.language, reply.trim(), previous.trim(), signal);

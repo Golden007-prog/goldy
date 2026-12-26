@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityWindowInfo
@@ -37,6 +38,7 @@ internal object UniversalCameraHudController {
     }
 
     fun cancel() {
+        SnapchatSupport.clearPreview()
         turn++
         approved = false
         GoldyTouchlessVoiceEngine.clearCameraFollowUp()
@@ -48,6 +50,12 @@ internal object UniversalCameraHudController {
 
     // Read from the recorder thread. Window and consent checks run again on the main thread.
     fun previewActive() = (inCamera && approved) || TouchlessCameraVisionActivity.voicePreviewActive()
+
+    fun cameraForeground(): Boolean {
+        val service = SankalpAccessibilityService.instance ?: return false
+        val pkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        return if (pkg == null) inCamera else pkg == CAMERA
+    }
 
     fun isSceneFollowUp(text: String) = previewActive() && BasicActions90kEngine.cameraFollowUp(text) != null
 
@@ -166,9 +174,11 @@ internal object UniversalCameraHudController {
     // Fail closed on lock, overlays, secure/absent windows, gallery, app changes and unknown camera UIs.
     @RequiresApi(34)
     private fun viewfinder(service: SankalpAccessibilityService, owner: String): FinderWindow? = runCatching {
+        val lock = service.getSystemService(KeyguardManager::class.java) ?: return null
         if (service !== SankalpAccessibilityService.instance || owner != ReminderReceiver.currentOwner(service) ||
-            !optedIn(service, owner) || service.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+            !optedIn(service, owner) || lock.isKeyguardLocked || lock.isDeviceLocked ||
             !service.getSystemService(PowerManager::class.java).isInteractive ||
+            service.getSystemService(AudioManager::class.java)?.mode != AudioManager.MODE_NORMAL ||
             GoldyClonedCallAutopilot.activeSession() != null) return null
         val root = service.rootInActiveWindow ?: return null
         if (!root.refresh() || root.packageName?.toString() != CAMERA || !root.isVisibleToUser) return null
@@ -181,7 +191,7 @@ internal object UniversalCameraHudController {
         fun controls(name: String) = root.findAccessibilityNodeInfosByViewId("$CAMERA:id/$name")
             .filter { it.isVisibleToUser && it.windowId == win.id && it.packageName?.toString() == CAMERA }
         val shutter = controls("normal_center_button")
-        if (shutter.isEmpty() || controls("zoom_button_list_layout").isEmpty() ||
+        if (shutter.size != 1 || controls("zoom_button_list_layout").isEmpty() ||
             controls("shooting_mode_list").isEmpty()) return null
         // A small thumbnail beside the shutter is normal. The crop must not include either one.
         for (control in shutter + controls("quick_view") + controls("thumbnail_button") +

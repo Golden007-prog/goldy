@@ -28,10 +28,11 @@ import kotlinx.coroutines.*
 /** Only explicitly saved drafts belong here. A conversation never enters this store. */
 internal class LocalGoalDraft(
     private val owner: String, private val id: Int,
-    private val get: (String, String) -> String, private val put: (String, String) -> Unit
+    private val get: (String, String) -> String, private val put: (String, String) -> Unit,
+    private val document: String? = null
 ) {
-    private val key = "goal_draft_v1_" + owner + "_" + id
-    private fun current() = owner.isNotBlank() && id in EverydayScenarios.routines.indices && owner == get("auth_user_id", "")
+    private val key = "goal_draft_v1_" + owner + "_" + id + (document?.let { "_$it" } ?: "")
+    private fun current() = owner.isNotBlank() && GoalCompanionApi.supports(id, document) && owner == get("auth_user_id", "")
 
     fun load(): String? {
         if (!current()) return null
@@ -55,15 +56,19 @@ internal class LocalGoalDraft(
 @Composable
 internal fun GoalCompanionSheet(
     routine: EverydayScenarios.Routine, talk: Boolean, locale: String, bridge: PlatformBridge,
-    repo: ConsumerRepository, onClose: () -> Unit
+    repo: ConsumerRepository, initialDocument: String? = null, signIn: (String) -> Unit, onClose: () -> Unit
 ) {
     val owner = remember(bridge) { bridge.getLocalPref("auth_user_id") }
     ModalBottomSheet(
         onDismissRequest = onClose, containerColor = LocalGoldyPalette.current.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        key(owner, routine.ordinal, talk, locale) {
-            CompanionContent(owner, routine, talk, locale, bridge, repo, onClose)
+        key(owner, routine.ordinal, talk, locale, initialDocument) {
+            val choices = remember { if (talk) emptyList() else GoalCompanionApi.documents(routine.ordinal) }
+            var selected by remember { mutableStateOf(choices.firstOrNull { it.id == initialDocument }) }
+            key(selected?.id) {
+                CompanionContent(owner, routine, talk, locale, bridge, repo, onClose, selected, choices, signIn) { selected = it }
+            }
         }
     }
 }
@@ -72,7 +77,9 @@ internal fun GoalCompanionSheet(
 @Composable
 private fun CompanionContent(
     owner: String, routine: EverydayScenarios.Routine, talk: Boolean, locale: String,
-    bridge: PlatformBridge, repo: ConsumerRepository, onClose: () -> Unit
+    bridge: PlatformBridge, repo: ConsumerRepository, onClose: () -> Unit,
+    document: GoalCompanionApi.Document?, choices: List<GoalCompanionApi.Document>,
+    signIn: (String) -> Unit, choose: (GoalCompanionApi.Document?) -> Unit
 ) {
     val p = LocalGoldyPalette.current
     val scope = rememberCoroutineScope()
@@ -82,8 +89,10 @@ private fun CompanionContent(
     val language = remember { GoalCompanionApi.language(locale) }
     val lang = language ?: "en-IN"
     val store = remember {
-        if (talk) null else LocalGoalDraft(owner, routine.ordinal, bridge::getLocalPref, bridge::setLocalPref)
+        if (talk) null else LocalGoalDraft(owner, routine.ordinal, bridge::getLocalPref, bridge::setLocalPref, document?.id)
     }
+    var choosing by remember { mutableStateOf(false) }
+    var confirmSwitch by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(store?.load()) }
     var draft by remember { mutableStateOf(saved.orEmpty()) }
     var baseline by remember { mutableStateOf(saved.orEmpty()) }
@@ -136,7 +145,7 @@ private fun CompanionContent(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = GoalCompanionApi.request(
-                    bridge, repo, owner, routine.ordinal, talk, lang, answer, partner?.text.takeIf { talk }
+                    bridge, repo, owner, routine.ordinal, talk, lang, answer, partner?.text.takeIf { talk }, document?.id
                 )
                 ensureActive()
                 if (!current()) return@launch
@@ -197,10 +206,13 @@ private fun CompanionContent(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 CompanionHint(routine.title)
-                Text(if (talk) "Talk it through" else "Your draft", color = p.text,
+                Text(if (talk) "Talk it through" else if (choosing) "Choose a format" else "Your draft", color = p.text,
                     fontWeight = FontWeight.Bold, fontSize = 23.sp, lineHeight = 29.sp)
             }
-            TextButton(onClick = { cancel(); onClose() }) { Text("Back", fontSize = 16.sp, color = p.text) }
+            TextButton(onClick = {
+                if (choosing || confirmSwitch) { choosing = false; confirmSwitch = false }
+                else { cancel(); onClose() }
+            }) { Text("Back", fontSize = 16.sp, color = p.text) }
         }
         Column(
             Modifier.weight(1f, false).fillMaxWidth().verticalScroll(scroll).padding(bottom = 24.dp),
@@ -209,6 +221,50 @@ private fun CompanionContent(
             if (!sameAccount()) {
                 CompanionHint(GoalCompanionApi.SIGN_IN)
                 return@content
+            }
+            if (!talk && !busy) {
+                if (confirmSwitch) {
+                    CompanionHint("Changing the format discards this unsaved draft. Any copy you saved stays on this phone.")
+                    CompanionButton("Keep editing") { confirmSwitch = false }
+                    TextButton(onClick = {
+                        // An explicit discard returns to the last locally saved text.
+                        draft = saved.orEmpty()
+                        baseline = draft
+                        draftOpen = saved != null
+                        confirmSwitch = false
+                        choosing = true
+                    }) { Text("Discard and choose another format", color = p.text, fontSize = 16.sp) }
+                    return@content
+                }
+                if (choosing) {
+                    CompanionHint("Each format has its own saved copy. Choose one to open it.")
+                    FormatChoice("Activity example", "A short example for this activity", document == null) {
+                        if (current()) { choosing = false; choose(null) }
+                    }
+                    choices.forEach { option ->
+                        FormatChoice(option.title, option.hint, option == document) {
+                            if (current()) { choosing = false; choose(option) }
+                        }
+                    }
+                    return@content
+                }
+                OutlinedButton(
+                    onClick = {
+                        focus.clearFocus()
+                        silence()
+                        confirmRemove = false
+                        if (draftOpen && draft != saved) confirmSwitch = true else choosing = true
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(document?.title ?: "Activity example", color = p.text,
+                            fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text("Change", color = p.muted, fontSize = 15.sp)
+                }
+                document?.let { CompanionHint(it.hint) }
             }
             if (language == null) CompanionHint("This example is available in English.")
             if (talk && partner != null) {
@@ -311,7 +367,8 @@ private fun CompanionContent(
                 CompanionHint(if (talk)
                     "Rehearse with Goldy using made-up details. No one is called or messaged."
                 else "Goldy prepares an example for this activity. Review it, change the wording and keep a copy if it helps.")
-                CompanionHint("Only the activity and language go online to start.")
+                CompanionHint(if (document == null) "Only the activity and language go online to start."
+                    else "Only the activity, format and language go online. Your edits stay on this phone.")
                 if (!busy) {
                     if (talk) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -319,7 +376,18 @@ private fun CompanionContent(
                             Switch(checked = aloud, onCheckedChange = { aloud = it })
                         }
                     }
-                    CompanionButton(if (talk) "Start conversation" else "Create draft", !locked, ::request)
+                    if (feedback != GoalCompanionApi.SIGN_IN) {
+                        CompanionButton(if (talk) "Start conversation" else "Create draft", !locked, ::request)
+                    }
+                    if (!talk) SelectPill("Write it myself offline", false, {
+                        if (current()) {
+                            feedback = ""
+                            draft = ""
+                            baseline = ""
+                            draftOpen = true
+                            scope.launch { scroll.scrollTo(0) }
+                        }
+                    }, Modifier.fillMaxWidth())
                     // This optional card owns its own recorder. It is disposed before reply input appears.
                     if (talk && !dictating && window.isWindowFocused) VoicePracticeCard(bridge, routine.ordinal)
                 }
@@ -328,10 +396,37 @@ private fun CompanionContent(
                 CompanionHint(if (talk) "Goldy is preparing a reply…" else "Preparing your draft…")
                 CompanionButton("Cancel") { cancel() }
             }
-            if (feedback.isNotBlank()) {
+            if (feedback == GoalCompanionApi.SIGN_IN && !busy) {
+                CompanionButton("Sign in again") {
+                    if (current()) {
+                        silence()
+                        signIn(GoalCompanionApi.resumeRoute(routine.ordinal, talk, document?.id))
+                    }
+                }
+                CompanionHint("Use the same account to reopen this activity. Unsaved conversation turns will be cleared.")
+            } else if (feedback.isNotBlank()) {
                 Text(feedback, color = p.text, fontSize = 16.sp, lineHeight = 22.sp,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
+        }
+    }
+}
+
+@Composable
+private fun FormatChoice(title: String, detail: String, current: Boolean, onSelect: () -> Unit) {
+    val p = LocalGoldyPalette.current
+    TextButton(
+        onClick = onSelect,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = if (current) p.surfaceSubtle else androidx.compose.ui.graphics.Color.Transparent
+        )
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (current) "$title · Selected" else title, color = p.text,
+                fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(detail, color = p.muted, fontSize = 15.sp, lineHeight = 21.sp)
         }
     }
 }

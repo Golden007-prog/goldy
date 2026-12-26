@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
 import `in`.goldenskaraoke.sankalp.brain.GoalStarter
+import `in`.goldenskaraoke.sankalp.brain.ActivityWeek
 import `in`.goldenskaraoke.sankalp.platform.AuthSessions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -229,12 +230,13 @@ private fun GoldySession(
                 voiceSection = target.substringAfter(':', "listen")
                 activeTab = "voice"
             }
-            target == "sheet:goal_setup" || target == "sheet:week" -> {
-                goalSeed = GoalStarter.take(bridge.getLocalPref("auth_user_id"))
+            target == "sheet:goal_setup" || target == "sheet:week" || target == "sheet:study_week" || target.startsWith("plan:") -> {
+                goalSeed = GoalStarter.take(bridge.getLocalPref("auth_user_id")).takeIf { target == "sheet:goal_setup" }.orEmpty()
                 draftRevision++
                 activeTab = "goals"
                 openSheet = target
             }
+            target.startsWith("discover:") || target == "sheet:discover" -> openSheet = target
             target in setOf("sheet:apps", "sheet:brief", "sheet:brief_say", "sheet:streaks") ||
                 target.startsWith("companion:") -> openSheet = target
             target == "sheet:coach" || target.startsWith("coach:") ||
@@ -296,8 +298,10 @@ private fun GoldySession(
             isRecordingMic = false
             GoalStarter.discard()
             goalSeed = ""
-            if (openSheet in setOf("sheet:brief", "sheet:brief_say", "sheet:apps", "sheet:streaks") || openSheet.startsWith("companion:")) openSheet = ""
-            if (openSheet in setOf("sheet:coach", "sheet:goal_setup", "sheet:week") || openSheet.startsWith("coach:") || openSheet.startsWith("practice:")) openSheet = ""
+            if (openSheet in setOf("sheet:brief", "sheet:brief_say", "sheet:apps", "sheet:streaks", "sheet:discover",
+                    "sheet:coach", "sheet:goal_setup", "sheet:week", "sheet:study_week") ||
+                openSheet.startsWith("coach:") || openSheet.startsWith("practice:") || openSheet.startsWith("plan:") ||
+                openSheet.startsWith("companion:") || openSheet.startsWith("discover:")) openSheet = ""
             statusNote = "Listening paused."
         }
     }
@@ -448,6 +452,17 @@ private fun GoldySession(
         }
     }
 
+    fun signInForCompanion(route: String) {
+        val owner = bridge.getLocalPref("auth_user_id")
+        if (owner.isBlank() || owner != userProfile.userId) return
+        clearPendingReply()
+        bridge.stopAudio()
+        // Carry only a catalog selection. Never resume audio, a conversation or an AI request.
+        openSheet = route
+        draftOwner = owner
+        switchingAccount = true
+    }
+
     fun cancelMicVoice() {
         if (isRecordingMic) {
             isRecordingMic = false
@@ -524,6 +539,7 @@ private fun GoldySession(
                 PersonalOnboardingScreen(
                     initialProfile = userProfile,
                     onToggleTheme = { isLightMode = !isLightMode },
+                    onPlanWithAi = { routeFromTarget("sheet:goal_setup") },
                     onCancelEdit = if (userProfile.onboardingCompleted) ({ showOnboarding = false }) else null,
                     onComplete = { completedProfile, firstFamily ->
                         val matchedOpt = LanguageAndVoiceCatalog.findLanguage(completedProfile.preferredLocale)
@@ -696,10 +712,14 @@ private fun GoldySession(
                             }
                         }
 
-                        if (openSheet == "sheet:goal_setup" || openSheet == "sheet:week") {
+                        if (openSheet == "sheet:goal_setup" || openSheet == "sheet:week" || openSheet == "sheet:study_week" || openSheet.startsWith("plan:")) {
                             androidx.compose.runtime.key(draftRevision, userProfile.userId) {
                                 WeeklyGoalSheet(bridge, consumerRepo, selectedLangOption.sttCode, userProfile,
-                                    openSheet == "sheet:goal_setup", goalSeed, signIn = { draft ->
+                                    openSheet == "sheet:goal_setup" || openSheet.startsWith("plan:"), goalSeed,
+                                    study = openSheet == "sheet:study_week",
+                                    initial = openSheet.removePrefix("plan:").toIntOrNull()?.let(ActivityWeek::fromId),
+                                    signIn = { draft ->
+                                        openSheet = "sheet:goal_setup"
                                         clearPendingReply()
                                         bridge.stopAudio()
                                         draftOwner = bridge.getLocalPref("auth_user_id")
@@ -718,10 +738,16 @@ private fun GoldySession(
                             val selected = id?.let { `in`.goldenskaraoke.sankalp.brain.EverydayScenarios.routines.getOrNull(it) }
                             if (selected != null) androidx.compose.runtime.key(userProfile.userId, openSheet) {
                                 GoalCompanionSheet(selected, openSheet.endsWith(":talk"), selectedLangOption.sttCode,
-                                    bridge, consumerRepo) { openSheet = "" }
+                                    bridge, consumerRepo,
+                                    initialDocument = openSheet.substringAfter(":draft:", "").ifBlank { null },
+                                    signIn = ::signInForCompanion) { openSheet = "" }
                             }
                         }
-                        if (openSheet == "sheet:apps") AppShortcutsSheet(bridge, { openSheet = "" })
+                        if (openSheet == "sheet:apps" || openSheet == "sheet:discover" || openSheet.startsWith("discover:")) {
+                            androidx.compose.runtime.key(openSheet, userProfile.userId) {
+                                AppShortcutsSheet(bridge, { openSheet = "" }, initialRoute = openSheet)
+                            }
+                        }
                         if (openSheet == "sheet:streaks") StreakSheet(bridge) { openSheet = "" }
                         if (openSheet == "sheet:brief" || openSheet == "sheet:brief_say") {
                             androidx.compose.runtime.key(userProfile.userId, openSheet) {
@@ -739,7 +765,7 @@ private fun GoldySession(
                         if (openSheet == "sheet:coach" || openSheet.startsWith("coach:")) {
                             androidx.compose.runtime.key(openSheet, userProfile.userId) {
                                 CoachSheet(openSheet.substringAfter(':').toIntOrNull(), bridge, consumerRepo,
-                                    selectedLangOption.ttsCode, selectedLangOption.englishName, { openSheet = "" }) {
+                                    selectedLangOption.ttsCode, selectedLangOption.englishName, { openSheet = "" }, ::signInForCompanion) {
                                     openSheet = ""
                                     routeFromTarget(it)
                                 }

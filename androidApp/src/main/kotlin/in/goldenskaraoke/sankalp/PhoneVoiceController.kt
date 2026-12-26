@@ -110,6 +110,7 @@ object PhoneVoiceController {
         }
         // Whole Snapchat phrases can include "and" but must never schedule a later tap after launch.
         val snap = SnapRequest.parse(rawTranscript)
+        if (snap != SnapRequest.Save) SnapchatSupport.clearPreview()
         if (snap != null && snap != SnapRequest.Manual)
             return CommandOutcome.HandledLocally(SnapchatSupport.handle(context, snap))
         val result = LocalCommands.handleChecked(spoken, unavailable = { macroUnavailable(context, it) }) { step ->
@@ -175,6 +176,8 @@ object PhoneVoiceController {
             else -> false
         }
         if (privateAction && SnapchatSupport.foreground()) return CommandOutcome.HandledLocally(SnapchatSupport.MANUAL)
+        if (privateAction && UniversalCameraHudController.cameraForeground())
+            return CommandOutcome.HandledLocally("Use the camera controls yourself, or ask what’s in view.")
 
         return when (intent) {
             is BasicVoiceIntent.EmergencyStop -> CommandOutcome.EmergencyStop

@@ -52,6 +52,8 @@ interface AndroidNativeHost {
     fun requestAllTouchlessPermissions()
     fun openNotificationListenerSettings()
     fun enrollOwnerVoice(wavBytes: ByteArray, keepReference: Boolean): Boolean
+    fun canRefreshOwnerVoice(): Boolean
+    fun refreshOwnerVoice(): Boolean
     fun verifyWakeSample(wav: ByteArray): Boolean
     fun verifyCommandVoice(wav: ByteArray): Boolean
     fun isOwnerVoiceEnrolled(): Boolean
@@ -855,6 +857,10 @@ actual class PlatformBridge actual constructor() {
 
     actual fun enrollOwnerVoice(wavBytes: ByteArray, keepReference: Boolean): Boolean =
         AndroidBridgeHolder.host?.enrollOwnerVoice(wavBytes, keepReference) == true
+
+    actual fun canRefreshOwnerVoice(): Boolean = AndroidBridgeHolder.host?.canRefreshOwnerVoice() == true
+
+    actual fun refreshOwnerVoice(): Boolean = AndroidBridgeHolder.host?.refreshOwnerVoice() == true
 
     actual fun verifyWakeSample(wav: ByteArray): Boolean = AndroidBridgeHolder.host?.verifyWakeSample(wav) == true
 

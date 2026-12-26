@@ -9,18 +9,20 @@ import android.provider.CalendarContract
 import android.provider.Settings
 import `in`.goldenskaraoke.sankalp.brain.AppShortcut
 import `in`.goldenskaraoke.sankalp.brain.ShortcutForm
+import `in`.goldenskaraoke.sankalp.brain.ShortcutLaunch
 import `in`.goldenskaraoke.sankalp.brain.ShortcutPlan
 
 // https://developer.android.com/guide/components/intents-common
 // https://developer.android.com/identity/providers/calendar-provider
 // No phone numbers, recipients, calendar writes, installed-app lookup or accessibility gestures.
-private fun shortcutIntent(plan: ShortcutPlan, ownPackage: String): Intent {
-    val action = plan.action
-    if (action.publicLink) {
-        val uri = Uri.parse(requireNotNull(plan.url))
+private fun shortcutIntent(plan: ShortcutLaunch, ownPackage: String): Intent {
+    plan.url?.let { url ->
+        val uri = Uri.parse(url)
         require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null)
         return Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
     }
+    require(plan is ShortcutPlan)
+    val action = plan.action
     return when (action.form) {
         ShortcutForm.Message, ShortcutForm.Note -> if (action == AppShortcut.Sms) {
             Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")).putExtra("sms_body", plan.input)
@@ -60,7 +62,7 @@ private fun shortcutIntent(plan: ShortcutPlan, ownPackage: String): Intent {
     }
 }
 
-internal actual fun launchAppShortcut(plan: ShortcutPlan, result: (Boolean) -> Unit) {
+internal actual fun launchAppShortcut(plan: ShortcutLaunch, result: (Boolean) -> Unit) {
     val host = AndroidBridgeHolder.host?.getContext() as? Activity
     if (host == null || host.isFinishing || host.isDestroyed ||
         host.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) {

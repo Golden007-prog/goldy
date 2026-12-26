@@ -20,9 +20,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import `in`.goldenskaraoke.sankalp.brain.KnownAppEntry
 import `in`.goldenskaraoke.sankalp.brain.NoticeDigest
+import `in`.goldenskaraoke.sankalp.brain.NoticeReadout
 import `in`.goldenskaraoke.sankalp.platform.NoticeAccess
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.delay
+import kotlinx.datetime.Clock
+
+private fun alertTime() = Clock.System.now().toEpochMilliseconds()
 
 @Composable
 internal fun PhoneToolsRow(open: (String) -> Unit) {
@@ -56,12 +60,23 @@ internal fun ImportantIndicator(bridge: PlatformBridge, open: () -> Unit) {
         count = 0
         if (!focused || owner.isBlank() || NoticeAccess.rules(bridge).isEmpty()) return@LaunchedEffect
         delay(450)
-        if (NoticeAccess.connected() && NoticeAccess.unlocked()) {
+        fun active() = window.isWindowFocused && owner == bridge.getLocalPref("auth_user_id") &&
+            revision == NoticeDigest.changes.value && NoticeAccess.connected() && NoticeAccess.unlocked()
+        while (active()) {
             val summary = NoticeAccess.read(bridge)
-            if (window.isWindowFocused && owner == bridge.getLocalPref("auth_user_id") && NoticeAccess.unlocked()) {
-                count = summary.highPriorityCount
+            if (!active()) break
+            val expires = summary.nextExpiryAt ?: break
+            count = summary.highPriorityCount
+            if (count == 0) break
+            // Only check access here. A new digest is needed at expiry or on an invalidation.
+            while (active()) {
+                val remaining = expires - alertTime()
+                if (remaining <= 0) break
+                delay(minOf(remaining, 1_000L))
             }
+            count = 0
         }
+        count = 0
     }
     if (count > 0 && focused) {
         val p = LocalGoldyPalette.current
@@ -130,34 +145,51 @@ internal fun ImportantSheet(bridge: PlatformBridge, speak: Boolean, close: () ->
                 if (spoken) bridge.stopAudio()
                 return@LaunchedEffect
             }
+            rules = NoticeAccess.rules(bridge)
             allowed = NoticeAccess.connected()
             if (apps == null) apps = NoticeAccess.installedApps().sortedBy { it.canonicalName }
             if (!current()) return@LaunchedEffect
             if (!allowed || rules.isEmpty()) {
+                if (result != null && spoken) bridge.stopAudio()
                 result = null
                 if (speak && !spoken) {
                     spoken = true
-                    bridge.speakLocalAnswer(if (rules.isEmpty()) "Choose which apps to check first." else "Allow notification access to check these apps.")
+                    bridge.speakLocalAnswer(NoticeReadout.setup(bridge.getLocalPref("active_voice_locale", "en-IN"), rules.isEmpty()))
                 }
                 return@LaunchedEffect
             }
             delay(180)
             val fresh = NoticeAccess.read(bridge)
-            if (current() && NoticeAccess.connected()) {
+            if (current() && NoticeAccess.connected() && rules == NoticeAccess.rules(bridge) &&
+                revision == NoticeDigest.changes.value) {
                 result = fresh
-                if (speak && !spoken) {
-                    spoken = true
-                    bridge.speakLocalAnswer(fresh.message)
+                if (speak && !spoken && !picking && editing == null) {
+                    val language = bridge.getLocalPref("active_voice_locale", "en-IN")
+                    NoticeReadout.describe(fresh, rules, language, alertTime())?.let { line ->
+                        if (current() && NoticeAccess.connected()) {
+                            spoken = true
+                            bridge.speakLocalAnswer(line)
+                        }
+                    }
                 }
+            } else {
+                result = null
             }
         }
         LaunchedEffect(window.isWindowFocused) {
             while (window.isWindowFocused) {
-                delay(1000)
+                val expires = result?.nextExpiryAt
+                delay(expires?.let { (it - alertTime()).coerceIn(1L, 1_000L) } ?: 1_000L)
                 if (!current() || !NoticeAccess.connected()) {
                     if (result != null && spoken) bridge.stopAudio()
                     result = null
                     allowed = false
+                } else if (!allowed || result?.nextExpiryAt?.let { it <= alertTime() } == true) {
+                    // A rule can expire without any notification listener callback.
+                    if (result != null && spoken) bridge.stopAudio()
+                    allowed = true
+                    result = null
+                    request++
                 }
             }
         }

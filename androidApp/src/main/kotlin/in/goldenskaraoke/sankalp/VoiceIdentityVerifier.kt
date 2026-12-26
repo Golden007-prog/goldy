@@ -46,8 +46,15 @@ object VoiceIdentityVerifier {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_LOCK + slot, enabled).apply()
     }
 
-    fun isReadyForHandsFree(context: Context): Boolean =
-        isOwnerLockEnabled(context) && isEnrolled(context)
+    fun isReadyForHandsFree(context: Context): Boolean {
+        if (!isOwnerLockEnabled(context) || !isEnrolled(context)) return false
+        val owner = ReminderReceiver.currentOwner(context) ?: return false
+        val preferences = context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
+        if (preferences.getString("wake_first_$owner", "") != "yes") return true
+        return listOf("wake_template_v1_", "stop_template_v1_").all {
+            preferences.getString(it + owner, null)?.startsWith("wake2.") == true
+        }
+    }
 
     private fun saveReferenceWavBase64(context: Context, slot: String, b64: String) {
         // Persist up to ~3 MB base64 in app-private file so 12-15s voice clone samples never get dropped
@@ -90,7 +97,31 @@ object VoiceIdentityVerifier {
         }.getOrNull()
     }
 
-    fun enrollFromWavBytes(context: Context, wavBytes: ByteArray, keepReference: Boolean): FloatArray? {
+    // Upgrading a 5.2 registration is explicit and only available for the *same* saved
+    // enrollment passage. Never adopt a different or unbound local file as the owner.
+    fun canRefresh(context: Context): Boolean {
+        val slot = accountSlot(context) ?: return false
+        if (!isOwnerLockEnabled(context) || loadStoredPrint(context) == null || readSpeaker(context, slot) != null) return false
+        return File(context.filesDir, REF_FILE_NAME + slot).length() in 341_392..3_000_000 ||
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_REF_B64 + slot, null)?.length in 341_392..3_000_000
+    }
+
+    fun refresh(context: Context): Boolean {
+        if (!canRefresh(context)) return false
+        val owner = ReminderReceiver.currentOwner(context) ?: return false
+        val before = getOwnerPrintJson(context)
+        val wav = runCatching { Base64.decode(getReferenceWavBase64(context), Base64.NO_WRAP) }.getOrNull() ?: return false
+        return try {
+            enrol(context, wav, false, owner, before) != null
+        } finally { wav.fill(0) }
+    }
+
+    fun enrollFromWavBytes(context: Context, wavBytes: ByteArray, keepReference: Boolean): FloatArray? =
+        enrol(context, wavBytes, keepReference, null, null)
+
+    private fun enrol(context: Context, wavBytes: ByteArray, keepReference: Boolean,
+                      expectedOwner: String?, expectedPrint: String?): FloatArray? {
         val owner = ReminderReceiver.currentOwner(context) ?: return null
         val slot = accountSlot(context) ?: return null
         val pcm = wavToPcm16(wavBytes) ?: return null
@@ -99,6 +130,10 @@ object VoiceIdentityVerifier {
         try {
             if (pcm.size < SAMPLE_RATE * 8) return null
             vec = extractVoiceprint(pcm, minFrames = 32) ?: return null
+            if (expectedPrint != null) {
+                val original = HandsFreePolicy.decodePrint(expectedPrint) ?: return null
+                if (owner != expectedOwner || vec.indices.any { kotlin.math.abs(original[it] - vec[it]) > .000006f }) return null
+            }
             speaker = SpeakerGate.enrol(pcm) { SpeakerEncoder.encode(context, it) } ?: return null
         } finally { pcm.fill(0) }
         val bytes = java.nio.ByteBuffer.allocate(speaker.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
@@ -106,6 +141,7 @@ object VoiceIdentityVerifier {
         val serialized = vec.joinToString(",") { "%.5f".format(Locale.ROOT, it) }
         if (Thread.currentThread().isInterrupted || accountSlot(context) != slot ||
             ReminderReceiver.currentOwner(context) != owner) return null
+        if (expectedPrint != null && (getOwnerPrintJson(context) != expectedPrint || !canRefresh(context))) return null
         // A legacy 20-value print alone cannot authorize uploads or commands. Replace the two
         // representations atomically after the whole enrollment passed consistency checks.
         val saved = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
@@ -116,7 +152,9 @@ object VoiceIdentityVerifier {
             .commit()
         if (!saved || accountSlot(context) != slot) return null
         context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE).edit()
-            .remove("wake_template_v1_" + owner).apply()
+            .remove("wake_template_v1_" + owner)
+            .remove("stop_template_v1_" + owner)
+            .apply()
         if (keepReference) saveReferenceWavBase64(context, slot, Base64.encodeToString(wavBytes, Base64.NO_WRAP))
         return vec.takeIf { accountSlot(context) == slot }
     }
@@ -137,6 +175,9 @@ object VoiceIdentityVerifier {
         val speaker = readSpeaker(context, slot) ?: return false to 0f
         val pcm = wavToPcm16(wavBytes) ?: return false to 0f
         try {
+            // An isolated wake sample can be quiet. Bounded gain never applies to transcription,
+            // calls or actions. The same enrolled-owner thresholds still apply after gain.
+            if (acknowledgementOnly) WakeGain.normalize(pcm)
             val probe = extractVoiceprint(pcm) ?: return false to 0f
             val sim = HandsFreePolicy.similarity(stored, probe)
             if (sim < HandsFreePolicy.MIN_SIMILARITY) return false to sim

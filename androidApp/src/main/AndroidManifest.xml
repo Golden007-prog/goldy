@@ -95,6 +95,12 @@
             android:exported="false"
             android:theme="@style/Theme.GoldenSankalp" />
 
+        <provider
+            android:name=".SnapCardProvider"
+            android:authorities="${applicationId}.streakcards"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <receiver android:name=".ReminderReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

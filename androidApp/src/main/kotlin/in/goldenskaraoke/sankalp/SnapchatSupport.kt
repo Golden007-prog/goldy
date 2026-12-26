@@ -1,15 +1,23 @@
 package `in`.goldenskaraoke.sankalp
 
+import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.core.content.ContextCompat
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
 import `in`.goldenskaraoke.sankalp.brain.SnapRequest
 
@@ -21,9 +29,10 @@ internal object SnapchatControls {
     private val shutters = setOf("camera_capture_button", "capture_button", "camera_shutter_button", "shutter_button")
     private val saves = setOf("preview_save_button", "save_button", "save_snap_button", "snap_save_button")
     private val shutterLabels = setOf("take a snap", "take a photo", "take photo", "capture photo", "camera shutter",
-        "take a picture", "tap to take a snap", "फ़ोटो खींचें", "फोटो खींचें", "ছবি তুলুন")
+        "take a picture", "tap to take a snap", "फ़ोटो खींचें", "फोटो खींचें", "छवि कैप्चर करें",
+        "ছবি তুলুন", "படம் எடு", "புகைப்படம் எடு", "ఫోటో తీయండి", "फोटो काढा", "ફોટો લો")
     private val saveLabels = setOf("save snap", "save photo", "save to camera roll", "save to memories",
-        "save this snap", "स्नैप सेव करें", "স্ন্যাপ সেভ করুন")
+        "save this snap", "स्नैप सेव करें", "স্ন্যাপ সেভ করুন", "படத்தைச் சேமி", "ఫోటో సేవ్ చేయండి")
 
     fun role(resource: String?, description: String?): Role? {
         if (resource != null && !resource.startsWith("$PACKAGE:id/")) return null
@@ -39,10 +48,12 @@ internal object SnapchatControls {
                 (id in saves && (label in saveLabels || label == "save"))) Role.Save else Role.Ambiguous
         }
         return when (label) {
-            "flip camera", "switch camera", "switch cameras", "कैमरा बदलें", "ক্যামেরা বদলান" -> Role.Flip
-            "flash", "flash off", "flash on", "auto flash", "turn flash on", "turn flash off", "फ़्लैश", "ফ্ল্যাশ" -> Role.Flash
-            "add text", "text tool", "add a caption" -> Role.TextTool
-            "draw", "drawing tool", "draw on snap" -> Role.Draw
+            "flip camera", "switch camera", "switch cameras", "कैमरा बदलें", "ক্যামেরা বদলান",
+            "கேமராவை மாற்று", "కెమెరా మార్చండి", "कॅमेरा बदला", "કૅમેરો બદલો" -> Role.Flip
+            "flash", "flash off", "flash on", "auto flash", "turn flash on", "turn flash off", "फ़्लैश", "ফ্ল্যাশ",
+            "ஃபிளாஷ்", "ఫ్లాష్", "फ्लॅश", "ફ્લેશ" -> Role.Flash
+            "add text", "text tool", "add a caption", "टेक्स्ट जोड़ें", "টেক্সট যোগ করুন" -> Role.TextTool
+            "draw", "drawing tool", "draw on snap", "ड्रॉ करें", "আঁকুন" -> Role.Draw
             else -> null
         }
     }
@@ -51,12 +62,12 @@ internal object SnapchatControls {
         if (Role.Ambiguous in roles) return null
         val wanted = when (request) {
             SnapRequest.Photo -> {
-                if (Role.Flip !in roles || Role.Flash !in roles || Role.Save in roles ||
+                if (roles.count { it == Role.Flip } != 1 || roles.count { it == Role.Flash } != 1 || Role.Save in roles ||
                     Role.TextTool in roles || Role.Draw in roles) return null
                 Role.Shutter
             }
             SnapRequest.Save -> {
-                if (Role.TextTool !in roles || Role.Draw !in roles || Role.Shutter in roles ||
+                if (roles.count { it == Role.TextTool } != 1 || roles.count { it == Role.Draw } != 1 || Role.Shutter in roles ||
                     Role.Flip in roles || Role.Flash in roles) return null
                 Role.Save
             }
@@ -66,9 +77,10 @@ internal object SnapchatControls {
     }
 
     class Preview(private val owner: String, val window: Int, private val started: Long) {
+        companion object { const val VALID_MS = 45_000L }
         fun matches(account: String, activeWindow: Int, now: Long) =
             owner.isNotBlank() && account == owner && window >= 0 && activeWindow == window &&
-                now - started in 0L..45_000L
+                started >= 0L && now >= started && now - started <= VALID_MS
     }
 }
 
@@ -79,9 +91,43 @@ internal object SnapchatSupport {
     const val MANUAL = "Choose what to save, send or post yourself in Snapchat."
 
     @Volatile private var preview: SnapchatControls.Preview? = null
+    private var detach: (() -> Unit)? = null
+
+    @Synchronized
+    fun clearPreview() {
+        preview = null
+        detach?.invoke()
+        detach = null
+    }
+
+    /** Saving can only follow our own shutter, in the same uninterrupted session. */
+    @Synchronized
+    private fun rememberPreview(context: Context, owner: String, window: Int) {
+        clearPreview()
+        val app = context.applicationContext
+        val pending = SnapchatControls.Preview(owner, window, SystemClock.elapsedRealtime())
+        val timeout = Runnable { if (preview === pending) clearPreview() }
+        val handler = Handler(Looper.getMainLooper())
+        val lock = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (preview === pending) clearPreview()
+            }
+        }
+        // A missing screen-off signal is a reason to leave Save to the user.
+        if (runCatching {
+            ContextCompat.registerReceiver(app, lock, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        }.isFailure) return
+        preview = pending
+        detach = {
+            handler.removeCallbacks(timeout)
+            runCatching { app.unregisterReceiver(lock) }
+            Unit
+        }
+        if (!handler.postDelayed(timeout, SnapchatControls.Preview.VALID_MS)) clearPreview()
+    }
 
     fun onWindowChanged(pkg: String, windowId: Int) {
-        if (pkg != APP || preview?.window != windowId) preview = null
+        if (preview != null && (pkg != APP || preview?.window != windowId)) clearPreview()
     }
 
     fun foreground() = runCatching {
@@ -95,7 +141,7 @@ internal object SnapchatSupport {
     }
 
     private fun launch(context: Context, request: SnapRequest): String {
-        preview = null
+        clearPreview()
         val intent = context.packageManager.getLaunchIntentForPackage(APP)
             ?: return "Snapchat isn’t available on this phone."
         if (intent.component?.packageName != APP) return "Open Snapchat from your home screen."
@@ -111,6 +157,9 @@ internal object SnapchatSupport {
 
     private fun trustedVoice(context: Context, owner: String) =
         context === SkydiveOverlayService.instance && owner == ReminderReceiver.currentOwner(context) &&
+            SkydiveOverlayService.isRunning && Settings.canDrawOverlays(context) &&
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            context.getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE).getBoolean("always_listen_v43", false) &&
             VoiceIdentityVerifier.isReadyForHandsFree(context) && unlocked(context) &&
             GoldyClonedCallAutopilot.activeSession() == null &&
             context.getSystemService(AudioManager::class.java)?.mode == AudioManager.MODE_NORMAL
@@ -156,6 +205,8 @@ internal object SnapchatSupport {
     }
 
     fun handle(context: Context, request: SnapRequest): String {
+        val pending = preview.takeIf { request == SnapRequest.Save }
+        clearPreview()
         if (request == SnapRequest.Streaks) return LocalCommands.NAV + SnapRequest.STREAKS_ROUTE + "|"
         if (request == SnapRequest.Manual) return MANUAL
         val help = if (request == SnapRequest.Save) SAVE_HELP else CAMERA_HELP
@@ -165,8 +216,6 @@ internal object SnapchatSupport {
             if (request == SnapRequest.Launch || (request == SnapRequest.Photo && !foreground())) {
                 return launch(context, request)
             }
-            val pending = preview
-            preview = null
             if (!trustedVoice(context, owner)) return help
             val service = SankalpAccessibilityService.instance ?: return help
             val root = verifiedRoot(service) ?: return help
@@ -179,12 +228,16 @@ internal object SnapchatSupport {
                 !trustedVoice(context, owner) || !target.refresh() || !target.isClickable ||
                 !target.isEnabled || !target.isVisibleToUser || target.packageName?.toString() != APP) return help
             val expected = if (request == SnapRequest.Photo) SnapchatControls.Role.Shutter else SnapchatControls.Role.Save
+            if (request == SnapRequest.Save && pending?.matches(owner, latest.windowId, SystemClock.elapsedRealtime()) != true)
+                return help
             if (SnapchatControls.role(target.viewIdResourceName, target.contentDescription?.toString()) != expected ||
+                target.isPassword || target.isEditable || target.windowId != latest.windowId ||
+                target.actionList.none { it.id == AccessibilityNodeInfo.ACTION_CLICK } ||
                 !target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return help
             if (request == SnapRequest.Photo) {
-                preview = SnapchatControls.Preview(owner, root.windowId, SystemClock.elapsedRealtime())
-                "Shutter pressed. Review the snap before saving it."
-            } else "Save pressed. Check Snapchat for confirmation."
+                rememberPreview(context, owner, root.windowId)
+                "Shutter requested. Check the preview in Snapchat before saving."
+            } else "Save requested. Check Snapchat for confirmation."
         }.getOrDefault(help)
     }
 }

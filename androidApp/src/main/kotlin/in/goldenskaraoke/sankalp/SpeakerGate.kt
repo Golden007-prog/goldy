@@ -17,6 +17,8 @@ internal object SpeakerGate {
     private const val MIN_WINDOW = 16
     private const val PAUSE = 15
     private const val CONSISTENCY = .36f
+    // A long comparison may borrow at most two frames at each edge.
+    internal const val MAX_SAMPLES = (LONG + 4) * FRAME
 
     private fun voiced(pcm: ShortArray): IntArray {
         if (pcm.size !in FRAME * MIN_WINDOW..16_000 * 65) return IntArray(0)
@@ -30,19 +32,20 @@ internal object SpeakerGate {
             energies[i] = sum / FRAME
         }
         val cut = maxOf(160.0 * 160, (energies.maxOrNull() ?: 0.0) * .0036)
-        val active = IntArray(energies.size)
+        val active = IntArray(energies.count { it > cut })
         var n = 0
         for (i in energies.indices) if (energies[i] > cut) active[n++] = i
-        return active.copyOf(n)
+        return active
     }
 
-    fun unit(raw: FloatArray): FloatArray? {
-        if (raw.size != DIM) return null
+    fun unit(raw: FloatArray): FloatArray? = if (raw.size == DIM) normalized(raw, 0) else null
+
+    private fun normalized(raw: FloatArray, offset: Int): FloatArray? {
         var power = 0.0
-        for (v in raw) power += v.toDouble() * v
+        for (i in offset until offset + DIM) power += raw[i].toDouble() * raw[i]
         if (!power.isFinite() || power < 1e-8) return null
         val factor = 1.0 / sqrt(power)
-        return FloatArray(DIM) { (raw[it] * factor).toFloat() }
+        return FloatArray(DIM) { (raw[offset + it] * factor).toFloat() }
     }
 
     private fun score(a: FloatArray, b: FloatArray): Float {
@@ -71,7 +74,7 @@ internal object SpeakerGate {
     ): FloatArray? {
         val lo = maxOf(0, startFrame) * FRAME
         val hi = minOf(pcm.size, endFrame * FRAME)
-        if (hi - lo < MIN_WINDOW * FRAME) return null
+        if (hi - lo !in MIN_WINDOW * FRAME..MAX_SAMPLES || Thread.currentThread().isInterrupted) return null
         var peak = 1
         for (i in lo until hi) peak = maxOf(peak, kotlin.math.abs(pcm[i].toInt()))
         val samples = FloatArray(hi - lo) { pcm[lo + it].toFloat() / peak }
@@ -108,7 +111,9 @@ internal object SpeakerGate {
     }
 
     /** Frame indexes are inclusive at the start, exclusive at the end. */
-    private class Window(val start: Int, val end: Int)
+    private class Window(val start: Int, val end: Int) {
+        val duration get() = end - start
+    }
 
     private fun windows(frames: IntArray): List<Window>? {
         if (frames.size < MIN_WINDOW) return null
@@ -127,11 +132,12 @@ internal object SpeakerGate {
             val count = if (span <= STRIDE + MIN_WINDOW) 1 else (span + STRIDE - 1) / STRIDE
             // Add 70% context to each evenly spaced slice, capped at 3.3 s.
             val width = minOf(LONG, span, (span * 17 + count * 10 - 1) / (count * 10))
+            var cursor = begin
             for (part in 0 until count) {
                 val offset = if (count == 1) 0 else (part * (span - width).toFloat() / (count - 1)).roundToInt()
                 val start = frames[begin] + offset
-                var i = begin
-                while (i < end && frames[i] < start) i++
+                while (cursor < end && frames[cursor] < start) cursor++
+                val i = cursor
                 var j = i
                 while (j < end && frames[j] < start + width) j++
                 if (j - i < MIN_WINDOW) return null
@@ -154,10 +160,16 @@ internal object SpeakerGate {
         val only = spans.singleOrNull()
         val offset = if (only != null &&
             minOf(only.end * FRAME, pcm.size) - only.start * FRAME <= SHORT * FRAME) 0 else DIM
-        val ref = unit(reference.copyOfRange(offset, offset + DIM)) ?: return false
+        val ref = normalized(reference, offset) ?: return false
+        // When a short request follows a separate wake, check the request
+        // first. A failed check avoids another inference. Exactly two windows
+        // have symmetric adjacency and identical mean in either order.
+        val requestFirst = spans.size == 2 && spans[1].start > spans[0].end &&
+            spans[1].duration <= SHORT && spans[1].duration <= spans[0].duration + MIN_WINDOW
         var previous: FloatArray? = null
         var total = 0f
-        for (span in spans) {
+        for (index in spans.indices) {
+            val span = spans[if (requestFirst) 1 - index else index]
             val window = extract(pcm, span.start, span.end, infer) ?: return false
             val match = score(ref, window)
             if (match < .40f || (previous != null && score(previous, window) < .35f)) return false

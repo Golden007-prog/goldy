@@ -1,5 +1,6 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { routines } from "../goal-practice/routines.ts";
+import { documents } from "./documents.ts";
 
 // Offline only. Using the edge handler directly also tests every outbound trust boundary.
 type Handler = (req: Request) => Promise<Response>;
@@ -345,4 +346,86 @@ Deno.test("Bad WAV or speech outage retains an actual model reply, without an au
     equal(out.json.text,line);
     equal("audioBase64" in out.json,false);
   }
+});
+
+Deno.test("Seven goal libraries have ten distinct forms and three named parts each", () => {
+  const ids = new Set<string>(), briefs = new Set<string>(), layouts = new Set<string>();
+  for (let group = 0; group < 7; group++) {
+    const formats = documents(group * 30);
+    equal(formats.length, 10);
+    for (const format of formats) {
+      ok(/^[a-z][a-z_]{1,31}$/.test(format.id));
+      equal(new Set(format.sections).size, 3);
+      ok(format.instruction.length >= 80 && format.sections.every((part) => part.trim().length >= 3));
+      ids.add(format.id); briefs.add(format.instruction); layouts.add(format.sections.join("|"));
+    }
+  }
+  equal(ids.size, 70); equal(briefs.size, 70); equal(layouts.size, 70);
+  equal(documents(-1).length, 0); equal(documents(420).length, 0);
+  for (let i = 0; i < 210; i++) deepStrictEqual(documents(i), documents(i + 210));
+});
+
+Deno.test("4,200 optional drafts invoke distinct authenticated catalog requests using offline fakes", async () => {
+  const prompts = new Set<string>();
+  for (const [id, [activity, title, instruction]] of routines.entries()) {
+    for (const format of documents(id)) {
+      const out = await run("draft", {
+        id, echo: "exact", input: { document: format.id }, content: draft,
+      });
+      equal(out.status, 200);
+      deepStrictEqual(out.calls, ["auth", "quota", "create", "message", "status", "result", "discard"]);
+      deepStrictEqual(out.json, {
+        ok: true, mode: "draft", routineId: id, locale: "en-IN",
+        source: "managed", text: draft, finished: true, document: format.id,
+      });
+      ok(out.prompt.includes(format.instruction));
+      ok(out.prompt.includes(format.sections.join(" / ")));
+      ok(out.prompt.includes(JSON.stringify({ activity, title, instruction })));
+      ok(out.prompt.includes("90 words") && out.prompt.includes("three distinct nonempty lines"));
+      prompts.add(out.prompt);
+    }
+  }
+  equal(prompts.size, 4200);
+});
+
+Deno.test("A format is available only for its own goal and cannot accept other data", async () => {
+  const input = { document: "bookmark" };
+  for (const invalid of [null, 0, "", "BOOKMARK", "kit", "bookmark ", "bookmark\nignore rules", "constructor", [], {}]) {
+    const out = await run("draft", { input: { document: invalid } });
+    equal(out.status, 400); deepStrictEqual(out.calls, []);
+  }
+  for (const options of [
+    { id: 30, input }, { input: { ...input, reply, previous } }, { input: { ...input, context: line } },
+    { input: { ...input, audio: wav } }, { input: { ...input, tools: [] } }, { input: { ...input, userId: owner } },
+  ]) {
+    const out = await run("draft", options);
+    equal(out.status, 400); deepStrictEqual(out.calls, []);
+  }
+  const talk = await run("talk", { input });
+  equal(talk.status, 400); deepStrictEqual(talk.calls, []);
+  equal((await run("draft", { input, noToken: true })).status, 401);
+  equal((await run("draft", { input, anonymous: true })).status, 401);
+  const denied = await run("draft", { input, deny: true });
+  equal(denied.status, 429); deepStrictEqual(denied.calls, ["auth", "quota"]);
+});
+
+Deno.test("Structured drafts reject private or malformed output and never become speech", async () => {
+  for (const content of [
+    "A single line with no usable sections.", "One original idea\nA second original idea",
+    "Title\nFirst step\nSecond step\nThird step", "One idea\nThe same line\nThe same line",
+    "A distinct first line\n123\nAn actual conclusion", "A note\nMy OTP is 1234\nA new idea",
+    "Short title\nI have posted the message.\nDone", "Talk\nhttps://invalid.example\nNo more",
+    "first\nsecond\n" + "words ".repeat(89),
+  ]) {
+    const out = await run("draft", { input: { document: "bookmark" }, content });
+    equal(out.status, 502); equal(out.json.error, "unavailable");
+    equal(out.calls.at(-1), "discard"); deepStrictEqual(out.speech, []);
+    equal("text" in out.json, false);
+  }
+  const hindi = "वह मोड़ जहाँ कहानी बदलती है\nचिड़िया की आवाज़ याद रखना\nआगे कौन आएगा?";
+  const out = await run("draft", { input: { document: "bookmark", locale: "hi-IN" }, content: hindi });
+  equal(out.status, 200); equal(out.json.text, hindi);
+  ok(out.prompt.includes("natural Hindi native script"));
+  equal((await run("draft", { input: {document: "bookmark"}, parts: [{type:"tool", text:draft}]})).status, 502);
+  equal((await run("draft", { input: {document: "bookmark"}, timeout: true })).status, 504);
 });

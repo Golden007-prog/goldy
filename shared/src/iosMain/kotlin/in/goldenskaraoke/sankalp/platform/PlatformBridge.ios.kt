@@ -326,6 +326,8 @@ actual class PlatformBridge actual constructor() {
         return false
     }
 
+    actual fun canRefreshOwnerVoice(): Boolean = false
+    actual fun refreshOwnerVoice(): Boolean = false
     actual fun verifyWakeSample(wav: ByteArray): Boolean = false
     actual fun verifyCommandVoice(wav: ByteArray): Boolean = false
 

@@ -10,10 +10,15 @@ import kotlinx.datetime.TimeZone
 object GoalStarter {
     private val start = Regex("""^(?:(?:can|could) you |please )?(?:help me (?:to )?(?:set up|start|plan)|set up|setup|start|create|plan|make)(?: a| my| new| a new)? (?:weekly (?:goal|plan)|goal(?:s| plan)?|plan for my goal|goal for the week)(?: (?:to |for |of )?(.+))?$""", RegexOption.IGNORE_CASE)
     private val direct = Regex("""^(?:i (?:want|would like|need) to|i'd like to|my goal is to|help me (?:to )?)(?: )?(read more books?|read [0-9]+ pages?|hit the gym|work out|save more money|save (?:₹|rs\.? ?)?[0-9]+|learn (?:a new skill|video editing|machine learning|ai|football|kotlin)|stop procrastinating|call my (?:family|parents)|post more online|study for [0-9]+ minutes)(?: .*)?$""", RegexOption.IGNORE_CASE)
+    private val revisionRequest = Regex(
+        """^(?:(?:can|could|would) you |please )?(?:help me )?plan (?:my )?(?:exam revision|exam preparation|study session)(?: for (?:today|tomorrow|this week)(?: morning| evening| afternoon)?)?$""",
+        RegexOption.IGNORE_CASE
+    )
     private val starterWords = setOf("plan my goals", "open goal setup", "set up my week", "help me set goals", "help me with my goals",
         "set my goals", "goal setup", "plan my week", "goal set karo", "mera goal banao", "मेरा लक्ष्य बनाओ",
         "लक्ष्य तय करो", "আমার লক্ষ্য ঠিক করো", "গোল সেট করো", "என் இலக்கை அமை", "నా లక్ష్యం పెట్టు")
     private val localStarts = listOf(
+        "make an ai plan for", "make a plan with ai for", "plan my week with ai",
         "set up a goal with ai", "help me set up my goals", "set goals with ai",
         "मेरा लक्ष्य है", "मेरे लिए प्लान बनाओ", "मेरे लिए योजना बनाओ", "मुझे प्लान बनाकर दो", "mera goal hai",
         "mere liye plan banao", "goal banao", "আমার লক্ষ্য", "আমার জন্য প্ল্যান বানাও", "লক্ষ্য ঠিক করো",
@@ -31,6 +36,7 @@ object GoalStarter {
             phrase.equals(it, true) || phrase.startsWith("$it ", true) || phrase.startsWith("$it:", true)
         }
         val body = if (prefix != null) phrase.drop(prefix.length).trimStart(' ', ':', ',')
+            else if (revisionRequest.matches(phrase)) phrase
             else start.matchEntire(phrase)?.groupValues?.get(1)?.takeUnless { it.equals("with AI", true) }
                 ?: phrase.takeIf { direct.matches(it) } ?: return null
         return body.takeIf { (it.isEmpty() || WeeklyGoals.safe(it)) && !BasicActions90kEngine.isEmergencyStop(phrase) &&

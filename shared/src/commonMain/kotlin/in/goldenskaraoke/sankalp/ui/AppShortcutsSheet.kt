@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import `in`.goldenskaraoke.sankalp.brain.AppShortcut
 import `in`.goldenskaraoke.sankalp.brain.AppShortcuts
+import `in`.goldenskaraoke.sankalp.brain.DiscoveryRoutes
+import `in`.goldenskaraoke.sankalp.brain.ShortcutLaunch
 import `in`.goldenskaraoke.sankalp.brain.ShortcutForm
 import `in`.goldenskaraoke.sankalp.brain.ShortcutGroup
 import `in`.goldenskaraoke.sankalp.brain.ShortcutTravel
@@ -42,17 +44,26 @@ import kotlinx.datetime.toLocalDateTime
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AppShortcutsSheet(bridge: PlatformBridge, onClose: () -> Unit, initialSearch: String = "") {
+internal fun AppShortcutsSheet(
+    bridge: PlatformBridge, onClose: () -> Unit, initialSearch: String = "", initialRoute: String = ""
+) {
     val p = LocalGoldyPalette.current
     val owner = remember { bridge.getLocalPref("auth_user_id") }
     val close by rememberUpdatedState(onClose)
     var selected by remember { mutableStateOf<AppShortcut?>(null) }
+    var library by remember(initialRoute) {
+        mutableStateOf(initialRoute == DiscoveryRoutes.LIBRARY || DiscoveryRoutes.fromRoute(initialRoute) != null)
+    }
     var query by remember(initialSearch) { mutableStateOf(initialSearch.takeIf { AppShortcuts.safe(it, 90) }.orEmpty()) }
     var group by remember { mutableStateOf<ShortcutGroup?>(null) }
     val list = rememberLazyListState()
     val options = remember(query, group, bridge.isAndroid) { AppShortcuts.search(query, bridge.isAndroid, group) }
     LaunchedEffect(query, group) { list.scrollToItem(0) }
     LaunchedEffect(Unit) { VoiceLevel.stops.collect { close() } }
+    fun handoff(plan: ShortcutLaunch, unavailable: () -> Unit) {
+        if (bridge.getLocalPref("auth_user_id") != owner) close()
+        else launchAppShortcut(plan) { opened -> if (opened) close() else unavailable() }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onClose, containerColor = p.surface,
@@ -62,6 +73,13 @@ internal fun AppShortcutsSheet(bridge: PlatformBridge, onClose: () -> Unit, init
             Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (library) {
+                DiscoveryPanel(
+                    initialRoute, if (initialRoute.isEmpty() || initialRoute == "sheet:apps") query else "", bridge.isAndroid,
+                    back = { library = false }, handoff = ::handoff
+                )
+                return@Column
+            }
             val action = selected
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -93,6 +111,9 @@ internal fun AppShortcutsSheet(bridge: PlatformBridge, onClose: () -> Unit, init
                     }
                 }
                 LazyColumn(Modifier.weight(1f, false), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                    if (group == null || group == ShortcutGroup.Study) item {
+                        DiscoveryEntry { library = true }
+                    }
                     if (options.isEmpty()) item {
                         Text("No matching shortcut. Try a different app or action.", color = p.muted, fontSize = 16.sp)
                         TextButton(onClick = { query = ""; group = null }) { Text("Show all", color = p.text) }
@@ -122,10 +143,7 @@ internal fun AppShortcutsSheet(bridge: PlatformBridge, onClose: () -> Unit, init
             } else key(action) {
                 Column(Modifier.weight(1f, false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ShortcutEditor(action) { plan, done ->
-                        if (bridge.getLocalPref("auth_user_id") != owner) close()
-                        else launchAppShortcut(plan) { opened -> if (opened) close() else done() }
-                    }
+                    ShortcutEditor(action, launch = ::handoff)
                 }
             }
         }
@@ -133,8 +151,9 @@ internal fun AppShortcutsSheet(bridge: PlatformBridge, onClose: () -> Unit, init
 }
 
 @Composable
-private fun ShortcutEditor(
-    action: AppShortcut, launch: (`in`.goldenskaraoke.sankalp.brain.ShortcutPlan, () -> Unit) -> Unit
+internal fun ShortcutEditor(
+    action: AppShortcut, initialInput: String = "", initialSubject: String = "",
+    launch: (ShortcutLaunch, () -> Unit) -> Unit
 ) {
     val p = LocalGoldyPalette.current
     val zone = remember { TimeZone.currentSystemDefault() }
@@ -142,8 +161,8 @@ private fun ShortcutEditor(
     val form = action.form
     val needsText = form !in setOf(ShortcutForm.Agenda, ShortcutForm.Settings, ShortcutForm.Section)
     val multiline = form in setOf(ShortcutForm.Message, ShortcutForm.Mail, ShortcutForm.Note)
-    var input by remember { mutableStateOf("") }
-    var extra by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(initialInput) }
+    var extra by remember { mutableStateOf(initialSubject) }
     var travel by remember { mutableStateOf(ShortcutTravel.Transit) }
     var offset by remember { mutableIntStateOf(if (form == ShortcutForm.Event && now.hour == 23) 1 else 0) }
     var time by remember { mutableStateOf(((now.hour + 1) % 24).toString().padStart(2, '0') + ":00") }

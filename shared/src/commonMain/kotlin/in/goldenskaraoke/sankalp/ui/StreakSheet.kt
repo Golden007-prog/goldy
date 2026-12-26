@@ -35,6 +35,7 @@ internal fun StreakSheet(bridge: PlatformBridge, onClose: () -> Unit) {
     val store = remember(owner) { SnapListStore(owner, bridge::getLocalPref, bridge::setLocalPref) }
     var state by remember(store) { mutableStateOf(store.load()) }
     var editing by remember { mutableStateOf<Int?>(null) }
+    var card by remember { mutableStateOf<SnapStreak?>(null) }
     var info by remember { mutableStateOf("") }
     var now by remember { mutableStateOf(Clock.System.now()) }
     val zone = TimeZone.currentSystemDefault()
@@ -72,6 +73,13 @@ internal fun StreakSheet(bridge: PlatformBridge, onClose: () -> Unit) {
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val list = state
         val id = editing
+        val designing = card
+        if (bridge.isAndroid && designing != null && store.current()) {
+            key(designing.id) {
+                SnapCardEditor(owner, designing) { card = null }
+            }
+            return@ModalBottomSheet
+        }
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -139,6 +147,12 @@ internal fun StreakSheet(bridge: PlatformBridge, onClose: () -> Unit) {
                             }
                         }
                         person.reminder(now)?.let { Text(alertLabel(it, zone), color = p.muted, fontSize = 14.sp) }
+                        if (bridge.isAndroid && count > 0) {
+                            OutlinedButton(
+                                onClick = { info = ""; card = person },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) { Text("Design a streak card", color = p.text, fontSize = 16.sp) }
+                        }
                         if (kept || due) {
                             Spacer(Modifier.height(8.dp))
                             StreakButton(if (kept) "Undo today" else "Mark kept") {
@@ -160,7 +174,9 @@ internal fun StreakSheet(bridge: PlatformBridge, onClose: () -> Unit) {
                 val person = list.people.firstOrNull { it.id == id }
                 var name by remember { mutableStateOf(person?.nickname.orEmpty()) }
                 var remove by remember { mutableStateOf(false) }
-                var clock by remember { mutableStateOf("20:00") }
+                var clock by remember { mutableStateOf(
+                    person?.reminder(now)?.toLocalDateTime(zone)?.time?.toString()?.take(5) ?: "20:00"
+                ) }
                 Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("Choose a short nickname. Only this account can see it in Goldy.", color = p.muted,

@@ -345,6 +345,9 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         return vec != null
     }
 
+    override fun canRefreshOwnerVoice() = VoiceIdentityVerifier.canRefresh(applicationContext)
+    override fun refreshOwnerVoice() = VoiceIdentityVerifier.refresh(applicationContext)
+
     override fun verifyWakeSample(wav: ByteArray): Boolean =
         VoiceIdentityVerifier.verifyWakeOnly(applicationContext, wav)
 

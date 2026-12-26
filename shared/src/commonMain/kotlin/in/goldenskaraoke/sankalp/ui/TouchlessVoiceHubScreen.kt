@@ -4,6 +4,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -119,8 +122,9 @@ fun TouchlessVoiceHubScreen(
     var cloneStatus by remember {
         mutableStateOf(
             when {
+                !ownerEnrolled && bridge.canRefreshOwnerVoice() -> "You can reuse your original reading without recording again."
                 clonedVoiceId.startsWith("svc-") -> "Voice saved. Try the preview below."
-                clonedVoiceId == "adhoc_ref_audio" || bridge.getOwnerReferenceWavBase64().length > 200 ->
+                clonedVoiceId == "adhoc_ref_audio" ->
                     "Reference voice ready — tap Hear My Cloned Voice."
                 else -> "Choose a language and read the passage in your usual voice."
             }
@@ -327,14 +331,15 @@ fun TouchlessVoiceHubScreen(
         }
 
         val sections = listOf("listen" to "Hands-free", "setup" to "My voice", "read" to "Camera",
-            "routines" to "Shortcuts", "tools" to "Tools", "calls" to "Calls", "voices" to "Voices", "access" to "Access")
+            "tools" to "Tools", "routines" to "Shortcuts", "calls" to "Calls", "voices" to "Voices", "access" to "Access")
         val sectionScroll = rememberScrollState()
-        LaunchedEffect(section) {
+        LaunchedEffect(section, sectionScroll.maxValue) {
             val index = sections.indexOfFirst { it.first == section }
             if (index < 3) sectionScroll.scrollTo(0)
             else if (index >= 6) sectionScroll.scrollTo(sectionScroll.maxValue)
+            else if (sectionScroll.maxValue < Int.MAX_VALUE) sectionScroll.scrollTo(sectionScroll.maxValue * (index - 1) / 5)
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(sectionScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(sectionScroll).padding(end = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             sections.forEach { (key, label) ->
                 SelectPill(label, section == key, onClick = {
                     if (!isRecordingClone && !cloneBusy) onSection(key) else onFeedback("Finish recording first.")
@@ -349,6 +354,9 @@ fun TouchlessVoiceHubScreen(
             }
         }
         if (section == "listen") {
+        var wakeFirst by remember(bridge, stopGeneration) {
+            mutableStateOf(bridge.getLocalPref("wake_first_" + bridge.getLocalPref("auth_user_id")) == "yes")
+        }
         var relaxed by remember { mutableStateOf(bridge.getLocalPref("voice_long_pauses") == "true") }
         SmokedGlassCard(cornerRadius = 22.dp, emphasized = true) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -361,15 +369,16 @@ fun TouchlessVoiceHubScreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 when {
-                    lastHeard.isNotBlank() -> "Last heard: \"$lastHeard\""
+                    vadLive && lastHeard.isNotBlank() -> "I heard “$lastHeard”"
+                    wakeFirst -> "Say “Hey Goldy”, wait for the chime, then ask. Say “Goldy stop” to pause."
                     vadLive -> "Say “Hey Goldy” and wait for the chime, or say your request in one go."
                     else -> "Start listening, then say “Hey Goldy”. Say “Goldy stop” to pause."
                 },
                 fontSize = 12.sp,
-                color = if (lastHeard.isNotBlank()) p.text else p.muted,
+                color = if (vadLive && lastHeard.isNotBlank()) p.text else p.muted,
                 lineHeight = 17.sp
             )
-            if (lastAction.isNotBlank() && lastAction != studioReply) {
+            if (vadLive && lastHeard.isNotBlank() && lastAction.isNotBlank() && lastAction != studioReply) {
                 Text(lastAction, fontSize = 12.sp, color = p.text, lineHeight = 17.sp, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(10.dp))
@@ -448,7 +457,7 @@ fun TouchlessVoiceHubScreen(
         }
 
         if (ownerEnrolled && ownerLock && bridge.isAndroid) {
-            androidx.compose.runtime.key(stopGeneration) { WakeSetup(bridge) }
+            androidx.compose.runtime.key(stopGeneration) { WakeSetup(bridge) { wakeFirst = it } }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("setup" to "Voice match and cloning", "access" to "Phone permissions", "calls" to "Call alerts",
@@ -567,7 +576,32 @@ fun TouchlessVoiceHubScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text("Record once for the new voice check, even if you used an older version. Goldy checks for a change of speaker. Matching can make mistakes. When listening is on, matched speech goes online for transcription unless the wake phrase is recognised here.", fontSize = 13.sp, lineHeight = 18.sp, color = p.muted)
+            if (!ownerEnrolled && !isRecordingClone && !cloneBusy && bridge.canRefreshOwnerVoice()) {
+                Button(onClick = {
+                    val owner = bridge.getLocalPref("auth_user_id")
+                    cloneBusy = true
+                    cloneStatus = "Checking the saved reading on this phone…"
+                    scope.launch {
+                        try {
+                            val ready = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.Default) {
+                                bridge.getLocalPref("auth_user_id") == owner && bridge.refreshOwnerVoice()
+                            }
+                            ensureActive()
+                            if (owner != bridge.getLocalPref("auth_user_id")) return@launch
+                            ownerEnrolled = bridge.isOwnerVoiceEnrolled()
+                            ownerLock = bridge.isOwnerVoiceLockEnabled()
+                            cloneStatus = if (ready && ownerEnrolled) "Voice match updated. Choose Hands-free to start listening."
+                                else "I couldn’t confirm your saved reading. Record a fresh sample below."
+                        } finally { cloneBusy = false }
+                    }
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)) {
+                    Text("Use my saved reading", fontSize = 16.sp)
+                }
+                Text("Checked here only. Nothing is uploaded or cloned.", color = p.muted, fontSize = 14.sp)
+                Spacer(Modifier.height(10.dp))
+            }
+            Text("Goldy checks for a change of speaker. Matching can make mistakes. With Wake first off, matching speech can go online for transcription before you say Hey Goldy.", fontSize = 13.sp, lineHeight = 18.sp, color = p.muted)
             if (!isRecordingClone && !cloneBusy) ToggleRow("Also clone my voice", "Send this recording to create a speaking voice for replies.", cloneConsent) { cloneConsent = it }
             if (ownerEnrolled && !ownerLock) {
                 SelectPill("Use my saved voice match", true, {
@@ -936,7 +970,9 @@ fun TouchlessVoiceHubScreen(
 private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val p = LocalGoldyPalette.current
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(vertical = 8.dp).padding(end = 32.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -946,8 +982,9 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheck
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = p.live)
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(checkedThumbColor = p.onInk, checkedTrackColor = p.ink,
+                uncheckedThumbColor = p.muted, uncheckedTrackColor = p.surfaceSubtle, uncheckedBorderColor = p.muted)
         )
     }
 }

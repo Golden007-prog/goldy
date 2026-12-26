@@ -72,6 +72,17 @@ object HandsFreePolicy {
 
     enum class Destination { DROP, ACKNOWLEDGE, TRANSCRIBE }
 
+    /** A strict or shortened capture is never allowed to fall through to general transcription.
+     * Follow-up, dictation and camera turns are still required to pass the complete speaker check. */
+    fun allowTranscription(
+        earlyWake: Boolean, privateAtOnset: Boolean, privateNow: Boolean,
+        ownerTurn: Boolean, stopOnly: Boolean, callActive: Boolean
+    ): Boolean {
+        if (earlyWake) return false
+        if (!privateAtOnset && !privateNow) return true
+        return ownerTurn && !stopOnly && !callActive
+    }
+
     /** Only a matched pair may take the short-phrase owner check. Its result
      * cannot reach the network, even when that check rejects the speaker. */
     inline fun destination(

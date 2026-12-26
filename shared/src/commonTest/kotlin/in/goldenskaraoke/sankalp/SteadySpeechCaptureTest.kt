@@ -35,6 +35,50 @@ class SteadySpeechCaptureTest {
             repeat(frames) { write(gain + 81 * (it % 3), chunk = chunk) }
     }
 
+    @Test fun aRecognisedLocalWakeMayFinishAtFourQuietFrames() {
+        val r = Recorder()
+        r.stream.earlyWakeEnabled = true
+        r.stream.earlyWakeMatch = { true }
+        r.silence(6); r.word(8); r.silence(3)
+        assertTrue(r.clips.isEmpty())
+        r.silence(1)
+        assertTrue(r.clips.single().earlyWake)
+        assertEquals(4, r.clips.single().silentFrames)
+    }
+
+    @Test fun nonMatchesRemainIntactAndWipeThePreview() {
+        val r = Recorder()
+        var candidate: ByteArray? = null
+        r.stream.earlyWakeEnabled = true
+        r.stream.earlyWakeMatch = { candidate = it; false }
+        r.silence(6); r.word(8); r.silence(5); r.word(5); r.silence(9)
+        assertTrue(candidate!!.all { it == 0.toByte() })
+        assertFalse(r.clips.single().earlyWake)
+        assertEquals(9,r.clips.single().silentFrames)
+    }
+
+    @Test fun noEarlyChimeDuringFollowUpOrRelaxedCapture() {
+        for (pause in listOf(8,11)) {
+            val r = Recorder(pause)
+            var attempts = 0
+            r.stream.earlyWakeEnabled = true
+            r.stream.earlyWakeMatch = { attempts++; true }
+            r.word(10); r.silence(11)
+            assertFalse(r.clips.single().earlyWake)
+            assertEquals(0, attempts)
+        }
+    }
+
+    @Test fun wakeFirstNeverUploadsIdleSpeechOrAPartialCapture() {
+        repeat(64) { bits ->
+            val flags = BooleanArray(6) { bits and (1 shl it) != 0 }
+            val result = HandsFreePolicy.allowTranscription(flags[0],flags[1],flags[2],flags[3],flags[4],flags[5])
+            if (flags[0]) assertFalse(result)
+            else if (flags[1] || flags[2]) assertEquals(flags[3] && !flags[4] && !flags[5],result)
+            else assertTrue(result)
+        }
+    }
+
     @Test fun shortReadsNeverAcceleratePauseDetection() {
         fun render(chunk: Int): SpeechSegmenter.Clip {
             val r = Recorder()

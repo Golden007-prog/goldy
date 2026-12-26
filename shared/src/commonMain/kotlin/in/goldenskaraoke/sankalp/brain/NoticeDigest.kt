@@ -67,7 +67,8 @@ object NoticeDigest {
 
     data class Result(
         val message: String, val items: List<Item> = emptyList(),
-        val highPriorityCount: Int = 0, val totalCount: Int = 0
+        val highPriorityCount: Int = 0, val totalCount: Int = 0,
+        val nextExpiryAt: Long? = null, val checked: Boolean = false
     )
 
     private class Profile(val types: List<Type>, val senders: List<Sender>)
@@ -221,14 +222,22 @@ object NoticeDigest {
     internal fun summarize(signals: Sequence<Signal>, rules: List<Rule>, now: Long): Result {
         val allowed = rules.filter(::supported).groupBy { it.packageName }
         if (allowed.isEmpty()) return Result("Choose an app and a rule first.")
+        var nextExpiry = Long.MAX_VALUE
         val filtered = signals.mapNotNull { signal ->
             val matching = allowed[signal.app.packageName]?.filter { it.matches(signal, now) }.orEmpty()
             val selected = matching.minByOrNull { it.type.ordinal }?.type ?: return@mapNotNull null
+            // A short rule can expire before a longer one for the same alert. Reclassify then.
+            for (rule in matching) {
+                val duration = rule.freshness.minutes * 60_000L
+                if (signal.postedAt <= Long.MAX_VALUE - duration) {
+                    nextExpiry = minOf(nextExpiry, signal.postedAt + duration)
+                }
+            }
             if (selected == Type.IMPORTANT || selected == signal.type) signal
             else Signal(signal.key, signal.app, signal.postedAt, selected, signal.importance,
                 signal.sender, signal.hasButtons, signal.reasons)
         }.distinctBy { it.key }.sortedWith(order).toList()
-        if (filtered.isEmpty()) return Result("No matching public alerts. $EXCLUSIONS")
+        if (filtered.isEmpty()) return Result("No matching public alerts. $EXCLUSIONS", checked = true)
         val high = filtered.count { Priority.HIGH.matches(it.importance) }
         val items = filtered.take(20).map {
             Item(it.app.packageName, it.app.canonicalName, it.type.label,
@@ -237,6 +246,6 @@ object NoticeDigest {
         val noun = if (filtered.size == 1) "alert" else "alerts"
         val suffix = if (filtered.size > items.size) " Showing the first ${items.size}." else ""
         return Result("${filtered.size} matching $noun, $high high priority.$suffix $EXCLUSIONS",
-            items, high, filtered.size)
+            items, high, filtered.size, nextExpiry.takeIf { it < Long.MAX_VALUE }, checked = true)
     }
 }

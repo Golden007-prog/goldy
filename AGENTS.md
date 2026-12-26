@@ -1,4 +1,4 @@
-# AGENTS.md — Goldy v5.3.0 Monochrome Motion AI Companion (`Golden007-prog/goldy`)
+# AGENTS.md — Goldy v5.4.0 Monochrome Motion AI Companion (`Golden007-prog/goldy`)
 
 Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 
@@ -17,12 +17,12 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
     - `model/LanguageAndVoiceCatalog.kt`: **`232` particular languages, regional dialects & global accents** + **`260` selectable voices** (`My Cloned Voice` + `222` `bulbul:v4-flash` personas + `37` `bulbul:v3` studio voices) + native 12s reading scripts & preview sentences for all 12 clone languages.
   - **Consumer screens** use `GoldenSankalpApp.kt`, the onboarding and profile flows, Voice studio, five Life sections, Family and Post. `LifeCommands.kt` owns account-scoped persistence and the eight progress values. The emergency card and 12-language phrasebook are in `OfflineAccessSheet.kt`.
   - **Platform bridges** call `LocalCommands.handleChecked` before platform-specific actions. Validate every step before a macro mutates state. Preserve unsupported-action guidance on iOS. Android uses a single background recorder with a 420 ms echo guard and an explicit handoff to the manual microphone.
-- **Native Android App (`androidApp/`)** uses package `in.goldenskaraoke.sankalp`, label **Goldy**, **`versionCode = 14`** and **`versionName = "5.3.0"`**.
+- **Native Android App (`androidApp/`)** uses package `in.goldenskaraoke.sankalp`, label **Goldy**, **`versionCode = 15`** and **`versionName = "5.4.0"`**.
   - `MainActivity.kt` syncs Android status/nav bar icon luminance via `WindowCompat.getInsetsController` + `OnSharedPreferenceChangeListener` (unregistered in `onDestroy`).
   - `PhoneVoiceController.kt` handles `InstantMathOrConvert`, `InAppControl` (`__NAV__:`), ringer modes, `StatFs` storage, `ActivityManager` RAM, OTP-redacted clipboard, QR/Lens, safe `ACTION_DIAL` for emergency shortcodes (`112`/`100`/`108`/`911`).
   - `SystemCamera.kt` opens the phone camera. `UniversalCameraHudController.kt` may process one live preview per question from the opted-in, unlocked, focused Samsung Camera window on Android 14+. The alternative `TouchlessCameraVisionActivity.kt` uses CameraX Preview and ImageAnalysis. Keep the shutter untouched. Never save preview frames, read the full display or bypass protected windows.
-  - `SkydiveOverlayService.kt` uses only `specialUse | microphone`. `WakeTemplate.kt` matches the optional local wake pattern after owner verification. Local matches may only acknowledge the wake phrase. Keep call, playback, dictation, stop and account checks before all commands.
-- **Native iOS App (`iosApp/`)** uses bundle `in.goldenskaraoke.sankalp.ios`, display name **Goldy**, version **5.3.0** and build **14**.
+  - `SkydiveOverlayService.kt` uses only `specialUse | microphone`. Optional paired patterns and the short voice check may acknowledge a wake or pause listening. They cannot authorize transcription or actions. In Wake first, keep audio local while waiting. Keep call, playback, dictation, stop and account checks before all commands.
+- **Native iOS App (`iosApp/`)** uses bundle `in.goldenskaraoke.sankalp.ios`, display name **Goldy**, version **5.4.0** and build **15**.
 - **Supabase** project `rxtwlaxkkmbhjfrldchi` in `eu-central-1`. Migration 008 defines the original phrase catalog. A read-only check on 26 December 2026 found 512 rows and a total of 524,288 phrase variants. The on-device planner index has separate semantics. Do not add these totals together.
 - **Vercel Portal (`vercel-portal/`)**: Deployed to `https://goldenskaraoke.in` (installer card, App Links, Universal Links, OAuth bounce, `/api/og`).
 
@@ -41,6 +41,12 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
   - `adb -s RZ8T50YNPMF pull /sdcard/goldy_shot.png <local-path.png>`
 - Connected device: Samsung Galaxy A23 (`RZ8T50YNPMF`, Android 14 / SDK 34).
 - **Verification record** is in `docs/CODEX_MORNING_ITERATION_LOG.md`. Run `python -B tools/verify_goldy_audits.py` to check the audit export. Use the completed run counts below.
+
+## 5.4.0 verification
+
+Android build 15 passed 869 shared, 45 Android and 176 offline edge tests. The A23 review covered 27 screenshots including 17 on the published APK. The existing archive revalidated 1,056 reviews, 6 failed attempts and 0 timeouts. The public APK matched the A23 installation. Live owner voice and background overlap remain follow-up checks.
+
+See [build 15 evidence](docs/GOLDY_5_4_RELEASE.md). `ActivityWeek` and `GoalCompanionApi` each cover 420 activities in ten formats. Weekly plans run locally. The deployed `goal-companion` v4 includes `documents.ts` and the shared routine catalog, with its own authentication and quota checks. The study library has 20,561 compatible previews. These are parameter combinations. Keep notification readouts limited to approved app names, labels and counts. Never commit test audio or install the instrumentation package as a public release.
 
 ## 5.3.0 verification
 

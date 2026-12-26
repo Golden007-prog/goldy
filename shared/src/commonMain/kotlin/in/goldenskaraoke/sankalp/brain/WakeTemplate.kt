@@ -15,7 +15,7 @@ import kotlin.math.sqrt
 /**
  * Optional isolated-phrase chime only. This compares acoustic shapes, never verifies a
  * speaker, decodes a command or changes the owner lock. Enroll only by explicit request.
- * A miss must return to normal transcription. Treat the compact template as private.
+ * Only the default listening mode can fall back to online transcription after a miss.
  */
 @OptIn(ExperimentalEncodingApi::class)
 class WakeTemplate private constructor(
@@ -34,12 +34,52 @@ class WakeTemplate private constructor(
         val second = alternate
         if (second == null) {
             val probe = features(wav) ?: return false
-            return distance(shape, probe) <= MAX_DISTANCE
+            return try { distance(shape, probe) <= MAX_DISTANCE } finally { probe.fill(0) }
         }
         val probe = (sample(wav) as? Setup.First)?.shape ?: return false
-        val a = distance(shape, probe, calibrated = true)
-        val b = distance(second, probe, calibrated = true)
-        return min(a, b) <= MATCH_NEAR && max(a, b) <= MATCH_BOTH
+        return try {
+            val a = distance(shape, probe, calibrated = true)
+            val b = distance(second, probe, calibrated = true)
+            min(a, b) <= MATCH_NEAR && max(a, b) <= MATCH_BOTH
+        } finally { probe.fill(0) }
+    }
+
+    /** Keep STOP and WAKE patterns separate. Neither path is command authorization. */
+    internal fun conflicts(other: WakeTemplate): Boolean =
+        listOfNotNull(shape, alternate).any { a ->
+            listOfNotNull(other.shape, other.alternate).any { b -> distance(a, b, calibrated = true) <= CONFIRM }
+        }
+
+    internal class Calibration {
+        private var first: Setup.First? = null
+        private var second: Setup.First? = null
+        val hasFirst get() = first != null
+        fun clear() {
+            first?.shape?.fill(0)
+            second?.shape?.fill(0)
+            first = null
+            second = null
+        }
+        fun add(wav: ByteArray, owner: (ByteArray) -> Boolean): Setup {
+            val next = sample(wav)
+            if (next !is Setup.First) return next
+            if (!owner(wav)) { next.shape.fill(0); return Setup.Retry.OWNER }
+            val a = first
+            if (a == null) { first = next; return next }
+            // A hesitant first attempt need not lock every later attempt to that exact pace.
+            // Still require two independently verified phrases within the original distance.
+            val accepted = listOfNotNull(a, second).firstOrNull {
+                distance(it.shape, next.shape, calibrated = true) <= CONFIRM
+            }
+            if (accepted == null) {
+                second?.shape?.fill(0)
+                second = next
+                return Setup.Retry.PHRASE
+            }
+            val result = Setup.Ready(WakeTemplate(accepted.shape.copyOf(), next.shape))
+            clear()
+            return result
+        }
     }
 
     fun serialize(): String {
