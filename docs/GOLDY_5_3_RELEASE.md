@@ -45,7 +45,7 @@ Six genuine synthetic requests were rejected. The final check uses short and lon
 
 ## Production services
 
-The goal starter, practice and companion functions are version 1. Voice practice is version 2, the media worker and router are version 9. The in-app voice key is in Supabase server secrets only. The hosted Voice Agent passed an English/Hinglish text exchange and the server received a signed audio ticket. No phone number, subscription, outbound campaign or live audio conversation was used. The tool-free Managed Agent returned a synthetic family draft in a separate test session. The temporary session was discarded.
+At release verification, goal starter, practice and companion were version 3, voice practice was version 2 and the media worker and router were version 11. The six deployed entrypoints matched the tested deployment sources after server configuration. The in-app voice key is in Supabase server secrets only. The hosted Voice Agent passed an English/Hinglish text exchange and the server received a signed audio ticket. No phone number, subscription, outbound campaign or live audio conversation was used. The tool-free Managed Agent returned a synthetic family draft in a separate test session. The temporary session was discarded.
 
 Nineteen synthetic Sarvam MCP responses passed the final validation replay after targeted corrections and retries. These cover nine starter plans and ten exercises. Other combinations were checked with simulations. The application returns a recoverable error on unusable output, quota denial or service failure. It does not silently publish, send, pay or add reminders based on model text.
 

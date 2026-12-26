@@ -44,7 +44,7 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 
 ## 5.3.0 verification
 
-Build 14 passed 820 shared, 31 Android and 172 offline edge tests. Follow [the release record](docs/GOLDY_5_3_RELEASE.md) for the scope of the device and model checks. The production router is version 9 and media worker is version 9. Goal starter, practice and companion are version 1, with voice practice version 2. Keep the server-owned 420-routine list aligned with the Kotlin catalog. Count selectable combinations separately from unique operations.
+Build 14 passed 820 shared, 31 Android and 172 offline edge tests. Follow [the release record](docs/GOLDY_5_3_RELEASE.md) for the scope of the device and model checks. The production router and media worker are version 11. Goal starter, practice and companion are version 3, with voice practice version 2. Keep the server-owned 420-routine list aligned with the Kotlin catalog. Count selectable combinations separately from unique operations.
 
 The on-device speaker gate uses the two 192-dimensional profiles produced at enrollment. Never send speech or authorize a command from wake matching alone. Notification filtering requires explicit app choices. Preserve the work-profile, sensitive-data and lock guards. Snapchat only responds to unambiguous camera and preview controls. Never automate sending, sharing, publishing or payment steps.
 
