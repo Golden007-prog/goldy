@@ -16,7 +16,7 @@ import kotlin.time.Duration.Companion.minutes
 
 /** One-shot local reminders. Indexing, search and preview are independent of the device. */
 object EverydayScenarios {
-    const val ROUTINES_PER_GOAL = 30
+    const val ROUTINES_PER_GOAL = 60
     const val SLOTS_PER_DAY = 24 * 60 / 5
     const val TOTAL_SCENARIOS = 7 * ROUTINES_PER_GOAL * 7 * SLOTS_PER_DAY
     val days = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -30,7 +30,8 @@ object EverydayScenarios {
         val trigger: String
     )
 
-    val routines: List<Routine> = goalRoutines()
+    // Append only. Existing routine ordinals form part of the reminder and Coach IDs.
+    val routines: List<Routine> = goalRoutines().let { original -> original + moreGoalRoutines(original.size) }
     val goals: List<String> = routines.map { it.goal }.distinct()
     private val byTrigger = routines.associateBy { it.trigger.lowercase() }
 

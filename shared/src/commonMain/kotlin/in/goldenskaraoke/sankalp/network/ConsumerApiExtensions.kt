@@ -99,7 +99,7 @@ class ConsumerRepository {
         coerceInputValues = true
     }
 
-    private val client = HttpClient {
+    internal val client = HttpClient {
         install(ContentNegotiation) { json(json) }
         install(HttpTimeout) {
             requestTimeoutMillis = 45_000
@@ -110,6 +110,11 @@ class ConsumerRepository {
 
     var accessToken: String? = null
     var currentUserId: String? = null
+
+    internal suspend fun draftGoal(bridge: `in`.goldenskaraoke.sankalp.platform.PlatformBridge,
+                                   owner: String, text: String, locale: String,
+                                   preferred: `in`.goldenskaraoke.sankalp.brain.GoalArea?): GoalReply =
+        GoalStarterApi.request(client, bridge, owner, text, locale, preferred)
 
     fun close() = client.close()
 

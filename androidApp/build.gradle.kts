@@ -26,13 +26,17 @@ val keystoreProps = Properties().apply {
 android {
     namespace = "in.goldenskaraoke.sankalp"
     compileSdk = 35
+    // The optional hardware check uses synthetic fixtures supplied only to the instrumented test APK.
+    testBuildType = "release"
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.layout.buildDirectory.dir("speaker-fixtures"))
 
     defaultConfig {
         applicationId = "in.goldenskaraoke.sankalp"
         minSdk = 26
+        testInstrumentationRunner = "in.goldenskaraoke.sankalp.SpeakerCheck"
         targetSdk = 35
-        versionCode = 13
-        versionName = "5.2.2"
+        versionCode = 14
+        versionName = "5.3.0"
 
         buildConfigField(
             "String",
@@ -82,6 +86,7 @@ android {
     }
 
     packaging {
+        jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -90,6 +95,7 @@ android {
 
 dependencies {
     implementation(project(":shared"))
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     implementation(compose.runtime)
     implementation(compose.foundation)
     implementation(compose.material3)

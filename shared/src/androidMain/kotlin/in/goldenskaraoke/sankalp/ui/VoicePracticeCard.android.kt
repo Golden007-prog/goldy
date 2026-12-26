@@ -41,12 +41,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal actual fun VoicePracticeCard(bridge: PlatformBridge) {
+internal actual fun VoicePracticeCard(bridge: PlatformBridge, routineId: Int?) {
     val owner = bridge.getLocalPref("auth_user_id")
     if (owner.isBlank() || !PracticeConnection.canCheck() ||
         !bridge.isOwnerVoiceEnrolled() || !bridge.isOwnerVoiceLockEnabled()) return
-    key(bridge, owner) {
-        val connection = remember { PracticeConnection() }
+    key(bridge, owner, routineId) {
+        val connection = remember { PracticeConnection(routineId) }
         DisposableEffect(Unit) { onDispose { connection.close() } }
         var enabled by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {

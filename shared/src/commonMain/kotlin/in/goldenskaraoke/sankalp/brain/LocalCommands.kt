@@ -56,6 +56,20 @@ object LocalCommands {
         if (password.containsMatchIn(text) || CommandSafety.blocksCommand(text)) return BLOCKED
         if (standalone.equals("open coach", true) || standalone.equals("open goal coach", true))
             return "${NAV}sheet:coach|Choose an activity."
+        if (standalone.lowercase() in setOf("open my week", "show my week", "my weekly plan", "my goal plan",
+                "mera plan dikhao", "मेरा प्लान दिखाओ", "আমার প্ল্যান দেখাও")) return "${NAV}sheet:week|Your week."
+        when (standalone.lowercase()) {
+            "app shortcuts", "open app shortcuts", "show my apps", "show app tools" -> return "${NAV}sheet:apps|App shortcuts."
+            "important notifications", "read important notifications", "check notifications", "check my notifications",
+            "what's important", "what’s important", "what is important", "what did i miss", "anything important",
+            "important notifications batao", "जरूरी सूचनाएं दिखाओ", "ज़रूरी नोटिफिकेशन बताओ",
+            "গুরুত্বপূর্ণ নোটিফিকেশন দেখাও", "முக்கிய அறிவிப்புகள்", "ముఖ్యమైన నోటిఫికేషన్లు" ->
+                return "${NAV}sheet:brief_say|"
+            "my streaks", "show my streaks", "open streaks", "snapchat streaks", "open snapchat streaks" ->
+                return "${NAV}sheet:streaks|Your streaks."
+        }
+        PracticeRequests.companionRoute(standalone)?.let { return "${NAV}$it|Review before you start." }
+        PracticeRequests.recognize(standalone)?.let { return "${NAV}${it.route}|${it.tool.label}. ${it.routine.title}." }
         GoalCoach.parse(standalone)?.let { return "${NAV}coach:${it.id}|${it.routine.title}. ${it.tool.help}" }
         if (BasicActions90kEngine.isContextQuestion(text)) return null
         when (standalone.lowercase()) {

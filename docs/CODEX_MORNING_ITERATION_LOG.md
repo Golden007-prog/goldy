@@ -170,3 +170,18 @@ The corrected install, published file and public checksum matched the final buil
 Deno passed 101 / 0 / 0, including 44 router tests repeated against the drift-preserving production candidate. A separate focused JVM check went from 361 / 5 / 0 to 366 / 0 / 0 after restoring the Where Is My Train alias and fixing the test harness classpath. These checks overlap the final suite. The live router was read back at version 9. Device checks compared three typed requests to the A23 clock. The initial tap hit the device’s floating accessibility shortcut. Dismissing the keyboard before Send allowed the exact comparisons without changing the system shortcut. See [the release record](GOLDY_5_2_1_RELEASE.md).
 
 Build 13 (5.2.2) addressed Samsung TTS regional voice selection. The voicefix run passed 690 shared and 8 Android tests, 0 failures and 0 timeouts. The A23 clock matched at 07:40 and both TTS callbacks and Android audio events confirmed playback. The installed and downloaded APKs matched. See [release evidence](GOLDY_5_2_1_RELEASE.md).
+
+## 5.3.0 • 26–27 December 2026
+
+The earlier timed run was interrupted. This release continued under the later requests. Run counts below are independent checkpoints, not additive.
+
+| Checkpoint | Shared passed / failed / timed out | Android passed / failed / timed out | Finding |
+| --- | --- | --- | --- |
+| starterCore | 708 / 2 / 0 | 8 / 0 / 0 | Reworded the private-code collision and recognised plural workouts. |
+| weekUI | 723 / 0 / 0 | 8 / 0 / 0 | Integrated weekly review and adaptive wake setup. |
+| guard | 766 / 0 / 0 | 19 / 0 / 0 | Added the on-device encoder and a mixed-speaker check. |
+| validation | 766 / 0 / 0 | 21 / 0 / 0 | Tested both ends of short handoffs. |
+| complete53 | No completed suite | No completed suite | The Snapchat command enum was internal to the shared module. Made its command and route public. |
+| full53b | 820 / 0 / 0 | 31 / 0 / 0 | Integrated app shortcuts, private streaks, important alerts, Cowork and spoken practice. |
+
+Earlier Deno runs passed 144 with 1 failed, then 146/146 and 171/171. The final combined suite passed 172/172 with zero timeouts. The first four-voice A23 test accepted 9/12 matching, 3/36 other and 1/12 switched voices. A stricter candidate accepted only 14/24 matching requests. Duration-specific enrollment and longer windows recovered 18/24 with no accepted wrong or switched voices in the same eight-voice calibration set. [Release evidence](GOLDY_5_3_RELEASE.md) records limitations and deployment.

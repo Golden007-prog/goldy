@@ -9,7 +9,7 @@ import kotlin.test.*
 
 class GoalCoachTest {
     @Test fun catalogRoundTripsThroughProductionDispatchWithoutMutations() {
-        assertEquals(4200, GoalCoach.count)
+        assertEquals(8400, GoalCoach.count)
         val requests = hashSetOf<String>()
         val keys = hashSetOf<String>()
         val unsafe = mutableSetOf<String>()

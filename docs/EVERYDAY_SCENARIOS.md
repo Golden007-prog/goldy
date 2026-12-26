@@ -16,7 +16,7 @@ English supports a spoken wake phrase, either order of time and activity, and bo
 
 ## What the count means
 
-The index contains **423,360 scheduled choices**. There are 30 authored activities in each of seven goals, each offered on seven weekdays at 288 five-minute times. Each choice has a distinct activity and time combination. The 210 activities, their translated shortcuts and extra custom minutes are already represented or outside the grid. The calculator catalog is separate.
+The index contains **846,720 scheduled choices**. There are 60 authored activities in each of seven goals, each offered on seven weekdays at 288 five-minute times. Each choice has a distinct activity and time combination. The 420 activities, their translated shortcuts and extra custom minutes are already represented or outside the grid. The calculator catalog is separate.
 
 `EverydayScenariosTest.everyPresetResolvesToADistinctScheduledPayload` checks the generated voice request, parses it, resolves the time and exercises the enqueue path with an in-memory receiver for each index. It reconstructs the original index using the notification body and actual delay from a fixed Monday in UTC. A bitmap detects collisions without retaining hundreds of thousands of strings. The test records no device alarms. Check the latest Gradle XML for the run result.
 

@@ -22,7 +22,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
 
 /** A viewfinder and an idle analysis stream. Only an approved question activates the analyzer. */
 internal class CameraSession(private val activity: ComponentActivity) {
@@ -81,8 +80,11 @@ internal class CameraSession(private val activity: ComponentActivity) {
                         try {
                             if (!continuation.isActive || !claimed.compareAndSet(false, true)) return@setAnalyzer
                             val frame = runCatching { prepare(image, owner, book) }.getOrNull()
-                            if (continuation.isActive) continuation.resume(frame)
-                            else frame?.preview?.recycle()
+                            // Cancellation can win after conversion but before the UI receives the frame.
+                            continuation.resume(frame) { _, unused, _ ->
+                                unused?.jpeg?.fill(0)
+                                unused?.preview?.recycle()
+                            }
                         } finally {
                             image.close()
                         }
@@ -96,6 +98,7 @@ internal class CameraSession(private val activity: ComponentActivity) {
 
     private fun prepare(image: ImageProxy, owner: String, book: Boolean): ReviewedPage? {
         val crop = image.cropRect
+        if (crop.left < 0 || crop.top < 0 || crop.right > image.width || crop.bottom > image.height) return null
         val scale = CameraPolicy.scale(crop.width(), crop.height(), book) ?: return null
         if (CameraPolicy.scale(image.width, image.height, book) == null) return null
         val transform = Matrix().apply {

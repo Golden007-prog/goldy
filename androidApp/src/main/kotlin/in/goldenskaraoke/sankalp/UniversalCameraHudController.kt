@@ -6,21 +6,24 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.RequiresApi
-import `in`.goldenskaraoke.sankalp.brain.WakeWordMatcher
+import `in`.goldenskaraoke.sankalp.brain.BasicActions90kEngine
 import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import kotlinx.coroutines.*
 import java.io.ByteArrayOutputStream
 
 /** A question samples the active viewfinder once. Merely entering Camera never reads pixels. */
 internal object UniversalCameraHudController {
-    private const val CAMERA = "com.sec.android.app.camera"
-    private const val NO_VIEW = "I can’t see this preview. Try Live view in Goldy’s Voice tab."
+    private const val CAMERA = SystemCamera.SAMSUNG
+    private const val NO_VIEW = "I can’t read this preview. Say “Hey Goldy, open Live view” or choose Live view in Voice."
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var inCamera = false
+    @Volatile private var inCamera = false
+    @Volatile private var approved = false
+    private var turn = 0L
     private var current: BookPageReader? = null
     private var work: Job? = null
 
@@ -34,23 +37,29 @@ internal object UniversalCameraHudController {
     }
 
     fun cancel() {
+        turn++
+        approved = false
+        GoldyTouchlessVoiceEngine.clearCameraFollowUp()
         current?.cancel()
         current = null
         work?.cancel()
         work = null
     }
 
-    fun isSceneFollowUp(text: String) = inCamera && WakeWordMatcher.extractAfterWake(text).second in setOf(
-        "what is happening", "what is going on", "what's going on", "and now", "what about now",
-        "ab kya dikh raha hai", "अब क्या दिख रहा है", "এখন কী দেখছো"
-    )
+    // Read from the recorder thread. Window and consent checks run again on the main thread.
+    fun previewActive() = (inCamera && approved) || TouchlessCameraVisionActivity.voicePreviewActive()
+
+    fun isSceneFollowUp(text: String) = previewActive() && BasicActions90kEngine.cameraFollowUp(text) != null
+
+    fun followUpQuestion(text: String) = if (inCamera || TouchlessCameraVisionActivity.voicePreviewActive())
+        BasicActions90kEngine.cameraFollowUp(text) else null
 
     private fun optedIn(ctx: Context, owner: String) =
         ctx.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
             .getString("camera_questions_v1_" + owner, "") == "yes"
 
     fun ask(context: Context, question: String, locale: String): String {
-        if (CameraPolicy.sensitive(question)) return "Keep private details out of view."
+        if (LiveViewPolicy.privateRequest(question)) return "Keep private details out of view. Only ask about ordinary objects or signs."
         if (TouchlessCameraVisionActivity.askIfVisible(question)) return ""
         val owner = ReminderReceiver.currentOwner(context) ?: return "Sign in to use camera questions."
         if (CameraPolicy.startsWithBook(question)) {
@@ -63,27 +72,41 @@ internal object UniversalCameraHudController {
             }.getOrDefault(NO_VIEW)
         }
         val service = SankalpAccessibilityService.instance
-        if (Build.VERSION.SDK_INT < 34 || service == null || !optedIn(context, owner)) {
-            if (!inCamera) SystemCamera.open(context)
-            return "In Goldy, open Voice, then Camera to enable questions."
-        }
-        if (!inCamera && service.rootInActiveWindow?.packageName != CAMERA) {
+        if (Build.VERSION.SDK_INT < 34 || SystemCamera.capturePackage(context) != CAMERA) return NO_VIEW
+        if (!optedIn(context, owner)) return "Open Voice, then Camera in Goldy to allow Samsung Camera questions."
+        if (service == null) return "Use Live view in Voice, or allow camera questions in Accessibility."
+        if (!inCamera && runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull() != CAMERA) {
             if (!SystemCamera.open(context)) return NO_VIEW
-            return "Point the camera and ask, Hey Goldy, what do you see?"
+            return "Point the camera at the subject. Say “Hey Goldy” and ask your question again."
         }
-        val window = windowId(service, owner) ?: return NO_VIEW
+        val window = viewfinder(service, owner) ?: return NO_VIEW
         if (current != null) return "I’m still checking the view."
+        onForegroundPackageChanged(CAMERA)
+        GoldyTouchlessVoiceEngine.clearCameraFollowUp()
+        approved = false
+        val started = ++turn
         val request = BookPageReader()
         current = request
+        fun visible() = inCamera && started == turn && window == viewfinder(service, owner)
         SkydiveOverlayService.instance?.showAmbientCapsule("Looking…", "Keep the subject in the centre.", "reader")
         fun finish(result: PhotoResult) {
             if (current !== request) return
             current = null
             work?.cancel()
-            if (window != windowId(service, owner)) return
+            if (!visible()) return
             SkydiveOverlayService.instance?.showAmbientCapsule("Camera", result.text, "reader")
-            if (!result.speech.isNullOrBlank()) AndroidAudioCoordinator.playBase64Wav(result.speech)
-            else AndroidAudioCoordinator.speakQuickLocal(result.text.take(300))
+            if (!result.answered) {
+                AndroidAudioCoordinator.speakQuickLocal(result.text)
+                return
+            }
+            AndroidAudioCoordinator.playCameraAnswer(result.speech, result.text) {
+                scope.launch {
+                    if (visible()) {
+                        approved = true
+                        GoldyTouchlessVoiceEngine.armCameraFollowUp(service, owner)
+                    }
+                }
+            }
         }
         work = scope.launch {
             delay(18_000)
@@ -93,11 +116,11 @@ internal object UniversalCameraHudController {
             }
         }
         try {
-            service.takeScreenshotOfWindow(window, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+            service.takeScreenshotOfWindow(window.id, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                 override fun onFailure(errorCode: Int) = finish(PhotoResult(NO_VIEW))
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                     val hardware = result.hardwareBuffer
-                    if (current !== request || windowId(service, owner) != window) {
+                    if (current !== request || !visible()) {
                         hardware.close()
                         if (current === request) cancel()
                         return
@@ -105,7 +128,7 @@ internal object UniversalCameraHudController {
                     scope.launch {
                         try {
                             val bitmap = withContext(Dispatchers.Default) {
-                                runCatching { crop(result) }.getOrNull()
+                                runCatching { crop(result, window) }.getOrNull()
                             }
                             if (bitmap == null) return@launch finish(PhotoResult(NO_VIEW))
                             try {
@@ -115,9 +138,11 @@ internal object UniversalCameraHudController {
                                     output.toByteArray()
                                 }
                                 try {
-                                    if (current !== request || windowId(service, owner) != window) return@launch
+                                    if (current !== request || !visible()) return@launch
                                     val reply = withContext(Dispatchers.IO) {
-                                        request.read(service, ReviewedPage(jpeg, bitmap, owner), false, false, question, locale)
+                                        request.read(service, ReviewedPage(jpeg, bitmap, owner), false, false, question, locale) {
+                                            current === request && visible()
+                                        }
                                     }
                                     finish(reply)
                                 } finally { jpeg.fill(0) }
@@ -140,31 +165,43 @@ internal object UniversalCameraHudController {
 
     // Fail closed on lock, overlays, secure/absent windows, gallery, app changes and unknown camera UIs.
     @RequiresApi(34)
-    private fun windowId(service: SankalpAccessibilityService, owner: String): Int? = runCatching {
+    private fun viewfinder(service: SankalpAccessibilityService, owner: String): FinderWindow? = runCatching {
         if (service !== SankalpAccessibilityService.instance || owner != ReminderReceiver.currentOwner(service) ||
             !optedIn(service, owner) || service.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
             !service.getSystemService(PowerManager::class.java).isInteractive ||
             GoldyClonedCallAutopilot.activeSession() != null) return null
         val root = service.rootInActiveWindow ?: return null
-        if (root.packageName?.toString() != CAMERA || !root.isVisibleToUser) return null
+        if (!root.refresh() || root.packageName?.toString() != CAMERA || !root.isVisibleToUser) return null
         val win = root.window ?: return null
-        if (!win.isActive || !win.isFocused || win.type != AccessibilityWindowInfo.TYPE_APPLICATION || win.id < 0) return null
-        fun visible(name: String) = root.findAccessibilityNodeInfosByViewId("$CAMERA:id/$name")
-            .any { it.isVisibleToUser && it.packageName?.toString() == CAMERA }
-        if (!visible("normal_center_button") || !visible("zoom_button_list_layout") || !visible("shooting_mode_list")) return null
-        win.id
+        if (!win.isActive || !win.isFocused || win.type != AccessibilityWindowInfo.TYPE_APPLICATION ||
+            win.id < 0 || win.id != root.windowId || win.displayId != 0 || win.isInPictureInPictureMode) return null
+        val bounds = Rect().also { win.getBoundsInScreen(it) }
+        val window = FinderWindow(win.id, bounds.left, bounds.top, bounds.width(), bounds.height())
+        if (!window.fits(bounds.width(), bounds.height())) return null
+        fun controls(name: String) = root.findAccessibilityNodeInfosByViewId("$CAMERA:id/$name")
+            .filter { it.isVisibleToUser && it.windowId == win.id && it.packageName?.toString() == CAMERA }
+        val shutter = controls("normal_center_button")
+        if (shutter.isEmpty() || controls("zoom_button_list_layout").isEmpty() ||
+            controls("shooting_mode_list").isEmpty()) return null
+        // A small thumbnail beside the shutter is normal. The crop must not include either one.
+        for (control in shutter + controls("quick_view") + controls("thumbnail_button") +
+            controls("gallery_view") + controls("image_review")) {
+            val area = Rect().also { control.getBoundsInScreen(it) }
+            if (window.intersectsCrop(area.left, area.top, area.right, area.bottom)) return null
+        }
+        window
     }.getOrNull()
 
     @RequiresApi(34)
-    private fun crop(result: AccessibilityService.ScreenshotResult): Bitmap? {
+    private fun crop(result: AccessibilityService.ScreenshotResult, window: FinderWindow): Bitmap? {
         val source = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace) ?: return null
         try {
             val w = source.width
             val h = source.height
-            if (w !in 360..4096 || h !in 360..4096) return null
+            if (!window.fits(w, h)) return null
             // Centre square excludes the gallery thumbnail, shutter, status icons and mode controls.
-            val edge = minOf(w, h) * 4 / 5
-            val middle = Bitmap.createBitmap(source, (w - edge) / 2, (h - edge) / 2, edge, edge)
+            val edge = window.edge
+            val middle = Bitmap.createBitmap(source, window.offsetX, window.offsetY, edge, edge)
             val view = try { middle.copy(Bitmap.Config.ARGB_8888, false) } finally { middle.recycle() } ?: return null
             var low = 255
             var high = 0

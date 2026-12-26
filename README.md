@@ -1,18 +1,19 @@
-# Goldy 5.2.2
+# Goldy 5.3.0
 
-[Download the signed Android app](https://goldenskaraoke.in/downloads/goldy-5.2.2.apk) · [Website](https://goldenskaraoke.in) · [File checksum](https://goldenskaraoke.in/downloads/goldy-5.2.2.sha256)
+[Download the signed Android app](https://goldenskaraoke.in/downloads/goldy-5.3.0.apk) · [Website](https://goldenskaraoke.in) · [File checksum](https://goldenskaraoke.in/downloads/goldy-5.3.0.sha256)
 
-Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Android build 13 runs on Android 8 or later. The iOS target has not been verified.
+Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Android build 14 runs on Android 8 or later. The iOS target has not been verified.
 
-1. Sign in and open **Voice → My voice**. Read the sample yourself. Online cloning is a separate option.
+1. Sign in and open **Voice → My voice**. Read the sample yourself, even after upgrading. The new speaker check needs a fresh sample. Online cloning is a separate option.
 2. Choose **Hands-free**, then **Start listening**. Allow the microphone and overlay for background listening. Screen control, contacts, notifications, camera and call access are separate choices.
 3. Say “Hey Goldy”, then your request. Say “Goldy stop” to pause listening and replies. Matching is local and imperfect. Choose Longer pauses to wait up to 15 seconds after the chime. Two short samples can enable local recognition of your isolated wake phrase. Matching speech that is not handled locally goes online for transcription.
-4. Open **Goals → Routines** to choose a one-time reminder. [210 activities, scheduled by weekday and time](docs/EVERYDAY_SCENARIOS.md) provide 423,360 indexed combinations. Your phone may require **Voice → Access → Precise reminders** for exact timing.
-
-5. In **Goals → Coach**, pick an activity and a tool. Try “Make a checklist to learn video editing” or “Quiz me to read one chapter”. 210 activities × 20 tools give 4,200 combinations, each with a distinct built-in guide request. These reuse 20 executors. Written notes stay in the sheet unless you choose to add a Focus task.
+4. Open **Goals → Set up a goal with AI**. Speak or type one sentence, or use a starter plan. Edit the suggested week before saving. You choose whether to change tracker targets and schedule alerts. Open **Goals → Routines** to schedule one of 420 activities. The calendar supports 846,720 weekday and five-minute time combinations.
+5. In **Goals → Coach**, pick an activity. Try **Draft with AI**, **Talk it through** or **Guided practice**. Each of the seven goals has 60 activities. Their 20 local tools give 8,400 combinations, 10 practice formats give 4,200 and two companion modes give 840. Rehearsal uses fictional examples. Drafts stay on this phone only when you ask to keep them.
 6. **Open camera** uses the normal camera app. For questions on a compatible Samsung phone, open **Voice → Camera**, opt into Samsung Camera questions and allow Goldy in Accessibility. Ask “Hey Goldy, what do you see?” with Camera open. This shares a centre crop of that live window per question. Goldy saves no photo. For other devices or blocked windows, try **Live view** and review the on-screen sharing choices.
 
-The [5.2.1 and 5.2.2 verification record](docs/GOLDY_5_2_1_RELEASE.md) covers the installed build, live download, test results and platform limits. Run `tools/prepare-goldy-release.ps1` after the signed build to populate the APK download before deploying the portal.
+7. Open **Voice → Tools** for **App shortcuts**, **Snapchat streaks** or **Important alerts**. Choose apps and save rules before allowing notification access. Only eligible public alerts are checked on the phone. High-priority matches get a dot on Home. Streak reminders use a private list you maintain. Goldy does not send snaps or read Snapchat friends.
+
+The [5.3.0 verification record](docs/GOLDY_5_3_RELEASE.md) covers the installed build, live download, test results and platform limits. Run `tools/prepare-goldy-release.ps1` after the signed build to populate the APK download before deploying the portal.
 
 ## Try it
 

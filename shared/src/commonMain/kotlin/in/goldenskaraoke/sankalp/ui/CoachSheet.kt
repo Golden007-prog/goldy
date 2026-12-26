@@ -36,6 +36,17 @@ internal fun CoachSheet(
     var tool by remember { mutableStateOf(initial?.tool) }
     var query by remember { mutableStateOf("") }
     var group by remember { mutableStateOf("") }
+    var practice by remember { mutableStateOf(false) }
+    var companion by remember { mutableStateOf<Boolean?>(null) }
+    val forPractice = activity
+    if (companion != null && forPractice != null) {
+        GoalCompanionSheet(forPractice, companion == true, locale, bridge, repo) { companion = null }
+        return
+    }
+    if (practice && forPractice != null) {
+        PracticeSheet(forPractice, locale, bridge, repo) { practice = false }
+        return
+    }
     ModalBottomSheet(onDismissRequest = close, containerColor = p.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val chosen = activity
@@ -78,6 +89,11 @@ internal fun CoachSheet(
                 }
             } else if (mode == null) {
                 Text(chosen.instruction, color = p.muted, lineHeight = 20.sp, fontSize = 14.sp)
+                CoachRow {
+                    SelectPill("Draft with AI", true, { companion = false })
+                    SelectPill("Talk it through", false, { companion = true })
+                    SelectPill("Guided practice", false, { practice = true })
+                }
                 LazyColumn(Modifier.weight(1f, false), contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(CoachTool.entries, key = { it.name }) { item ->
                         CoachRowItem(item.label, item.help) { tool = item }

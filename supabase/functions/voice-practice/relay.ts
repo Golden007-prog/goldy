@@ -82,7 +82,12 @@ export function validClip(data: unknown): data is ArrayBuffer {
 const packet = (type: string, fields: Record<string, unknown> = {}) =>
   JSON.stringify({ type, origin: "client", timestamp: Date.now() / 1000, ...fields });
 
-export function relay(phone: WebSocket, connect: (signal: AbortSignal) => Promise<WebSocket>) {
+export function startPacket(activity: string) {
+  return packet("client.action.interaction_start", { agent_variables: { activity } });
+}
+
+export function relay(phone: WebSocket, connect: (signal: AbortSignal) => Promise<WebSocket>,
+                      activity = "a short everyday conversation") {
   phone.binaryType = "arraybuffer";
   const abort = new AbortController();
   let upstream: WebSocket | undefined;
@@ -172,7 +177,7 @@ export function relay(phone: WebSocket, connect: (signal: AbortSignal) => Promis
     try {
       upstream = await connect(AbortSignal.any([abort.signal, AbortSignal.timeout(8_000)]));
       if (abort.signal.aborted) return upstream.close();
-      upstream.onopen = () => upstream?.send(packet("client.action.interaction_start"));
+      upstream.onopen = () => upstream?.send(startPacket(activity));
       upstream.onmessage = receive;
       upstream.onerror = upstream.onclose = end;
     } catch { end(); }

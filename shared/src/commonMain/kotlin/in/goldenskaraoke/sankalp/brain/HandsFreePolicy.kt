@@ -58,7 +58,7 @@ object HandsFreePolicy {
 
     // 100 ms frames. Let the end of a quieter word survive a brief drop below the onset threshold.
     fun voiceThreshold(noiseFloor: Double, alreadySpeaking: Boolean): Double {
-        val floor = noiseFloor.coerceIn(55.0, 480.0)
+        val floor = noiseFloor.coerceIn(55.0, 1050.0)
         return if (alreadySpeaking) maxOf(105.0, floor * 1.32) else maxOf(145.0, floor * 1.85)
     }
 
@@ -69,6 +69,32 @@ object HandsFreePolicy {
         !playing && lastSpeechAt <= capturedAt
 
     enum class Route { IGNORE, STOP, WAKE, DICTATE, COMMAND, CALL }
+
+    enum class Destination { DROP, ACKNOWLEDGE, TRANSCRIBE }
+
+    /** Only a matched pair may take the short-phrase owner check. Its result
+     * cannot reach the network, even when that check rejects the speaker. */
+    inline fun destination(
+        eligibleForWake: Boolean, paired: Boolean, matches: () -> Boolean,
+        verifyWakeOnly: () -> Boolean, verifyCommand: () -> Boolean
+    ): Destination {
+        val matched = eligibleForWake && matches()
+        val approved = if (matched && paired) verifyWakeOnly() else verifyCommand()
+        return when {
+            !approved -> Destination.DROP
+            matched -> Destination.ACKNOWLEDGE
+            else -> Destination.TRANSCRIBE
+        }
+    }
+
+    /** A saved phrase never grants permission to transcribe or perform an action. */
+    inline fun localWakeRoute(
+        verified: Boolean, stopOnly: Boolean, dictating: Boolean, callActive: Boolean,
+        playing: Boolean, matches: () -> Boolean
+    ): Route {
+        if (!verified || stopOnly || dictating || callActive || playing) return Route.IGNORE
+        return if (matches()) Route.WAKE else Route.IGNORE
+    }
 
     fun route(
         text: String, verified: Boolean, stopOnly: Boolean, dictating: Boolean,

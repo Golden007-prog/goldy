@@ -1,5 +1,6 @@
 package `in`.goldenskaraoke.sankalp
 
+import `in`.goldenskaraoke.sankalp.platform.NoticeAccess
 import android.app.Notification
 import android.app.PendingIntent
 import android.os.Build
@@ -34,6 +35,7 @@ class GoldyNotificationListenerService : NotificationListenerService() {
         super.onListenerConnected()
         `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.initContext(applicationContext)
         isConnected = true
+        NoticeAccess.attach(this)
         if (phoneListener == null) {
             val listener = object : PhoneStateListener() {
                 override fun onCallStateChanged(state: Int, phoneNumber: String?) {
@@ -52,6 +54,7 @@ class GoldyNotificationListenerService : NotificationListenerService() {
     }
 
     private fun releaseCall() {
+        NoticeAccess.detach(this)
         isConnected = false
         GoldyClonedCallAutopilot.stop(this)
         phoneListener?.let {
@@ -71,7 +74,14 @@ class GoldyNotificationListenerService : NotificationListenerService() {
         super.onDestroy()
     }
 
+    private fun noticeChanged(sbn: StatusBarNotification?) {
+        if (sbn == null) return
+        // A digest refresh must never interrupt incoming-call handling.
+        runCatching { NoticeAccess.onChanged(this, sbn.packageName, sbn.user == android.os.Process.myUserHandle()) }
+    }
+
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        noticeChanged(sbn)
         val key = sbn?.key ?: return
         GoldyClonedCallAutopilot.onCallEnded(this, key)
         if (simCallKey == key) simCallKey = null
@@ -98,6 +108,7 @@ class GoldyNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        noticeChanged(sbn)
         if (sbn == null || !isConnected || sbn.packageName !in CALL_PACKAGES) return
         val answer = voiceAnswer(sbn)
         if (answer == null) {

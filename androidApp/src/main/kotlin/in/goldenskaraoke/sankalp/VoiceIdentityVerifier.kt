@@ -14,6 +14,7 @@ import java.util.Locale
 object VoiceIdentityVerifier {
 
     private const val PREF_NAME = "goldy_v4_voice_bio"
+    private const val KEY_SPEAKER = "owner_redimnet2_b2_pair_v1"
     private const val KEY_PRINT = "owner_voiceprint_20d"
     private const val KEY_LOCK = "owner_only_lock_v42"
     private const val KEY_REF_B64 = "owner_ref_wav_b64"
@@ -31,7 +32,8 @@ object VoiceIdentityVerifier {
     }
 
     fun isEnrolled(context: Context): Boolean {
-        return loadStoredPrint(context) != null
+        val slot = accountSlot(context) ?: return false
+        return loadStoredPrint(context) != null && readSpeaker(context, slot) != null && accountSlot(context) == slot
     }
 
     fun isOwnerLockEnabled(context: Context): Boolean {
@@ -76,35 +78,73 @@ object VoiceIdentityVerifier {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_PRINT + slot, "").orEmpty()
     }
 
+    private fun readSpeaker(context: Context, slot: String): FloatArray? {
+        val value = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SPEAKER + slot, null) ?: return null
+        if (value.length != 2048) return null
+        return runCatching {
+            val raw = Base64.decode(value, Base64.NO_WRAP)
+            if (raw.size != SpeakerGate.PROFILE_SIZE * 4) return null
+            val floats = java.nio.ByteBuffer.wrap(raw).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+            FloatArray(SpeakerGate.PROFILE_SIZE).also { floats.get(it) }.takeIf(SpeakerGate::validProfile)
+        }.getOrNull()
+    }
+
     fun enrollFromWavBytes(context: Context, wavBytes: ByteArray, keepReference: Boolean): FloatArray? {
+        val owner = ReminderReceiver.currentOwner(context) ?: return null
         val slot = accountSlot(context) ?: return null
         val pcm = wavToPcm16(wavBytes) ?: return null
-        if (pcm.size < SAMPLE_RATE * 8) return null
-        val vec = extractVoiceprint(pcm, minFrames = 32) ?: return null
+        val vec: FloatArray
+        val speaker: FloatArray
+        try {
+            if (pcm.size < SAMPLE_RATE * 8) return null
+            vec = extractVoiceprint(pcm, minFrames = 32) ?: return null
+            speaker = SpeakerGate.enrol(pcm) { SpeakerEncoder.encode(context, it) } ?: return null
+        } finally { pcm.fill(0) }
+        val bytes = java.nio.ByteBuffer.allocate(speaker.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        speaker.forEach { bytes.putFloat(it) }
         val serialized = vec.joinToString(",") { "%.5f".format(Locale.ROOT, it) }
-        if (accountSlot(context) != slot) return null
-        val owner = ReminderReceiver.currentOwner(context) ?: return null
+        if (Thread.currentThread().isInterrupted || accountSlot(context) != slot ||
+            ReminderReceiver.currentOwner(context) != owner) return null
+        // A legacy 20-value print alone cannot authorize uploads or commands. Replace the two
+        // representations atomically after the whole enrollment passed consistency checks.
+        val saved = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PRINT + slot, "[$serialized]")
+            .putString(KEY_SPEAKER + slot, Base64.encodeToString(bytes.array(), Base64.NO_WRAP))
+            .putBoolean(KEY_LOCK + slot, true)
+            .putBoolean("always_listen_v43", false)
+            .commit()
+        if (!saved || accountSlot(context) != slot) return null
         context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE).edit()
             .remove("wake_template_v1_" + owner).apply()
         if (keepReference) saveReferenceWavBase64(context, slot, Base64.encodeToString(wavBytes, Base64.NO_WRAP))
-        // Enrollment opts in to owner matching. Starting the listener is a separate choice.
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_PRINT + slot, "[$serialized]")
-            .putBoolean(KEY_LOCK + slot, true)
-            .apply()
         return vec.takeIf { accountSlot(context) == slot }
     }
 
-    fun verifyIsOwner(context: Context, wavBytes: ByteArray): Pair<Boolean, Float> {
+    // This method is for the two isolated wake samples and an acknowledgement ONLY.
+    // It must never authorize a command, call, text entry, or cloud transcription.
+    fun verifyWakeOnly(context: Context, wavBytes: ByteArray): Boolean =
+        verify(context, wavBytes, acknowledgementOnly = true).first
+
+    fun verifyIsOwner(context: Context, wavBytes: ByteArray): Pair<Boolean, Float> =
+        verify(context, wavBytes, acknowledgementOnly = false)
+
+    private fun verify(context: Context, wavBytes: ByteArray, acknowledgementOnly: Boolean): Pair<Boolean, Float> {
         val slot = accountSlot(context) ?: return false to 0f
         if (!isOwnerLockEnabled(context)) return false to 0f
         val reference = getOwnerPrintJson(context)
         val stored = HandsFreePolicy.decodePrint(reference) ?: return false to 0f
+        val speaker = readSpeaker(context, slot) ?: return false to 0f
         val pcm = wavToPcm16(wavBytes) ?: return false to 0f
-        val probe = extractVoiceprint(pcm) ?: return false to 0f
-        val sim = HandsFreePolicy.similarity(stored, probe)
-        return (slot == accountSlot(context) && isOwnerLockEnabled(context) &&
-            reference == getOwnerPrintJson(context) && sim >= HandsFreePolicy.MIN_SIMILARITY) to sim
+        try {
+            val probe = extractVoiceprint(pcm) ?: return false to 0f
+            val sim = HandsFreePolicy.similarity(stored, probe)
+            if (sim < HandsFreePolicy.MIN_SIMILARITY) return false to sim
+            if (!acknowledgementOnly && !SpeakerGate.accepts(speaker, pcm) { SpeakerEncoder.encode(context, it) })
+                return false to sim
+            return (slot == accountSlot(context) && isOwnerLockEnabled(context) &&
+                reference == getOwnerPrintJson(context) && speaker.contentEquals(readSpeaker(context, slot))) to sim
+        } finally { pcm.fill(0) }
     }
 
     private fun loadStoredPrint(context: Context): FloatArray? {

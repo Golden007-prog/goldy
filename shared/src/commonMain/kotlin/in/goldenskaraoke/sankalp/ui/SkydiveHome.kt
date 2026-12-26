@@ -203,6 +203,7 @@ internal fun SkydiveHome(
                 }, color = p.muted, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(20.dp))
                 if (bridge.isAndroid) {
+                    ImportantIndicator(bridge) { onRoute("sheet:brief") }
                     SelectPill(when { handsFree -> "Pause hands-free"; ready -> "Resume hands-free"; else -> "Set up my voice" },
                         !handsFree && !ready, onClick = {
                             if (!ready) onRoute("voice:setup") else if (handsFree) {

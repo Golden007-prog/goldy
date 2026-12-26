@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal class PracticeConnection {
+internal class PracticeConnection(private val routineId: Int? = null) {
     companion object {
         // No polling. Avoid probing a missing integration again on every tab change.
         @Volatile private var unavailableUntil = 0L
@@ -53,6 +53,7 @@ internal class PracticeConnection {
             request = {
                 header(HttpHeaders.Authorization, "Bearer " + token)
                 header("X-Goldy-Consent", "verified-practice-v1")
+                routineId?.let { header("X-Goldy-Routine", it.toString()) }
             }
         ) {
             withTimeout(12_000) { check((incoming.receive() as? Frame.Text)?.readText() == "ready") }

@@ -34,12 +34,12 @@ class EverydayScenariosTest {
     @Test fun everyPresetResolvesToADistinctScheduledPayload() {
         val activities = EverydayScenarios.routines
         val byContent = activities.associateBy { Triple(it.route, it.title, it.instruction) }
-        assertEquals(210, byContent.size)
+        assertEquals(420, byContent.size)
         val count = EverydayScenarios.TOTAL_SCENARIOS
-        assertEquals(423_360, count)
+        assertEquals(846_720, count)
         // No identifiers, aliases, punctuation or labels are used to disambiguate equal activity bodies.
         val byBody = activities.associateBy { it.instruction }
-        assertEquals(210, byBody.size)
+        assertEquals(420, byBody.size)
         val seen = BooleanArray(count)
         var executed = 0
         for (index in 0 until count) {
@@ -65,13 +65,13 @@ class EverydayScenariosTest {
         }
         assertEquals(count, executed)
         assertTrue(seen.all { it })
-        println("Validated $executed unique one-time schedules using 210 authored activity bodies and a test scheduler.")
+        println("Validated $executed unique one-time schedules using 420 authored activity bodies and a test scheduler.")
     }
 
-    @Test fun thirtyActivitiesForEveryGoal() {
+    @Test fun sixtyActivitiesForEveryGoal() {
         assertEquals(7, EverydayScenarios.goals.size)
         assertEquals(routes, EverydayScenarios.routines.map { it.route }.distinct())
-        EverydayScenarios.routines.groupBy { it.goal }.values.forEach { assertEquals(30, it.size) }
+        EverydayScenarios.routines.groupBy { it.goal }.values.forEach { assertEquals(60, it.size) }
     }
 
     @Test fun everyRoutinePassesTheLocalVoiceGuards() {
@@ -89,9 +89,11 @@ class EverydayScenariosTest {
     @Test fun indexedEdges() {
         assertEquals("remind me to read one chapter on Monday at 00:00", EverydayScenarios.at(0).trigger)
         assertEquals("remind me to plan a follow up post on Sunday at 23:55",
+            EverydayScenarios.at(423_359).trigger)
+        assertEquals("remind me to review an inactive profile on Sunday at 23:55",
             EverydayScenarios.at(EverydayScenarios.TOTAL_SCENARIOS - 1).trigger)
         assertFailsWith<IllegalArgumentException> { EverydayScenarios.at(-1) }
-        assertFailsWith<IllegalArgumentException> { EverydayScenarios.at(423360) }
+        assertFailsWith<IllegalArgumentException> { EverydayScenarios.at(846720) }
     }
 
     @Test fun exactlyNowMeansNextWeek() {

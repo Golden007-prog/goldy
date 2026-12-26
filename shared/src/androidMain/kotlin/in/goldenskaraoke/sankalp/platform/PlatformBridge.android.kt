@@ -9,6 +9,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaPlayer
+import android.media.MediaDataSource
 import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.net.Uri
@@ -51,6 +52,7 @@ interface AndroidNativeHost {
     fun requestAllTouchlessPermissions()
     fun openNotificationListenerSettings()
     fun enrollOwnerVoice(wavBytes: ByteArray, keepReference: Boolean): Boolean
+    fun verifyWakeSample(wav: ByteArray): Boolean
     fun verifyCommandVoice(wav: ByteArray): Boolean
     fun isOwnerVoiceEnrolled(): Boolean
     fun isOwnerVoiceLockEnabled(): Boolean
@@ -133,7 +135,7 @@ object AndroidAudioCoordinator {
     private val speechHandler by lazy {
         Handler(HandlerThread("GoldySpeech").apply { start() }.looper)
     }
-    private class LocalReply(val id: String, val text: String)
+    private class LocalReply(val id: String, val text: String, var onComplete: (() -> Unit)?)
     @Volatile private var localReply: LocalReply? = null
     @Volatile private var localTts: TextToSpeech? = null
     private var replySequence = 0L
@@ -174,13 +176,15 @@ object AndroidAudioCoordinator {
     @Synchronized
     fun answerIsPlaying(): Boolean = mediaPlayer != null || localReply != null
 
+    fun speakQuickLocal(text: String) = speakLocal(text, null)
+
     @Synchronized
-    fun speakQuickLocal(text: String) {
+    private fun speakLocal(text: String, onComplete: (() -> Unit)?) {
         if (text.isBlank() || isManualRecording || mediaPlayer != null) return
         val ctx = resolveContext()?.applicationContext ?: return
         cancelLocalReply()
         val id = "goldy_" + ++replySequence
-        localReply = LocalReply(id, text)
+        localReply = LocalReply(id, text, onComplete)
         // Gate echo while the engine starts, including the gap before its onStart callback.
         isPlayingAudio = true
         if (!speechHandler.post { prepareSpeech(ctx, id) }) finishLocalReply(id)
@@ -264,7 +268,12 @@ object AndroidAudioCoordinator {
         override fun onStart(utteranceId: String?) { android.util.Log.d("GoldySpeech", "Playback started") }
         override fun onDone(utteranceId: String?) {
             android.util.Log.d("GoldySpeech", "Playback completed")
-            finishLocalReply(utteranceId)
+            val completed = synchronized(this@AndroidAudioCoordinator) {
+                val callback = localReply?.takeIf { it.id == utteranceId }?.onComplete
+                finishLocalReply(utteranceId)
+                callback
+            }
+            completed?.invoke()
         }
         override fun onStop(utteranceId: String?, interrupted: Boolean) = finishLocalReply(utteranceId)
         @Deprecated("Deprecated in Java")
@@ -348,6 +357,7 @@ object AndroidAudioCoordinator {
             synchronized(this) {
                 // Stop, account change or a new media reply may have arrived during voice discovery.
                 if (localReply !== reply) return
+                if (text != reply.text.trim()) reply.onComplete = null
                 if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) {
                     return finishLocalReply(id)
                 }
@@ -386,8 +396,30 @@ object AndroidAudioCoordinator {
 
     fun resolveContext(): Context? = AndroidBridgeHolder.host?.getContext() ?: appContext
 
+    fun playBase64Wav(base64Wav: String, onError: () -> Unit = {}) =
+        playWav(base64Wav, onError, null)
+
+    /** Only the current answer's natural completion can open the camera follow-up window. */
+    fun playCameraAnswer(audio: String?, text: String, onComplete: () -> Unit) {
+        if (audio.isNullOrBlank()) speakLocal(text, onComplete)
+        else playWav(audio, { speakLocal(text, onComplete) }, onComplete)
+    }
+
+    private class InMemoryAnswer(private val data: ByteArray) : MediaDataSource() {
+        override fun getSize() = data.size.toLong()
+        @Synchronized override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            if (size == 0) return 0
+            if (position < 0 || position >= data.size) return -1
+            val from = position.toInt()
+            val count = minOf(size, data.size - from)
+            data.copyInto(buffer, offset, from, from + count)
+            return count
+        }
+        @Synchronized override fun close() { data.fill(0) }
+    }
+
     @Synchronized
-    fun playBase64Wav(base64Wav: String, onError: () -> Unit = {}) {
+    private fun playWav(base64Wav: String, onError: () -> Unit, onComplete: (() -> Unit)?) {
         val ctx = resolveContext() ?: return onError()
         if (base64Wav.length < 100 || base64Wav == "null") return onError()
         fun playbackFailed(failed: MediaPlayer) {
@@ -406,8 +438,6 @@ object AndroidAudioCoordinator {
         runCatching {
             stopAudioInternal()
             val bytes = Base64.decode(base64Wav, Base64.DEFAULT)
-            val tmp = File(ctx.cacheDir, "goldy_voice.wav")
-            FileOutputStream(tmp).use { it.write(bytes) }
             val mp = MediaPlayer().apply {
                 mediaPlayer = this
                 setAudioAttributes(
@@ -416,7 +446,12 @@ object AndroidAudioCoordinator {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(tmp.absolutePath)
+                if (onComplete != null) setDataSource(InMemoryAnswer(bytes))
+                else {
+                    val tmp = File(ctx.cacheDir, "goldy_voice.wav")
+                    FileOutputStream(tmp).use { it.write(bytes) }
+                    setDataSource(tmp.absolutePath)
+                }
                 setOnPreparedListener { ready ->
                     synchronized(this@AndroidAudioCoordinator) {
                         if (mediaPlayer !== ready) return@setOnPreparedListener
@@ -424,14 +459,16 @@ object AndroidAudioCoordinator {
                     }
                 }
                 setOnCompletionListener {
-                    synchronized(this@AndroidAudioCoordinator) {
+                    val finished = synchronized(this@AndroidAudioCoordinator) {
                         if (mediaPlayer === it) {
                             mediaPlayer = null
                             isPlayingAudio = false
                             lastPlaybackEndedAtMs = System.currentTimeMillis()
-                        }
+                            true
+                        } else false
                     }
                     runCatching { it.release() }
+                    if (finished) onComplete?.invoke()
                 }
                 setOnErrorListener { failed, _, _ ->
                     playbackFailed(failed)
@@ -818,6 +855,8 @@ actual class PlatformBridge actual constructor() {
 
     actual fun enrollOwnerVoice(wavBytes: ByteArray, keepReference: Boolean): Boolean =
         AndroidBridgeHolder.host?.enrollOwnerVoice(wavBytes, keepReference) == true
+
+    actual fun verifyWakeSample(wav: ByteArray): Boolean = AndroidBridgeHolder.host?.verifyWakeSample(wav) == true
 
     actual fun verifyCommandVoice(wav: ByteArray): Boolean = AndroidBridgeHolder.host?.verifyCommandVoice(wav) == true
 

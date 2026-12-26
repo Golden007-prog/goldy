@@ -2,6 +2,8 @@ package `in`.goldenskaraoke.sankalp.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -11,6 +13,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,14 +22,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -33,14 +40,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import `in`.goldenskaraoke.sankalp.brain.WakeTemplate
+import `in`.goldenskaraoke.sankalp.brain.WakeTemplate.Setup
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun WakeSetup(bridge: PlatformBridge) {
@@ -49,43 +59,63 @@ internal fun WakeSetup(bridge: PlatformBridge) {
     key(bridge, owner) {
         val p = LocalGoldyPalette.current
         val preference = "wake_template_v1_" + owner
-        var saved by remember { mutableStateOf(WakeTemplate.parse(bridge.getLocalPref(preference)) != null) }
+        var saved by remember { mutableStateOf(bridge.getLocalPref(preference).isNotBlank()) }
         var open by remember { mutableStateOf(false) }
         SmokedGlassCard(cornerRadius = 20.dp) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Offline wake phrase", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (saved) "When listening, Goldy can recognise “Hey Goldy” on this phone. Your next request may need a connection."
-                    else "Get a quicker chime when you say “Hey Goldy” on its own. Setup stays on this phone.",
+                    if (saved) "Say “Hey Goldy” and wait for the chime. If it misses your voice, try recording again."
+                    else "Get a quicker chime when you say “Hey Goldy” on its own. Both samples stay on this phone.",
                     color = p.muted, fontSize = 16.sp, lineHeight = 22.sp
                 )
-                TextButton(
+                Button(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk),
+                    onClick = { if (bridge.getLocalPref("auth_user_id") == owner) open = true }
+                ) {
+                    Text(if (saved) "Record again" else "Set up wake phrase", fontSize = 16.sp)
+                }
+                if (saved) TextButton(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     onClick = {
                         if (bridge.getLocalPref("auth_user_id") == owner) {
-                            if (saved) {
-                                bridge.setLocalPref(preference, "")
-                                saved = false
-                            } else open = true
+                            bridge.setLocalPref(preference, "")
+                            saved = false
                         }
                     }
                 ) {
-                    Text(if (saved) "Remove offline phrase" else "Set up wake phrase", color = p.text,
-                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Remove offline phrase", color = p.text, fontSize = 16.sp)
                 }
             }
         }
         if (open) {
-            // A modal keeps the other voice controls inaccessible during each short capture.
+            // Keep the existing phrase until two fresh recordings pass all checks.
             Dialog(onDismissRequest = { open = false }) {
                 WakeSamples(bridge, owner, onClose = { open = false }) { template ->
-                    bridge.setLocalPref(preference, template.serialize())
-                    saved = true
+                    if (open && bridge.getLocalPref("auth_user_id") == owner && bridge.isOwnerVoiceLockEnabled()) {
+                        bridge.setLocalPref(preference, template.serialize())
+                        saved = true
+                    }
                     open = false
                 }
             }
         }
     }
+}
+
+private fun Setup.Retry.guidance() = when (this) {
+    Setup.Retry.INVALID -> "The recording was interrupted. Try again."
+    Setup.Retry.SILENT -> "I didn’t hear speech. Check that your microphone is clear."
+    Setup.Retry.QUIET -> "Your voice was quiet. Move a little closer and try again."
+    Setup.Retry.CLIPPED -> "That was too loud. Hold the phone a little farther away."
+    Setup.Retry.NOISY -> "There’s too much background sound. Try a quieter spot."
+    Setup.Retry.SHORT -> "I missed part of the phrase. Say both words after tapping Record."
+    Setup.Retry.LONG -> "I heard extra sound. Say just “Hey Goldy” once."
+    Setup.Retry.SPLIT -> "Try a shorter pause between “Hey” and “Goldy”."
+    Setup.Retry.UNCLEAR -> "I couldn’t hear the words clearly. Try your usual speaking voice."
+    Setup.Retry.OWNER -> "I couldn’t match your saved voice. Speak naturally or update your voice match in Setup."
+    Setup.Retry.PHRASE -> "That sounded different. Say “Hey Goldy” again at a similar pace."
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -94,35 +124,37 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, onClose: () -> Un
     val p = LocalGoldyPalette.current
     val window = LocalWindowInfo.current
     val scope = rememberCoroutineScope()
-    var first by remember { mutableStateOf<WakeTemplate?>(null) }
-    var recording by remember { mutableStateOf(false) }
-    var task by remember { mutableStateOf<Job?>(null) }
+    var first by remember { mutableStateOf<Setup.First?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var finish by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
     var note by remember { mutableStateOf("") }
+    var seconds by remember { mutableIntStateOf(5) }
+    var left by remember { mutableIntStateOf(0) }
 
     fun current() = window.isWindowFocused && bridge.getLocalPref("auth_user_id") == owner &&
         bridge.getLocalPref("auth_access_token").isNotBlank() && bridge.isOwnerVoiceLockEnabled() &&
         bridge.isOwnerVoiceEnrolled()
 
-    fun cancelSample() {
-        task?.cancel()
-        task = null
-        if (recording) {
-            recording = false
+    fun cancelSamples() {
+        job?.cancel()
+        job = null
+        first = null
+        if (finish != null) {
+            finish = null
             bridge.stopMicRecordingWav()?.fill(0)
         }
     }
 
-    DisposableEffect(bridge, owner) { onDispose { cancelSample() } }
+    DisposableEffect(bridge, owner) { onDispose { cancelSamples() } }
     LaunchedEffect(window.isWindowFocused) {
-        if (!window.isWindowFocused && task != null) {
-            cancelSample()
-            first = null
-            note = "Recording cancelled. Start again when you’re ready."
+        if (!window.isWindowFocused && (job != null || first != null)) {
+            cancelSamples()
+            note = "Setup paused. Start again when you’re ready."
         }
     }
 
     fun startSample() {
-        if (task != null || recording) return
+        if (job != null || finish != null) return
         if (!current()) {
             note = "Check your voice match and try again."
             return
@@ -136,45 +168,49 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, onClose: () -> Un
             note = "The microphone is busy. Try again in a moment."
             return
         }
-        recording = true
-        note = ""
         val previous = first
-        task = scope.launch {
+        val done = CompletableDeferred<Unit>()
+        finish = done
+        left = seconds
+        note = ""
+        job = scope.launch {
             try {
-                delay(2_800)
-                recording = false
+                while (left > 0 && withTimeoutOrNull(1000L) { done.await() } == null) left--
+                ensureActive()
+                finish = null
                 val wav = bridge.stopMicRecordingWav()
                 if (wav == null) {
-                    note = "I didn’t hear a clear phrase. Try again."
+                    note = Setup.Retry.SILENT.guidance()
                     return@launch
                 }
-                val verified = try {
+                val result = try {
                     if (!current()) return@launch
                     withContext(Dispatchers.Default) {
-                        if (!bridge.verifyCommandVoice(wav)) null
-                        else if (previous == null) WakeTemplate.enroll(wav)
-                        else previous.takeIf { it.matches(wav) }
+                        WakeTemplate.calibrate(wav, previous, bridge::verifyWakeSample)
                     }
                 } finally {
                     wav.fill(0)
                 }
                 ensureActive()
-                when {
-                    !current() -> onClose()
-                    verified == null -> {
-                        first = null
-                        note = "I couldn’t match that. Try both recordings again in a quiet spot."
-                    }
-                    previous == null -> first = verified
-                    else -> save(verified)
+                if (!current()) {
+                    onClose()
+                    return@launch
+                }
+                when (result) {
+                    is Setup.Retry -> note = result.guidance()
+                    is Setup.First -> first = result
+                    is Setup.Ready -> save(result.template)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                first = null
-                note = "I couldn’t save the phrase. Please try again."
+                note = "I couldn’t check that sample. Try recording it again."
             } finally {
-                task = null
+                if (finish === done) {
+                    finish = null
+                    bridge.stopMicRecordingWav()?.fill(0)
+                }
+                if (job === coroutineContext[Job]) job = null
             }
         }
     }
@@ -183,24 +219,49 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, onClose: () -> Un
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Say “Hey Goldy”", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            Text("Tap Record and say just those two words. Each recording stops automatically. Only the sound pattern is saved.",
+            Text("Say it once per recording. We’ll trim the silence and save only two sound patterns on this phone.",
                 color = p.muted, fontSize = 16.sp, lineHeight = 22.sp)
             Text(when {
-                recording -> "Listening… Say “Hey Goldy” now."
-                task != null -> "Checking your voice…"
+                finish != null -> "Listening… Tap Finish when you’re done."
+                job != null -> "Checking your voice…"
                 note.isNotEmpty() -> note
-                first != null -> "First match. Say it the same way once more."
-                else -> "First recording"
+                first != null -> "First recording matched. Say it once more at your usual pace."
+                else -> "Tap Record when you’re ready."
             }, color = p.text, fontSize = 16.sp, lineHeight = 22.sp,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            if (task == null) {
+            if (finish != null) {
+                Text("Stops in $left s", color = p.muted, fontSize = 16.sp)
+                Button(onClick = { finish?.complete(Unit) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)) {
+                    Text("Finish", fontSize = 16.sp)
+                }
+            } else if (job == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(value = seconds == 8, role = Role.Switch) { seconds = if (it) 8 else 5 },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Extra time\nUp to $seconds seconds", modifier = Modifier.weight(1f),
+                        color = p.text, fontSize = 16.sp, lineHeight = 22.sp)
+                    Switch(checked = seconds == 8, onCheckedChange = null, colors = SwitchDefaults.colors(
+                        checkedTrackColor = p.ink, checkedThumbColor = p.onInk,
+                        uncheckedTrackColor = p.surfaceSubtle, uncheckedThumbColor = p.muted,
+                        uncheckedBorderColor = p.muted
+                    ))
+                }
                 Button(onClick = ::startSample, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)) {
                     Text(if (first == null) "Record 1 of 2" else "Record 2 of 2", fontSize = 16.sp)
                 }
+                if (first != null && note.isNotBlank()) {
+                    TextButton(onClick = { first = null; note = "" }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("Start over", color = p.text, fontSize = 16.sp)
+                    }
+                }
             }
-            TextButton(onClick = { cancelSample(); onClose() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (recording) "Stop and cancel" else "Cancel", color = p.text, fontSize = 16.sp)
+            TextButton(onClick = { cancelSamples(); onClose() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (finish != null) "Stop and cancel" else "Cancel", color = p.text, fontSize = 16.sp)
             }
         }
     }

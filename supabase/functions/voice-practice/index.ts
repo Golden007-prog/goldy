@@ -1,3 +1,4 @@
+import { routines } from "../goal-practice/routines.ts";
 import { configuration, relay, signedSession } from "./relay.ts";
 
 const status = (code: number) =>
@@ -5,6 +6,11 @@ const status = (code: number) =>
 
 export async function handle(req: Request): Promise<Response> {
   if (req.method !== "GET" || new URL(req.url).search || req.headers.has("origin")) return status(400);
+  // Accept only a built-in routine number. Never inject an editable note or contact into an agent.
+  const requested = req.headers.get("X-Goldy-Routine");
+  if (requested !== null && (!/^(?:0|[1-9][0-9]{0,2})$/.test(requested) || Number(requested) >= routines.length)) return status(400);
+  const routine = requested === null ? null : routines[Number(requested)];
+  const activity = routine ? routine[1] + ". " + routine[2] : "a short everyday conversation";
   const bearer = req.headers.get("Authorization");
   if (!bearer || !/^Bearer [^\s,]+$/i.test(bearer)) return status(401);
   const upgrade = req.headers.get("Upgrade")?.toLowerCase();
@@ -41,7 +47,7 @@ export async function handle(req: Request): Promise<Response> {
       const ticket = await signedSession(agent, signal);
       signal.throwIfAborted();
       return new WebSocket(ticket);
-    });
+    }, activity);
     return response;
   } catch {
     return status(503);

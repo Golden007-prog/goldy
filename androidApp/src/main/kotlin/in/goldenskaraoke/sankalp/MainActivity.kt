@@ -345,6 +345,9 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         return vec != null
     }
 
+    override fun verifyWakeSample(wav: ByteArray): Boolean =
+        VoiceIdentityVerifier.verifyWakeOnly(applicationContext, wav)
+
     override fun verifyCommandVoice(wav: ByteArray): Boolean =
         VoiceIdentityVerifier.verifyIsOwner(applicationContext, wav).first
 

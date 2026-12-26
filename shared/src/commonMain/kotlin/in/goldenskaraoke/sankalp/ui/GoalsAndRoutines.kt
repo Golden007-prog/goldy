@@ -24,7 +24,7 @@ import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.datetime.*
 
 @Composable
-internal fun GoalsScreen(profile: UserOnboardingProfile, onRoute: (String) -> Unit, schedule: (String) -> Unit) {
+internal fun GoalsScreen(profile: UserOnboardingProfile, bridge: PlatformBridge, onRoute: (String) -> Unit, schedule: (String) -> Unit) {
     val p = LocalGoldyPalette.current
     val life = rememberLifeState()
     val icons = remember { listOf(Icons.Rounded.MenuBook, Icons.Rounded.FitnessCenter, Icons.Rounded.Savings,
@@ -45,6 +45,7 @@ internal fun GoalsScreen(profile: UserOnboardingProfile, onRoute: (String) -> Un
             Spacer(Modifier.width(8.dp))
             SelectPill("Routines", false, { schedule("") })
         }
+        GoalEntry(bridge, onRoute)
         EverydayScenarios.goals.forEachIndexed { i, goal ->
             val route = EverydayScenarios.routines.first { it.goal == goal }.route
             Row(Modifier.fillMaxWidth().heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {

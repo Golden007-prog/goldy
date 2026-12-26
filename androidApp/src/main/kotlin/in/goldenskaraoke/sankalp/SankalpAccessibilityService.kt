@@ -98,6 +98,7 @@ class SankalpAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString() ?: return
+            SnapchatSupport.onWindowChanged(pkg, event.windowId)
             UniversalCameraHudController.onForegroundPackageChanged(pkg)
             if (ZeroTouchReadingDaemon.isReaderPackage(pkg)) {
                 SkydiveOverlayService.instance?.notifyReaderDetected(pkg)
@@ -109,6 +110,7 @@ class SankalpAccessibilityService : AccessibilityService() {
 
     fun dumpActiveScreenSummary(): String {
         val root = rootInActiveWindow ?: return ""
+        if (root.packageName?.toString() == "com.snapchat.android") return ""
         val dm = resources.displayMetrics
         val screenW = dm.widthPixels.coerceAtLeast(1)
         val screenH = dm.heightPixels.coerceAtLeast(1)
@@ -141,6 +143,7 @@ class SankalpAccessibilityService : AccessibilityService() {
 
     fun readVisibleScreenText(maxChars: Int = 420): String {
         val root = rootInActiveWindow ?: return ""
+        if (root.packageName?.toString() == "com.snapchat.android") return ""
         val parts = mutableListOf<String>()
         var total = 0
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {

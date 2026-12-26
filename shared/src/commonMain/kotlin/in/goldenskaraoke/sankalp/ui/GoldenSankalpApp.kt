@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
+import `in`.goldenskaraoke.sankalp.brain.GoalStarter
 import `in`.goldenskaraoke.sankalp.platform.AuthSessions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -206,6 +207,9 @@ private fun GoldySession(
     var voiceSection by remember { mutableStateOf("listen") }
     var routineGoal by remember { mutableStateOf("") }
     var openSheet by remember { mutableStateOf("") }
+    var goalSeed by remember { mutableStateOf("") }
+    var draftOwner by remember { mutableStateOf<String?>(null) }
+    var draftRevision by remember { mutableStateOf(0) }
 
     fun persistProfile(profile: UserOnboardingProfile) {
         userProfile = profile
@@ -225,7 +229,16 @@ private fun GoldySession(
                 voiceSection = target.substringAfter(':', "listen")
                 activeTab = "voice"
             }
-            target == "sheet:coach" || target.startsWith("coach:") -> openSheet = target
+            target == "sheet:goal_setup" || target == "sheet:week" -> {
+                goalSeed = GoalStarter.take(bridge.getLocalPref("auth_user_id"))
+                draftRevision++
+                activeTab = "goals"
+                openSheet = target
+            }
+            target in setOf("sheet:apps", "sheet:brief", "sheet:brief_say", "sheet:streaks") ||
+                target.startsWith("companion:") -> openSheet = target
+            target == "sheet:coach" || target.startsWith("coach:") ||
+                target.startsWith("practice:") -> openSheet = target
             target == "sheet:routines" -> {
                 routineGoal = ""
                 openSheet = target
@@ -281,7 +294,10 @@ private fun GoldySession(
             Conversation.clear()
             playingAudio = false
             isRecordingMic = false
-            if (openSheet == "sheet:coach" || openSheet.startsWith("coach:")) openSheet = ""
+            GoalStarter.discard()
+            goalSeed = ""
+            if (openSheet in setOf("sheet:brief", "sheet:brief_say", "sheet:apps", "sheet:streaks") || openSheet.startsWith("companion:")) openSheet = ""
+            if (openSheet in setOf("sheet:coach", "sheet:goal_setup", "sheet:week") || openSheet.startsWith("coach:") || openSheet.startsWith("practice:")) openSheet = ""
             statusNote = "Listening paused."
         }
     }
@@ -448,10 +464,22 @@ private fun GoldySession(
                 val loginRepo = if (switchingAccount) remember { ConsumerRepository() } else consumerRepo
                 GoogleSignInScreen(
                     repo = loginRepo,
-                    onCancelSwitch = if (switchingAccount) ({ switchingAccount = false }) else null,
+                    onCancelSwitch = if (switchingAccount) ({ draftOwner = null; switchingAccount = false }) else null,
                     onRequestNativeGoogleSignIn = onRequestNativeGoogleSignIn,
                     onToggleTheme = { isLightMode = !isLightMode },
-                    onSignedIn = { auth, cloudProfile ->
+                    onSignedIn = signed@{ auth, cloudProfile ->
+                        val resume = switchingAccount && !draftOwner.isNullOrBlank() && auth.userId == draftOwner &&
+                            auth.userId == bridge.getLocalPref("auth_user_id")
+                        draftOwner = null
+                        if (resume) {
+                            AuthSessions.install(bridge, auth)
+                            consumerRepo.accessToken = auth.access_token
+                            consumerRepo.currentUserId = auth.userId
+                            legacyRepo.userAccessToken = auth.access_token
+                            legacyRepo.signedInEmail = auth.email
+                            switchingAccount = false
+                            return@signed
+                        }
                         if (switchingAccount) {
                             clearPendingReply()
                             bridge.stopAllVoiceNow()
@@ -462,6 +490,9 @@ private fun GoldySession(
                         }
                         Conversation.clear()
                         lastAssistantReply = null
+                        GoalStarter.discard()
+                        goalSeed = ""
+                        openSheet = ""
                         AuthSessions.install(bridge, auth)
                         consumerRepo.accessToken = auth.access_token
                         consumerRepo.currentUserId = auth.userId
@@ -541,7 +572,7 @@ private fun GoldySession(
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             ) {
                                 when (activeTab) {
-                                    "goals" -> GoalsScreen(userProfile, ::routeFromTarget) { goal ->
+                                    "goals" -> GoalsScreen(userProfile, bridge, ::routeFromTarget) { goal ->
                                         routineGoal = goal
                                         openSheet = "sheet:routines"
                                     }
@@ -665,6 +696,46 @@ private fun GoldySession(
                             }
                         }
 
+                        if (openSheet == "sheet:goal_setup" || openSheet == "sheet:week") {
+                            androidx.compose.runtime.key(draftRevision, userProfile.userId) {
+                                WeeklyGoalSheet(bridge, consumerRepo, selectedLangOption.sttCode, userProfile,
+                                    openSheet == "sheet:goal_setup", goalSeed, signIn = { draft ->
+                                        clearPendingReply()
+                                        bridge.stopAudio()
+                                        draftOwner = bridge.getLocalPref("auth_user_id")
+                                        goalSeed = draft
+                                        switchingAccount = true
+                                    }, onTargets = { updated ->
+                                        if (updated.userId == bridge.getLocalPref("auth_user_id")) {
+                                            userProfile = updated
+                                            bridge.setLocalPref("user_profile_json", json.encodeToString(updated))
+                                        }
+                                    }, close = { openSheet = ""; goalSeed = "" }, navigate = ::routeFromTarget)
+                            }
+                        }
+                        if (openSheet.startsWith("companion:")) {
+                            val id = openSheet.substringAfter(':').substringBefore(':').toIntOrNull()
+                            val selected = id?.let { `in`.goldenskaraoke.sankalp.brain.EverydayScenarios.routines.getOrNull(it) }
+                            if (selected != null) androidx.compose.runtime.key(userProfile.userId, openSheet) {
+                                GoalCompanionSheet(selected, openSheet.endsWith(":talk"), selectedLangOption.sttCode,
+                                    bridge, consumerRepo) { openSheet = "" }
+                            }
+                        }
+                        if (openSheet == "sheet:apps") AppShortcutsSheet(bridge, { openSheet = "" })
+                        if (openSheet == "sheet:streaks") StreakSheet(bridge) { openSheet = "" }
+                        if (openSheet == "sheet:brief" || openSheet == "sheet:brief_say") {
+                            androidx.compose.runtime.key(userProfile.userId, openSheet) {
+                                ImportantSheet(bridge, openSheet == "sheet:brief_say") { openSheet = "" }
+                            }
+                        }
+                        if (openSheet.startsWith("practice:")) {
+                            `in`.goldenskaraoke.sankalp.brain.PracticeRequests.fromRoute(openSheet)?.let { selection ->
+                                androidx.compose.runtime.key(openSheet, userProfile.userId) {
+                                    PracticeSheet(selection.routine, selectedLangOption.sttCode, bridge, consumerRepo,
+                                        selection.tool) { openSheet = "" }
+                                }
+                            }
+                        }
                         if (openSheet == "sheet:coach" || openSheet.startsWith("coach:")) {
                             androidx.compose.runtime.key(openSheet, userProfile.userId) {
                                 CoachSheet(openSheet.substringAfter(':').toIntOrNull(), bridge, consumerRepo,
@@ -829,6 +900,9 @@ private fun GoldySession(
                                                 `in`.goldenskaraoke.sankalp.brain.VoiceLevel.capsule.value = null
                                                 Conversation.clear()
                                                 lastAssistantReply = null
+                                                GoalStarter.discard()
+                                                goalSeed = ""
+                                                openSheet = ""
                                                 AuthSessions.clear(bridge)
                                                 bridge.setLocalPref("user_profile_json", "")
                                                 consumerRepo.accessToken = null

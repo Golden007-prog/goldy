@@ -9,7 +9,7 @@ import kotlinx.datetime.toLocalDateTime
 /** A reminder is bound to the signed-in owner both at creation and delivery. */
 object ReminderPolicy {
     val goalRoutes = setOf("life:books", "life:gym", "life:money", "life:skills", "life:focus", "family", "post")
-    fun destination(route: String?): String? = route?.takeIf { it in goalRoutes }
+    fun destination(route: String?): String? = route?.takeIf { it in goalRoutes || it == "sheet:streaks" }
 
     fun triggerAt(elapsedMillis: Long, delayMinutes: Int): Long? {
         if (elapsedMillis < 0 || delayMinutes <= 0) return null

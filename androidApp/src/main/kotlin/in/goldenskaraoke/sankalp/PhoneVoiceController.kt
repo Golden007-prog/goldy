@@ -5,6 +5,7 @@ import `in`.goldenskaraoke.sankalp.brain.DialTargets
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands.Step
 import `in`.goldenskaraoke.sankalp.brain.ReminderPolicy
+import `in`.goldenskaraoke.sankalp.brain.SnapRequest
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
@@ -95,6 +96,9 @@ object PhoneVoiceController {
     }
 
     fun executeLocalOrRoute(context: Context, rawTranscript: String): CommandOutcome {
+        `in`.goldenskaraoke.sankalp.brain.GoalStarter.route(rawTranscript, ReminderReceiver.currentOwner(context))?.let {
+            return CommandOutcome.HandledLocally(it)
+        }
         `in`.goldenskaraoke.sankalp.brain.ClockQuestions.answer(rawTranscript)?.let {
             return CommandOutcome.HandledLocally(it)
         }
@@ -104,6 +108,10 @@ object PhoneVoiceController {
             val listening = SkydiveOverlayService.instance?.armWakeFollowUp() == true
             return CommandOutcome.HandledLocally(if (listening) "I’m listening. What do you need?" else "Tap the mic and say your request, or start hands-free listening.")
         }
+        // Whole Snapchat phrases can include "and" but must never schedule a later tap after launch.
+        val snap = SnapRequest.parse(rawTranscript)
+        if (snap != null && snap != SnapRequest.Manual)
+            return CommandOutcome.HandledLocally(SnapchatSupport.handle(context, snap))
         val result = LocalCommands.handleChecked(spoken, unavailable = { macroUnavailable(context, it) }) { step ->
             when (step) {
                 is BasicVoiceIntent.SetAlarmOrTimer -> requestTimer(context, step, skipUi = true)
@@ -121,7 +129,8 @@ object PhoneVoiceController {
         }
         if (result == "__STOP__") return CommandOutcome.EmergencyStop
         if (result != null) return CommandOutcome.HandledLocally(result)
-        if (UniversalCameraHudController.isSceneFollowUp(spoken)) return CommandOutcome.NeedsCameraVision(spoken)
+        if (snap == SnapRequest.Manual) return CommandOutcome.HandledLocally(SnapchatSupport.MANUAL)
+        UniversalCameraHudController.followUpQuestion(spoken)?.let { return CommandOutcome.NeedsCameraVision(it) }
         val intent = BasicActions90kEngine.parseBasicIntent(spoken)
             ?: return CommandOutcome.NeedsAssistant(rawTranscript)
         return executeIntent(context, rawTranscript, intent)
@@ -156,6 +165,16 @@ object PhoneVoiceController {
 
         val a11y = SankalpAccessibilityService.instance
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        // Do not let a generic tap, keyboard submit or screenshot bypass the verified camera path.
+        val privateAction = when (intent) {
+            is BasicVoiceIntent.ClickOnScreen -> !intent.paymentBlocked
+            is BasicVoiceIntent.TypeText -> intent.submitAfter
+            is BasicVoiceIntent.EditFieldAction -> intent.op == "enter"
+            is BasicVoiceIntent.SystemGlobal -> intent.action == "screenshot"
+            is BasicVoiceIntent.ScreenReadOrExplain -> true
+            else -> false
+        }
+        if (privateAction && SnapchatSupport.foreground()) return CommandOutcome.HandledLocally(SnapchatSupport.MANUAL)
 
         return when (intent) {
             is BasicVoiceIntent.EmergencyStop -> CommandOutcome.EmergencyStop
@@ -268,6 +287,9 @@ object PhoneVoiceController {
                 "native_camera" -> CommandOutcome.HandledLocally(
                     if (SystemCamera.open(context)) "Opening camera." else "Couldn’t open the camera on this phone."
                 )
+                "live_view" -> CommandOutcome.HandledLocally(
+                    if (SystemCamera.openLiveView(context)) "Opening Live view." else "Couldn’t open Live view."
+                )
                 "goldy_vision" -> CommandOutcome.NeedsCameraVision(intent.question)
                 "selfie" -> CommandOutcome.HandledLocally(
                     if (SystemCamera.open(context, front = true)) "Opening camera." else "Couldn’t open the camera."
@@ -278,13 +300,14 @@ object PhoneVoiceController {
                     if (lens != null && runCatching { context.startActivity(lens) }.isSuccess) {
                         CommandOutcome.HandledLocally("Opened Google Lens QR scanner.")
                     } else {
-                        CommandOutcome.NeedsCameraVision("Scan this QR code or product label.")
+                        CommandOutcome.HandledLocally(if (SystemCamera.open(context))
+                            "Use your phone’s camera to scan the QR code." else "Couldn’t open a QR scanner.")
                     }
                 }
                 "video_camera" -> CommandOutcome.HandledLocally(
                     if (SystemCamera.open(context, video = true)) "Opening video mode." else "Couldn’t open video mode."
                 )
-                else -> CommandOutcome.NeedsCameraVision(rawTranscript)
+                else -> CommandOutcome.HandledLocally("This camera action isn’t available.")
             }
 
             is BasicVoiceIntent.OpenSettingsPanel -> {

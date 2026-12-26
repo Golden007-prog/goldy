@@ -164,7 +164,60 @@ object BasicActions90kEngine {
             """(?:what (?:do|can) you see|what am i looking at|(?:can you )?see this|describe (?:the |this )?scene)(?: here| in front of me| around me| through (?:the |my )?camera)?|""" +
             """what is (?:happening )?in front of me|क्या दिख रहा है|क्या देख रहे हो|क्या है ये|क्या हो रहा है सामने|কি দেখছো|কী দেখতে পাচ্ছ|kya dikh raha hai|kya dekh rahe ho|ye kya hai)"""
     )
-    private fun cameraRequest(q: String) = directedVision.containsMatchIn(q) || visualQuestion.matches(q)
+    private val signRequest = Regex(
+        """(?:(?:read|translate|explain|describe) (?:this|the|that) (?:road |street |shop |bus )?(?:sign|signboard|label|notice|menu|poster|board)(?: aloud| out loud| with (?:my |the )?camera)?|""" +
+            """what (?:does (?:this|that|the) (?:sign|label|board|notice|menu|poster|signboard) say|is written on (?:this|that|the) (?:sign|label|board|notice|menu|poster|signboard)))"""
+    )
+    private val regionalView = setOf(
+        "what can you see now", "what do you see now", "what's in front of me", "what's this object",
+        "what am i seeing", "what is in the camera", "what is in my hand", "describe what you see",
+        "kya nazar aa raha hai", "yeh kya hai", "samne kya hai", "mere samne kya hai",
+        "ये क्या है", "यह क्या है", "सामने क्या है", "क्या नजर आ रहा है", "क्या नज़र आ रहा है",
+        "কী দেখছো", "কী দেখছ", "কি দেখছ", "কি দেখতে পাচ্ছ", "কী দেখতে পাচ্ছো", "এটা কী", "সামনে কী আছে",
+        "என்ன தெரிகிறது", "இது என்ன", "என்ன பார்க்கிறாய்", "ఏమి కనిపిస్తోంది", "ఏం కనిపిస్తోంది", "ఇది ఏమిటి",
+        "काय दिसत आहे", "समोर काय दिसतंय", "શું દેખાય છે", "ಏನು ಕಾಣುತ್ತಿದೆ", "എന്താണ് കാണുന്നത്",
+        "ਕੀ ਦਿਖ ਰਿਹਾ ਹੈ", "କଣ ଦେଖାଯାଉଛି", "کیا نظر آ رہا ہے"
+    )
+    private val regionalSign = setOf(
+        "ye sign padho", "ye board padho", "yeh board padh do", "is board par kya likha hai",
+        "ye label padh do", "ये बोर्ड पढ़ो", "यह बोर्ड पढ़ो", "इस बोर्ड पर क्या लिखा है", "ये लेबल पढ़ो",
+        "এই বোর্ডটা পড়ো", "এই সাইনবোর্ডটা পড়ো", "এই বোর্ডে কী লেখা আছে", "এই লেবেলটা পড়ো",
+        "இந்த பலகையைப் படி", "இந்தப் பலகையில் என்ன எழுதியிருக்கிறது", "ఈ బోర్డు చదువు", "हा फलक वाच",
+        "આ બોર્ડ વાંચો", "ಈ ಫಲಕ ಓದಿ", "ഈ ബോർഡ് വായിക്കൂ", "ਇਹ ਬੋਰਡ ਪੜ੍ਹੋ", "ଏହି ବୋର୍ଡ ପଢ଼", "یہ بورڈ پڑھو"
+    )
+    private val pageReader = setOf(
+        "read a book page", "read this book page", "scan a book page", "read my book page",
+        "kitab ka panna padho", "किताब का पन्ना पढ़ो", "বইয়ের পাতা পড়ো", "புத்தகப் பக்கத்தைப் படி",
+        "పుస్తకం పేజీ చదువు", "पुस्तकाचे पान वाच", "પુસ્તકનું પાનું વાંચો", "ಪುಸ್ತಕದ ಪುಟ ಓದಿ",
+        "പുസ്തകത്തിലെ പേജ് വായിക്കൂ", "ਕਿਤਾਬ ਦਾ ਪੰਨਾ ਪੜ੍ਹੋ", "ବହିର ପୃଷ୍ଠା ପଢ଼"
+    )
+    private val liveView = setOf(
+        "open live view", "open goldy live view", "use goldy live view", "switch to live view",
+        "live view kholo", "लाइव व्यू खोलो", "লাইভ ভিউ খোলো", "லைவ் வியூ திற", "లైవ్ వ్యూ తెరువు"
+    )
+    private val anotherView = setOf(
+        "what is happening", "what is going on", "what's going on", "and now", "what about now",
+        "how about now", "and this one", "what about this one", "what about this", "what can you see now",
+        "ab kya dikh raha hai", "ab kya hai", "ab batao", "अब क्या दिख रहा है", "अब क्या है", "अब बताओ",
+        "এখন কী দেখছো", "এখন কি দেখছো", "এখন কী দেখছ", "এখন কী দেখতে পাচ্ছ", "இப்போது என்ன தெரிகிறது",
+        "ఇప్పుడు ఏం కనిపిస్తోంది", "आता काय दिसतंय", "હવે શું દેખાય છે", "ಈಗ ಏನು ಕಾಣುತ್ತಿದೆ",
+        "ഇപ്പോൾ എന്താണ് കാണുന്നത്", "ਹੁਣ ਕੀ ਦਿਖ ਰਿਹਾ ਹੈ", "ଏବେ କଣ ଦେଖାଯାଉଛି", "اب کیا نظر آ رہا ہے"
+    )
+    private fun cameraRequest(q: String) = directedVision.containsMatchIn(q) || visualQuestion.matches(q) ||
+        signRequest.matches(q) || q in regionalView || q in regionalSign || q in pageReader
+
+    /** Short deictic follow-ups are meaningful only with an active view. Never forward a wake phrase. */
+    fun cameraFollowUp(raw: String): String? {
+        if (raw.length !in 2..160) return null
+        val q = WakeWordMatcher.extractAfterWake(raw).second.removePrefix("please ").removeSuffix(" please")
+        return when {
+            q in anotherView -> "What do you see now?"
+            q in regionalSign -> "Read the visible sign or label."
+            q == "read this page" -> "Read this book page."
+            signRequest.matches(q) || q in regionalView || visualQuestion.matches(q) -> q
+            else -> null
+        }
+    }
 
     private fun torchPattern(mode: String): Regex {
         val light = """(?:my |the )?(?:flashlight|flash light|torch|flash|light)"""
@@ -648,6 +701,7 @@ object BasicActions90kEngine {
         // Ordinary photos stay in the device camera. Product questions use the explicit analysis flow below.
         when {
             photoCamera.matches(q) -> return BasicVoiceIntent.HardwareCameraTorch("native_camera")
+            q in liveView -> return BasicVoiceIntent.HardwareCameraTorch("live_view")
             selfieCamera.matches(q) -> return BasicVoiceIntent.HardwareCameraTorch("selfie")
             videoCamera.matches(q) -> return BasicVoiceIntent.HardwareCameraTorch("video_camera")
         }
@@ -715,7 +769,11 @@ object BasicActions90kEngine {
         if (torchOn.matches(q)) return BasicVoiceIntent.HardwareCameraTorch("torch_on")
         if (torchOff.matches(q)) return BasicVoiceIntent.HardwareCameraTorch("torch_off")
         if (qrRequest.matches(q)) return BasicVoiceIntent.HardwareCameraTorch("qr_scanner")
-        if (cameraRequest(q)) return BasicVoiceIntent.HardwareCameraTorch("goldy_vision", rawOriginalPayload)
+        if (cameraRequest(q)) return BasicVoiceIntent.HardwareCameraTorch("goldy_vision", when (q) {
+            in pageReader -> "Read this book page."
+            in regionalSign -> "Read the visible sign or label."
+            else -> rawOriginalPayload
+        })
 
         // 4. Voice Typing / Dictation ("type for me", "type for me hello", "write for me ...", "likho ...")
         parseTypingIntent(q, rawOriginalPayload)?.let { return it }

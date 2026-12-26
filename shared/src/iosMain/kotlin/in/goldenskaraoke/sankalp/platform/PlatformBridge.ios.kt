@@ -326,6 +326,7 @@ actual class PlatformBridge actual constructor() {
         return false
     }
 
+    actual fun verifyWakeSample(wav: ByteArray): Boolean = false
     actual fun verifyCommandVoice(wav: ByteArray): Boolean = false
 
     actual fun isOwnerVoiceEnrolled(): Boolean = stdPrefs.boolForKey("goldy_owner_voice_enrolled")
@@ -367,6 +368,7 @@ actual class PlatformBridge actual constructor() {
     }
 
     actual fun executeLocalVoiceCommand(transcript: String, locale: String): String? {
+        `in`.goldenskaraoke.sankalp.brain.GoalStarter.route(transcript, getLocalPref("auth_user_id", ""))?.let { return it }
         `in`.goldenskaraoke.sankalp.brain.ClockQuestions.answer(transcript)?.let { return it }
         val spoken = `in`.goldenskaraoke.sankalp.brain.EverydaySpeech.canonical(transcript)
         val result = LocalCommands.handleChecked(spoken, unavailable = { intent ->

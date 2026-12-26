@@ -83,6 +83,7 @@ expect class PlatformBridge() {
     fun requestAllTouchlessPermissions()
     fun openNotificationListenerSettings()
     fun enrollOwnerVoice(wavBytes: ByteArray, keepReference: Boolean): Boolean
+    fun verifyWakeSample(wav: ByteArray): Boolean
     fun verifyCommandVoice(wav: ByteArray): Boolean
     fun isOwnerVoiceEnrolled(): Boolean
     fun isOwnerVoiceLockEnabled(): Boolean

@@ -122,7 +122,7 @@ fun TouchlessVoiceHubScreen(
                 clonedVoiceId.startsWith("svc-") -> "Voice saved. Try the preview below."
                 clonedVoiceId == "adhoc_ref_audio" || bridge.getOwnerReferenceWavBase64().length > 200 ->
                     "Reference voice ready — tap Hear My Cloned Voice."
-                else -> "Pick your language and read the 12-second script clearly."
+                else -> "Choose a language and read the passage in your usual voice."
             }
         )
     }
@@ -170,25 +170,38 @@ fun TouchlessVoiceHubScreen(
     fun finishVoiceCloneSample() {
         isRecordingClone = false
         val wav = bridge.stopMicRecordingWav()
-        if (wav != null && wav.size >= 256000) {
-            val enrolled = bridge.enrollOwnerVoice(wav, cloneConsent)
-            ownerEnrolled = bridge.isOwnerVoiceEnrolled()
-            ownerLock = bridge.isOwnerVoiceLockEnabled()
-            if (!enrolled || !ownerEnrolled || !ownerLock) {
-                wav.fill(0)
-                cloneStatus = "Try again in a quiet place. Read aloud for 12 seconds."
-                return
-            }
-            if (!cloneConsent) {
-                wav.fill(0)
-                cloneStatus = "Your voice is saved on this phone. You can now turn on hands-free listening."
-                onFeedback("Voice match ready")
-                return
-            }
-            cloneStatus = "Creating your speaking voice…"
-            cloneBusy = true
-            val previewLine = customCloneText.ifBlank { LanguageAndVoiceCatalog.clonePreviewSentence(cloneLangCode) }
-            scope.launch {
+        if (wav == null || wav.size < 256044) {
+            wav?.fill(0)
+            cloneStatus = "Record at least eight seconds of clear speech."
+            return
+        }
+        val consent = cloneConsent
+        val account = bridge.getLocalPref("auth_user_id")
+        cloneStatus = "Checking your voice on this phone…"
+        cloneBusy = true
+        scope.launch {
+            try {
+                val enrolled = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.Default) {
+                    account.isNotBlank() && bridge.getLocalPref("auth_user_id") == account &&
+                        bridge.enrollOwnerVoice(wav, consent)
+                }
+                ensureActive()
+                if (bridge.getLocalPref("auth_user_id") != account) return@launch
+                ownerEnrolled = bridge.isOwnerVoiceEnrolled()
+                ownerLock = bridge.isOwnerVoiceLockEnabled()
+                if (!enrolled || !ownerEnrolled || !ownerLock) {
+                    cloneStatus = "I need one clear voice. Try reading steadily for 12 seconds away from other voices."
+                    return@launch
+                }
+                bridge.setTouchlessAlwaysListening(false, selectedLangOption.sttCode)
+                alwaysListen = false
+                if (!consent) {
+                    cloneStatus = "Voice match saved on this phone. Choose Hands-free to start listening."
+                    onFeedback("Voice match ready")
+                    return@launch
+                }
+                cloneStatus = "Creating your speaking voice…"
+                val previewLine = customCloneText.ifBlank { LanguageAndVoiceCatalog.clonePreviewSentence(cloneLangCode) }
                 val res = repo.createSarvamVoiceClone(
                     wavBytes = wav,
                     voiceName = "Goldy ${profile.fullName.ifBlank { "Owner" }}",
@@ -216,11 +229,11 @@ fun TouchlessVoiceHubScreen(
                     onFeedback(cloneStatus)
                 }
                 res.previewAudioBase64?.let { bridge.playBase64Wav(it) }
+            } finally {
+                wav.fill(0)
                 cloneBusy = false
             }
-        } else {
-            cloneStatus = "Record at least eight seconds of clear speech."
-        }
+        }.invokeOnCompletion { wav.fill(0) }
     }
 
     androidx.compose.runtime.DisposableEffect(bridge) {
@@ -289,7 +302,7 @@ fun TouchlessVoiceHubScreen(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Voice", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = p.text, letterSpacing = (-0.3).sp)
-                Text(if (ownerEnrolled && ownerLock) "Your voice only" else "Set up voice matching to begin", fontSize = 12.sp, color = p.muted)
+                Text(if (ownerEnrolled && ownerLock) "Voice matching on" else "Set up voice matching to begin", fontSize = 12.sp, color = p.muted)
             }
             Surface(
                 onClick = {
@@ -324,12 +337,13 @@ fun TouchlessVoiceHubScreen(
         Row(Modifier.fillMaxWidth().horizontalScroll(sectionScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             sections.forEach { (key, label) ->
                 SelectPill(label, section == key, onClick = {
-                    if (!isRecordingClone) onSection(key) else onFeedback("Finish recording first.")
+                    if (!isRecordingClone && !cloneBusy) onSection(key) else onFeedback("Finish recording first.")
                 })
             }
         }
         if (section == "tools") {
             androidx.compose.runtime.key(stopGeneration) {
+                if (bridge.isAndroid) PhoneToolsRow { onApplyNav(it, "") }
                 EverydayVoiceTools(bridge, selectedLangOption.sttCode, onFeedback)
                 VoicePracticeCard(bridge)
             }
@@ -548,13 +562,13 @@ fun TouchlessVoiceHubScreen(
                 border = BorderStroke(1.dp, p.border)
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Read aloud for 10–12 seconds", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.muted)
+                    Text("Read aloud for 12 seconds in a quiet spot", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.muted)
                     Text(LanguageAndVoiceCatalog.cloneSampleScript(cloneLangCode), fontSize = 17.sp, lineHeight = 25.sp, color = p.text)
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text("Voice matching runs on your phone and can make mistakes. With listening on, matching speech goes for transcription unless the phone recognises your saved wake phrase locally.", fontSize = 13.sp, lineHeight = 18.sp, color = p.muted)
-            if (!isRecordingClone) ToggleRow("Also clone my voice", "Send this recording to create a speaking voice for replies.", cloneConsent) { cloneConsent = it }
+            Text("Record once for the new voice check, even if you used an older version. Goldy checks for a change of speaker. Matching can make mistakes. When listening is on, matched speech goes online for transcription unless the wake phrase is recognised here.", fontSize = 13.sp, lineHeight = 18.sp, color = p.muted)
+            if (!isRecordingClone && !cloneBusy) ToggleRow("Also clone my voice", "Send this recording to create a speaking voice for replies.", cloneConsent) { cloneConsent = it }
             if (ownerEnrolled && !ownerLock) {
                 SelectPill("Use my saved voice match", true, {
                     bridge.setOwnerVoiceOnlyLock(true)

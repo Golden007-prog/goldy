@@ -1,4 +1,5 @@
-import { configuration, relay, signedSession, Turn, validClip } from "./relay.ts";
+import { routines } from "../goal-practice/routines.ts";
+import { configuration, relay, signedSession, startPacket, Turn, validClip } from "./relay.ts";
 
 let route!: (req: Request) => Promise<Response>;
 const serve = Deno.serve;
@@ -258,4 +259,16 @@ Deno.test("The relay enforces a one-minute server deadline", () => {
   }
   expire?.();
   assert(phone.readyState === WebSocket.CLOSED);
+});
+
+Deno.test("Voice Agents initialise from 420 distinct server-owned contexts", () => {
+  const contexts = new Set<string>();
+  for (const [,title,body] of routines) {
+    const packet = JSON.parse(startPacket(title + ". " + body));
+    assert(packet.type === "client.action.interaction_start");
+    assert(Object.keys(packet.agent_variables).join() === "activity");
+    assert(packet.agent_variables.activity === title + ". " + body);
+    contexts.add(packet.agent_variables.activity);
+  }
+  assert(contexts.size === 420);
 });

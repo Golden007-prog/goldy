@@ -68,6 +68,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
         const val BOOK_PAGE = "__BOOK_PAGE__"
 
         @Volatile private var visible: WeakReference<TouchlessCameraVisionActivity>? = null
+        fun voicePreviewActive() = visible?.get()?.voiceSession == true
 
         fun askIfVisible(question: String): Boolean {
             val screen = visible?.get() ?: return false
@@ -83,6 +84,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
     private var owner: String? = null
     private var reader: BookPageReader? = null
     private var job: Job? = null
+    private var turn = 0L
     private var locale = "en-IN"
     private var question by mutableStateOf("What do you see?")
     private var message by mutableStateOf("")
@@ -97,6 +99,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
     private var english by mutableStateOf(true)
     private var pageReviewed by mutableStateOf(false)
     private var voiceAllowed by mutableStateOf(false)
+    @Volatile private var voiceSession = false
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permitted = granted
         if (!granted) message = "Allow camera access to use live view."
@@ -114,7 +117,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
         english = savedInstanceState?.getBoolean("english") ?: locale.startsWith("en")
         when {
             !sameAccount() -> block("Sign in to use Goldy’s live view.")
-            CameraPolicy.sensitive(original) -> block("Keep IDs and payment details private.")
+            LiveViewPolicy.privateRequest(original) -> block("Keep private details out of view.")
             original.isNotBlank() && !CameraPolicy.startsWithBook(original) -> question = original.take(400)
         }
         val light = bridge.getLocalPref("ui_monochrome_light") == "true"
@@ -152,13 +155,16 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
     }
 
     private fun resetConsent() {
+        turn++
         voiceAllowed = false
+        voiceSession = false
+        GoldyTouchlessVoiceEngine.clearCameraFollowUp()
         pageReviewed = false
     }
 
     private fun onQuestion(spoken: String) {
         if (blocked || busy || spoken.isBlank()) return
-        if (CameraPolicy.sensitive(spoken)) {
+        if (LiveViewPolicy.privateRequest(spoken)) {
             resetConsent()
             message = "Keep IDs and payment details private."
             return
@@ -181,6 +187,8 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
         if (!CameraPolicy.authorized(book, byVoice, voiceAllowed, pageReviewed,
                 foreground && hasWindowFocus() && !blocked && !isFinishing, streaming, sameAccount(), busy)) return
         val account = owner ?: return
+        val active = ++turn
+        GoldyTouchlessVoiceEngine.clearCameraFollowUp()
         val request = BookPageReader()
         val isPage = book
         val useEnglish = english
@@ -188,6 +196,10 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
         pageReviewed = false
         bridge.stopAudio()
         reader = request
+        fun validView() = active == turn && foreground && hasWindowFocus() && streaming && !blocked &&
+            !isFinishing && !isDestroyed && sameAccount() && hasCameraPermission() &&
+            GoldyClonedCallAutopilot.activeSession() == null &&
+            (!byVoice || (voiceSession && hasHandsFree()))
         busy = true
         message = if (isPage) "Reading the page…" else "Looking…"
         job = lifecycleScope.launch {
@@ -198,18 +210,28 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                     return@launch
                 }
                 val result = try {
-                    if (!foreground || !hasWindowFocus() || !sameAccount() || request !== reader) return@launch
+                    if (!validView() || request !== reader) return@launch
                     withContext(Dispatchers.IO) {
-                        request.read(applicationContext, frame, isPage, useEnglish, prompt, locale)
+                        request.read(applicationContext, frame, isPage, useEnglish, prompt, locale) {
+                            validView() && request === reader && book == isPage
+                        }
                     }
                 } finally {
                     frame.jpeg.fill(0)
                     frame.preview.recycle()
                 }
-                if (!foreground || request !== reader) return@launch
+                if (!validView() || request !== reader) return@launch
                 if (!sameAccount()) return@launch closeLiveView()
                 message = if (result.partial) "Partial text\n" + result.text else result.text
-                if (hasWindowFocus()) result.speech?.let { bridge.playBase64Wav(it) }
+                if (result.answered && !isPage) {
+                    AndroidAudioCoordinator.playCameraAnswer(result.speech, result.text) {
+                        lifecycleScope.launch {
+                            if (validView() && voiceSession && hasHandsFree()) {
+                                GoldyTouchlessVoiceEngine.armCameraFollowUp(applicationContext, account)
+                            }
+                        }
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -231,6 +253,17 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
         if (busy) message = ""
         busy = false
         bridge.stopAudio()
+    }
+
+    private fun hasHandsFree() = SkydiveOverlayService.isRunning && bridge.isTouchlessAlwaysListening() &&
+        VoiceIdentityVerifier.isReadyForHandsFree(this)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && foreground) {
+            resetConsent()
+            stopRequest()
+        }
     }
 
     private fun closeLiveView() {
@@ -325,7 +358,10 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                             PreviewView(context).also { view ->
                                 camera.start(view, { active ->
                                     streaming = active
-                                    if (!active) resetConsent()
+                                    if (!active) {
+                                        resetConsent()
+                                        if (busy) stopRequest()
+                                    }
                                 }, ::cameraFailed)
                             }
                         },
@@ -362,8 +398,16 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                             ReviewCheck("I’ve reviewed this page. I can share it and it contains no private details.",
                                 pageReviewed, streaming && !busy, palette) { pageReviewed = it }
                         } else {
-                            ReviewCheck("Allow spoken questions until I leave live view", voiceAllowed, streaming && !busy,
-                                palette) { voiceAllowed = it }
+                            if (hasHandsFree()) {
+                                ReviewCheck("Allow spoken questions until I leave live view", voiceAllowed, streaming && !busy,
+                                    palette) { allowed ->
+                                    if (!allowed) resetConsent() else if (hasHandsFree()) {
+                                        voiceAllowed = true
+                                        voiceSession = true
+                                    }
+                                }
+                            } else Text("For spoken questions, turn on hands-free listening in Voice first. You can use Explain once here.",
+                                color = palette.muted, fontSize = 14.sp, lineHeight = 20.sp)
                         }
                     }
                 }
