@@ -1,36 +1,48 @@
-# AGENTS.md — Goldy v4.2.0 Fully Touchless AI Companion (`Golden007-prog/goldy`)
+# AGENTS.md — Goldy v5.0.0 Monochrome Motion AI Companion (`Golden007-prog/goldy`)
 
 Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 
 ## Architecture (Native Kotlin Multiplatform Mobile Application)
-- **Shared Core & Compose Multiplatform Glassmorphism UI (`shared/`)**: 85%+ of app code (`commonMain`, `androidMain`, `iosMain`) compiled natively for Android JVM 17 bytecode and iOS ARM64 static `SankalpShared.framework`.
-  - **Consumer v4.2.0 Brain, Languages & Voices**:
-    - `model/LanguageAndVoiceCatalog.kt`: **`232` particular languages, regional dialects & global accents** (`23` Indian Scheduled Languages + English, `134` Regional Dialects & code-mixes, `75` Global Languages & Accents) + **`260` selectable voices** (`1` `My Cloned Voice` + `222` verified `bulbul:v4-flash` personas + `37` verified `bulbul:v3` studio voices) + native 12s reading scripts & preview sentences for all 12 clone languages.
-    - `brain/BasicActions90kEngine.kt` (`WakeWordMatcher` phonetic Roman + Indic script wake matching + self-echo filler stripping + `isStopListeningCompletely` vs soft `isEmergencyStop` + `18` families × `10` clusters × `512` = **`92,160` instant basic phone actions** in `docs/GOLDY_90000_BASIC_ACTIONS.md`, `~92` known app entries / `200+` aliases, 20 `BasicVoiceIntent` handlers).
-    - `brain/Touchless40kRegistry.kt` (`16` domains × `13` contexts, `208` subagents, `41,577` scenarios in `docs/GOLDY_40000_TOUCHLESS_SCENARIOS.md` — **`133,737` total touchless capabilities**), `brain/BixbySkydiveBrain.kt` (`108` subagents, `10,799` ideas in `docs/GOLDY_10800_BIXBY_SKYDIVE_IDEAS.md`).
-    - `model/ConsumerModels.kt` (`VoiceCloneCreateResult`), `network/ConsumerApiExtensions.kt` (`createSarvamVoiceClone` with native preview text, `speakWithClonedVoice` passing `refAudioBase64`/`speakerId`/`ttsModel`/`pace`, `transcribeVoiceWav` with `strictLanguage`, `askGoldyAssistant` & `explainKindleSentence` with custom voice & dialect).
-  - **Consumer Glassmorphism UI**: `AuthAndOnboardingScreens.kt`, `GoldenSankalpApp.kt` (5 clean tabs + live `overlayActive` sync + **`Choose Language & Dialect (232 Options)`** sheet with `Lock "Hey Goldy" & Mic to Selected`), `TouchlessVoiceHubScreen.kt` (Live Status + inline `232+` Language Lock bar + `Resume "Hey Goldy"` + fixed **Clone My Voice Studio** with 12-lang clone strip, guided native 12s script, custom text, speed pills, `refAudioBase64` preview, `Use My Cloned Voice for Replies` + **`260` Voice & Speaking Options Explorer** + Call Autopilot + Auto-Snap Camera + Kindle Explainer + Permissions Checklist + `133,700+ Voice Actions`), `LifeHubScreens.kt`, `FamilyAndPostScreens.kt`, `GoldyGlassTheme.kt`, `GoldyMotionComponents.kt`.
-  - **Platform Bridges**: `PlatformBridge.kt` / `.android.kt` / `.ios.kt` with `getOwnerReferenceWavBase64`, `setActiveVoiceLocale`, `armDictationWindow`, `getVoiceLiveStatus`, permissions checklist, voiceprint enroll/lock, always-listening toggle, call autopilot config, simulated incoming call trigger, CameraX auto-snap launcher, `placePhoneCall`, `openWhatsAppChat`, `scheduleLocalReminder`.
-- **Native Android App (`androidApp/`)**: Package `in.goldenskaraoke.sankalp`, app label **`Goldy`** (`versionCode = 7`, `versionName = "4.2.0"`).
-  - **Touchless v4.2.0 Services**: `AndroidAudioCoordinator` (singleton `MediaPlayer` + manual `AudioRecord` + `lastPlaybackEndedAtMs`/`muteVadUntilMs` echo cooldown + `pauseActiveSpeechOnly()` + `playWakeAckTone()` + `speakQuickLocal()`), `VoiceIdentityVerifier.kt` (file-backed `owner_ref_voice.b64` up to 3 MB, `owner_only_lock_v42` **default `false`**, mean-centered spectral cosine similarity `0.58f`), `PhoneVoiceController.kt` (local `<50ms` execution of all `20` `BasicVoiceIntent` families + `PAYMENT_GUARD_STOP`), `GoldyClonedCallAutopilot.kt`, `GoldyNotificationListenerService.kt`, `GoldyTouchlessVoiceEngine.kt` (steady `MIC` `AudioRecord` locked to selected `strictLanguage`, 420ms echo cooldown, auto-heal reconnect in 1.5s, soft `"Goldy stop"` pause vs `"stop listening"` off, `always_listen_v43` enabled by default), `TouchlessCameraVisionActivity.kt`.
-  - **Core Services**: `SkydiveOverlayService` (`specialUse | microphone` FGS on Android 14+, passes active voice persona/cloned voice/pace to `assistant_chat` & `kindle_sentence_explain`, no bare-wake TTS self-echo), `SankalpAccessibilityService` (auto-starts overlay when armed, `typeTextIntoActiveOrVisibleField` + password/OTP firewall), `ZeroTouchReadingDaemon`, `CrossAppActionAgent`, `GoldyCallScreeningService`, `NotificationHelper`, `MainActivity` (re-arms `always_listen_v43` when Hands-Free Screen Mode is turned on, saved locale & strict-language sync).
-- **Native iOS App (`iosApp/`)**: Bundle `in.goldenskaraoke.sankalp.ios`, display name **`Goldy`** (`4.2.0`, build `7`). XcodeGen SwiftUI host wrapping `SankalpShared.MainViewController()`, `BroadcastExtension`, and `LiveActivityExtension`.
-- **All-In Supabase Backend (`supabase/`)**: Project `rxtwlaxkkmbhjfrldchi` (`eu-central-1`). Migrations `001`–`007` (`007_basic_90k_actions.sql`: `180` clusters, `92,160` actions). Active Edge Functions:
-  - `skydive-router` **v5** (`verify_jwt: false`): adds `synthesizeReplyVoice` (cloned voice with `ref_audio` noise-removal fallback + any of 259 Bulbul voices + `pace`) and `dialectLabel` across `assistant_chat`, `kindle_sentence_explain`, and `cloned_call_agent_turn`.
-  - `media-doc-worker` **v4** (`verify_jwt: false`): `saaras_transcribe` respects `strictLanguage` & normalized 23 STT codes + Indic wake keyterms; `create_voice_clone` auto-evicts older `Goldy*` voices on HTTP 403 org cap & returns native previews for all 12 clone languages; `cloned_voice_speak` supports `voiceId`, `refAudioBase64` (`remove_background_noise: true`), `speakerId`, `ttsModel`, and `pace`.
-  - `voice-cron-dispatcher`.
-- **GCP Google Sign-In**: Project `goldy-518810` (`oikantik39@gmail.com`).
-- **Installer & Deep-Link Portal (`vercel-portal/`)**: Deployed to `https://goldenskaraoke.in` strictly for mobile APK/IPA download, App Links, Universal Links, OAuth callback bounce, and `/api/og`.
+- **Shared Core & Compose Multiplatform UI (`shared/`)**: 85%+ of app code (`commonMain`, `androidMain`, `iosMain`) compiled natively for Android JVM 17 bytecode and iOS ARM64 static `SankalpShared.framework`.
+  - **Dual High-Contrast Monochrome Minimalist Motion System (`ui/GoldyGlassTheme.kt`, `ui/GoldyMotionComponents.kt`)**:
+    - `LocalGoldyPalette` / `GoldyMonochromePalette` persisted via `ui_monochrome_light`:
+      - **Black Mode ("Obsidian & Chalk")**: `#050505` bg, `#0F0F11` surface, `#18181B` subtle, `#27272A` 1dp border, `#FAFAFA` text (`>19:1`), `#A1A1AA` muted (`>7:1`), `#FFFFFF` ink / `#050505` onInk.
+      - **White Mode ("Gallery Paper & Jet Ink")**: `#FAFAFA` bg, `#FFFFFF` surface, `#F1F1F4` subtle, `#E4E4E7` 1dp border, `#09090B` text (`>19:1`), `#52525B` muted (`>7:1`), `#09090B` ink / `#FFFFFF` onInk.
+      - Semantic colors strictly for status meaning only: `live` (Emerald), `danger` (Red), `caution` (Amber).
+    - **Kinetic Motion Components**: 60-tick counter-rotating Vernier dial `GoldyLivingOrbHero` + 3 harmonic monochrome waves, spring-morphing invert pill dock + sonar-pulse Mic FAB (`GoldyFloatingPillDock`), precision notched dock (`GoldyNotchedActionDock`), interactive 4-4-4-4 `MonochromeBreathingHalo`, monochrome waveform pill, 4-dot geometric spinner, specular edge shimmer bar.
+  - **Consumer v5.0.0 Brain, Languages & Voices**:
+    - `brain/Omni500kFeatureEngine.kt` indexes **524,288 distinct parameterized inputs** for 32 offline tools in `OfflinePlans.kt` (16 rates per tool × 1,024 quantities). Shortcut aliases, settings, contact actions and out-of-range custom estimates are excluded from this count. See `OfflinePlanExecutionTest` for the exhaustive inverse and local execution checks.
+    - `brain/BasicActions90kEngine.kt`: `WakeWordMatcher` phonetic Roman + Indic script wake matching + `240+` known apps + `InstantMathOrConvert` + `InAppControl` (`theme:light/dark/toggle`, tabs, `sheet:lang`) + ringer modes + storage/RAM/clipboard + QR/Lens + safe SOS `112` dialer prep + `92,160` instant basic phone actions.
+    - `brain/Touchless40kRegistry.kt` (`41,577` scenarios in `docs/GOLDY_40000_TOUCHLESS_SCENARIOS.md`), `brain/BixbySkydiveBrain.kt` (`108` subagents, `10,799` ideas).
+    - `model/LanguageAndVoiceCatalog.kt`: **`232` particular languages, regional dialects & global accents** + **`260` selectable voices** (`My Cloned Voice` + `222` `bulbul:v4-flash` personas + `37` `bulbul:v3` studio voices) + native 12s reading scripts & preview sentences for all 12 clone languages.
+  - **Consumer screens** use `GoldenSankalpApp.kt`, the onboarding and profile flows, Voice studio, five Life sections, Family and Post. `LifeCommands.kt` owns account-scoped persistence and the eight progress values. The emergency card and 12-language phrasebook are in `OfflineAccessSheet.kt`.
+  - **Platform bridges** call `LocalCommands.handleChecked` before platform-specific actions. Validate every step before a macro mutates state. Preserve unsupported-action guidance on iOS. Android uses a single background recorder with a 420 ms echo guard and an explicit handoff to the manual microphone.
+- **Native Android App (`androidApp/`)**: Package `in.goldenskaraoke.sankalp`, label **`Goldy`**, **`versionCode = 8`, `versionName = "5.0.0"`**.
+  - `MainActivity.kt` syncs Android status/nav bar icon luminance via `WindowCompat.getInsetsController` + `OnSharedPreferenceChangeListener` (unregistered in `onDestroy`).
+  - `PhoneVoiceController.kt` handles `InstantMathOrConvert`, `InAppControl` (`__NAV__:`), ringer modes, `StatFs` storage, `ActivityManager` RAM, OTP-redacted clipboard, QR/Lens, safe `ACTION_DIAL` for emergency shortcodes (`112`/`100`/`108`/`911`).
+  - `SkydiveOverlayService.kt` (`specialUse | microphone` FGS `types=40000080`, monochrome capsule + edge glow bar), `TouchlessCameraVisionActivity.kt` (monochrome 4-corner auto-snap reticle), `GoldyClonedCallAutopilot.kt` (rapid-call debounce `1800ms`), `GoldyTouchlessVoiceEngine.kt`, `VoiceIdentityVerifier.kt`, `SankalpAccessibilityService.kt`.
+- **Native iOS App (`iosApp/`)**: Bundle `in.goldenskaraoke.sankalp.ios`, display name **`Goldy`** (**`5.0.0`, build `8`**).
+- **Supabase** project `rxtwlaxkkmbhjfrldchi` in `eu-central-1`. Migration 008 defines the original phrase catalog. A read-only check on 26 December 2026 found 512 rows and a total of 524,288 phrase variants. The on-device planner index has separate semantics. Do not add these totals together.
+- **Vercel Portal (`vercel-portal/`)**: Deployed to `https://goldenskaraoke.in` (installer card, App Links, Universal Links, OAuth bounce, `/api/og`).
 
 ## Hard Guardrails
 1. **ZERO SECRETS IN REPO**: Never commit `.env*`, `.jks`, `.keystore`, `keystore.properties`, or `SARVAM_MASTER_API_KEY`.
-2. **ZERO DEVELOPER JARGON IN CONSUMER UI**: Keep Sarvam model names, raw `W-XXXX` IDs, raw underscore speaker IDs, `Prism noul`, and telemetry strictly out of the everyday user UI.
-3. **Sarvam Prism (`/v2/systemone`)**: Text-only; no `images`, `temperature`, `max_tokens`, or `stream`. Keep `state <= 14000` chars (`output_tokens = 0`).
-4. **Sarvam 105B (`/v2/chat/completions`)**: Always set `max_tokens >= 1024`.
-5. **Saaras / Bulbul / Dictate / Translate**: `saaras:v4`, `bulbul:v4-flash` persona IDs (fallback `bulbul:v3` + `shubh`), `/v2/dictate` with `or-IN` for Odia, `sarvam-translate:v1` outside Mayura's 11 langs.
-6. **Android 14/15 Safety**: Start `SkydiveOverlayService` with `microphone|specialUse` (never `mediaProjection` without prior consent token).
-7. **Hard Financial & OTP Firewall**: Always enforce `PAYMENT_GUARD_STOP` (`prismNoulProb < 0.90` or Pay/UPI/OTP/Checkout screens), refuse auto-typing into `isPassword` / OTP / PIN / CVV fields, and block 4–8 digit banking OTP relays.
+2. **ZERO DEVELOPER JARGON IN CONSUMER UI**: Keep Sarvam model names, raw speaker IDs, `Prism noul`, and telemetry strictly out of the everyday user UI.
+3. **Sarvam Guardrails**: Prism `/v2/systemone` text-only (`state <= 14000` chars); Sarvam 105B `max_tokens >= 1024`; `saaras:v4`, `bulbul:v4-flash` (`bulbul:v3` fallback), `/v2/dictate` `or-IN` for Odia, `sarvam-translate:v1` outside Mayura's 11 langs.
+4. **Android 14/15 Safety**: `SkydiveOverlayService` uses `microphone|specialUse` only.
+5. **Hard Financial & OTP Firewall**: Always enforce `PAYMENT_GUARD_STOP`, refuse `isPassword`/OTP/PIN/CVV auto-typing, redact 4–8 digit banking OTPs, and never place unconfirmed `ACTION_CALL` to emergency shortcodes (`ACTION_DIAL` only).
 
-## Verification Commands
-- Shared KMP unit tests: `./gradlew :shared:testDebugUnitTest --no-daemon`
-- Signed Android Release APK: `./gradlew :androidApp:assembleRelease --no-daemon`
+## Exact Windows Verification Commands (Use Cached Gradle 8.12!)
+- Do **NOT** use `./gradlew` when `services.gradle.org` times out on `8.10.2-bin.zip`; use cached Gradle 8.12 directly:
+  - `C:\Users\oikan\.gradle\wrapper\dists\gradle-8.12-all\ejduaidbjup3bmmkhw3rie4zb\gradle-8.12\bin\gradle.bat :shared:testDebugUnitTest :androidApp:assembleRelease --no-daemon`
+- **Windows Screenshot Rule**: Never redirect `adb exec-out screencap -p > file.png` in PowerShell 5.1 (corrupts PNGs as UTF-16LE). Always use:
+  - `adb -s RZ8T50YNPMF shell screencap -p /sdcard/goldy_shot.png`
+  - `adb -s RZ8T50YNPMF pull /sdcard/goldy_shot.png <local-path.png>`
+- Connected device: Samsung Galaxy A23 (`RZ8T50YNPMF`, Android 14 / SDK 34).
+- **Verification record** is in `docs/CODEX_MORNING_ITERATION_LOG.md`. Run `python -B tools/verify_goldy_audits.py` to check the audit export. Use the completed run counts below.
+
+## 26 December 2026 verification
+
+Android 5.0.0 build 8 passed 502/502 shared tests and 10,000 fuzz cases. The sign-in router passed 18/18 offline tests. All 524,288 calculator presets ran through the shared router. The audit export contains 1,056 validated reviews, 6 failed attempts and 0 timeouts. The 64 focused Gradle checks and four A23 screen reviews produced 176 inspected PNGs. Retained logs had 0 AndroidRuntime errors. Google sign-in reached onboarding on the A23 and a successful Google login was recorded by Supabase. Follow-up checks include camera previews in better lighting, frame times and iOS hardware.
+
+Google Cloud uses the public web audience for native Google sign-in. The client secret stays in the Supabase provider settings. Keep nonce checks enabled. Goldy’s signed release must match its Android OAuth client. The live `skydive-router` v7 was patched from the deployed v6 source, preserving its unrelated behavior. Review source drift before any future full router deployment.

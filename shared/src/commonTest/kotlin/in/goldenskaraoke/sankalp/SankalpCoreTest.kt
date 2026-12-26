@@ -26,6 +26,17 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class SankalpCoreTest {
+    @Test fun birthdayRejectsImpossibleCalendarDays() {
+        for (dob in listOf("2025-02-29", "1999-04-31", "", "2035-01-01"))
+            assertEquals(-1, ConsumerHelpers.calculateAge(dob, 2026, 12, 26))
+    }
+
+    @Test fun birthdayBoundaryUsesTheProvidedDay() {
+        assertEquals(25, ConsumerHelpers.calculateAge("2000-12-26", 2026, 12, 25))
+        assertEquals(26, ConsumerHelpers.calculateAge("2000-12-26", 2026, 12, 26))
+        assertEquals(0, ConsumerHelpers.calculateAge("2026-12-26", 2026, 12, 26))
+    }
+
 
     @Test
     fun catalogHas440Features55PerTrack() {

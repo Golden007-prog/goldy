@@ -33,3 +33,12 @@ iosApp/build/
 Thumbs.db
 *.log
 scratch/
+
+# Local agent state, compiler session metadata and personal design references
+.claude-flow/
+.swarm/
+.kotlin/
+docs/GoldySkydive1040AmbientWorkflowsBlueprint.pdf
+docs/GoldySkydiveMinimalMobileUIUX1040Screens.pdf
+docs/Reference Image/
+docs/Reference Video/

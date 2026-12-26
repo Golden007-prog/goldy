@@ -1,5 +1,6 @@
 package `in`.goldenskaraoke.sankalp.workflow
 
+import `in`.goldenskaraoke.sankalp.brain.CommandSafety
 import `in`.goldenskaraoke.sankalp.engine.PhoneticWordResolver
 import `in`.goldenskaraoke.sankalp.engine.ViewportWord
 import kotlinx.serialization.Serializable
@@ -99,14 +100,8 @@ object ViewportSentenceExtractor {
  * or whenever Prism safe_to_click noul probability < 0.90.
  */
 object WorkflowEngine {
-    private val PAYMENT_GUARD_RE = Regex(
-        "\\b(upi|pin|pay now|proceed to pay|place order|checkout|bank|cvv|otp|razorpay|gpay|phonepe|paytm|netbanking|debit card|credit card|book & pay)\\b",
-        RegexOption.IGNORE_CASE
-    )
-    private val OTP_DIGITS_RE = Regex("\\b\\d{4,8}\\b")
-
     fun isPaymentOrSensitiveScreen(screenText: String, buttonLabel: String = ""): Boolean =
-        PAYMENT_GUARD_RE.containsMatchIn("$screenText $buttonLabel")
+        CommandSafety.isSensitiveLabel("$screenText $buttonLabel")
 
     fun shouldAllowAutoTap(
         spec: AmbientWorkflowSpec?,
@@ -116,16 +111,8 @@ object WorkflowEngine {
     ): Boolean {
         if (isPaymentOrSensitiveScreen(screenText, buttonLabel)) return false
         if (spec?.requiresPrismNoul90 == true && prismNoulProb < 0.90) return false
-        return prismNoulProb >= 0.90
+        return prismNoulProb in 0.90..1.0
     }
 
-    fun redactSensitiveOtp(text: String): Pair<String, Boolean> {
-        val hasDigits = OTP_DIGITS_RE.containsMatchIn(text) &&
-            Regex("\\b(otp|pin|code|cvv|bank|kyc|verify|verification)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
-        return if (hasDigits) {
-            text.replace(OTP_DIGITS_RE, "[BLOCKED_OTP]") to true
-        } else {
-            text to false
-        }
-    }
+    fun redactSensitiveOtp(text: String): Pair<String, Boolean> = CommandSafety.redactOtp(text)
 }

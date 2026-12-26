@@ -1,11 +1,13 @@
 package `in`.goldenskaraoke.sankalp
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 
@@ -66,8 +68,24 @@ object NotificationHelper {
             .build()
     }
 
-    fun postReminder(context: Context, id: Int, title: String, body: String) {
+    fun canPostReminder(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
         ensureChannel(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return nm.areNotificationsEnabled() &&
+            nm.getNotificationChannel(REMINDER_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    fun dismissReminders(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.activeNotifications.filter { it.notification.channelId == REMINDER_CHANNEL_ID }
+            .forEach { nm.cancel(it.tag, it.id) }
+    }
+
+    fun postReminder(context: Context, id: Int, title: String, body: String): Boolean {
+        if (!canPostReminder(context)) return false
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val openIntent = PendingIntent.getActivity(
             context,
@@ -80,9 +98,15 @@ object NotificationHelper {
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(openIntent)
             .build()
-        runCatching { nm.notify(2000 + (id % 5000), notif) }
+        return try {
+            nm.notify(REMINDER_CHANNEL_ID, id, notif)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 }

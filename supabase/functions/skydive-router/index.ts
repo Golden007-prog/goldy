@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.17";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -55,7 +56,13 @@ function scrubPii(input: string): string {
     .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, "[PAN]");
 }
 
-async function resolveSarvamKey(supaAdmin: ReturnType<typeof createClient>, userId: string, estTokens: number) {
+type PrismResult = {
+  answers?: Record<string, { score?: number; noul?: number; choice?: string }>;
+  usage?: { output_tokens?: number };
+};
+type ChatResult = { choices?: { message?: { content?: string } }[] };
+
+async function resolveSarvamKey(supaAdmin: SupabaseClient, userId: string, estTokens: number) {
   const { data } = await supaAdmin.rpc("consume_quota_and_get_key", {
     p_user_id: userId,
     p_est_tokens: estTokens,
@@ -196,15 +203,94 @@ async function synthesizeReplyVoice(
   return { audioBase64: fb.audioBase64, usedClonedVoice: false };
 }
 
+// Google publishes this key set via its OpenID discovery document. Cache it across requests.
+// https://developers.google.com/identity/openid-connect/openid-connect#validatinganidtoken
+const googleKeys = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"));
+const sessionHeaders = { ...CORS, "Cache-Control": "no-store" };
+
+function rejectSignIn() {
+  return Response.json({ ok: false, error: "Could not sign in. Please try again." }, {
+    status: 401, headers: sessionHeaders,
+  });
+}
+
+async function googleSession(idToken: unknown, nonce: unknown, supaUrl: string, anonKey: string): Promise<Response> {
+  try {
+    // Must equal the server client ID passed to Android Credential Manager.
+    const audience = Deno.env.get("GCP_WEB_CLIENT_ID")?.trim();
+    if (!audience || typeof idToken !== "string" || !idToken || idToken.length > 16_384) return rejectSignIn();
+    const { payload } = await jwtVerify(idToken, googleKeys, {
+      algorithms: ["RS256"],
+      audience,
+      issuer: ["https://accounts.google.com", "accounts.google.com"],
+      requiredClaims: ["sub", "exp", "iat", "email", "email_verified"],
+    });
+    if (
+      payload.aud !== audience || typeof payload.sub !== "string" || !payload.sub.trim() ||
+      payload.email_verified !== true || typeof payload.email !== "string" ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email) ||
+      typeof payload.iat !== "number" || payload.iat > Date.now() / 1000 + 60 ||
+      typeof payload.exp !== "number" || payload.exp <= payload.iat
+    ) return rejectSignIn();
+
+    // Legacy clients omit both fields. Google signs the digest, while Supabase checks the raw nonce.
+    if (nonce !== undefined || payload.nonce !== undefined) {
+      if (typeof nonce !== "string" || !/^[0-9a-fA-F]{64}$/.test(nonce)) return rejectSignIn();
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce));
+      const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      if (payload.nonce !== hex) return rejectSignIn();
+    }
+
+    // Supabase binds the Google identity to the account. Do not mint access by email.
+    const client = createClient(supaUrl, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const { data, error } = await client.auth.signInWithIdToken({ provider: "google", token: idToken, nonce });
+    const session = data.session;
+    const user = data.user;
+    const email = payload.email.toLowerCase();
+    if (error || !session?.access_token || !session.refresh_token || !user?.id ||
+        session.user?.id !== user.id || user.email?.toLowerCase() !== email) return rejectSignIn();
+
+    const { data: profile, error: profileError } = await client
+      .from("user_onboarding_profiles")
+      .select("*")
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (profileError || (profile && profile.user_id !== user.id)) return rejectSignIn();
+
+    return Response.json({
+      ok: true,
+      access_token: session.access_token,
+      refresh_token: session.refresh_token,
+      userId: user.id,
+      email,
+      fullName: profile?.full_name || (typeof payload.name === "string" && payload.name.trim()) || email.split("@")[0],
+      avatarUrl: typeof payload.picture === "string" ? payload.picture : "",
+      existingProfile: profile,
+    }, { headers: sessionHeaders });
+  } catch {
+    // Never echo a token, account status, provider error or internal configuration.
+    return rejectSignIn();
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
 
   const supaUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-  const supaAdmin = createClient(supaUrl, serviceKey);
 
   try {
+    const body = req.method === "GET" ? {} : await req.json();
+    if (body?.action === "google_email_instant_session") return rejectSignIn();
+    if (body?.action === "google_auth_session") {
+      if (req.method !== "POST") return rejectSignIn();
+      return googleSession(body.idToken, body.nonce, supaUrl, anonKey);
+    }
+
+    const supaAdmin = createClient(supaUrl, serviceKey);
     if (req.method === "GET") {
       const { data: rings } = await supaAdmin
         .from("daily_rings")
@@ -215,8 +301,6 @@ Deno.serve(async (req: Request) => {
         .maybeSingle();
       return Response.json({ ok: true, service: "skydive-router", judgeRings: rings }, { headers: CORS });
     }
-
-    const body = await req.json();
 
     // Action 1: One-time zero-leak Vault key bootstrap
     if (body.action === "seed_system_key") {
@@ -381,7 +465,7 @@ Deno.serve(async (req: Request) => {
       if (!sarvamKey) return Response.json({ error: "Missing Sarvam key" }, { status: 503, headers: CORS });
 
       const t0 = performance.now();
-      const prismPromise = fetch("https://api.sarvam.ai/v2/systemone", {
+      const prismPromise: Promise<PrismResult> = fetch("https://api.sarvam.ai/v2/systemone", {
         method: "POST",
         headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -400,7 +484,7 @@ Deno.serve(async (req: Request) => {
         }),
       }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
 
-      const llmPromise = fetch("https://api.sarvam.ai/v2/chat/completions", {
+      const llmPromise: Promise<ChatResult> = fetch("https://api.sarvam.ai/v2/chat/completions", {
         method: "POST",
         headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -477,7 +561,7 @@ Return strict JSON ONLY:
 
       const t0 = performance.now();
       const state = `Workflow: ${workflowId}\nApp: ${appKey}\nStep: ${stepIndex}\nGoal: ${userGoal}\nScreen elements:\n${screenText}`.slice(0, 14000);
-      const prismPromise = fetch("https://api.sarvam.ai/v2/systemone", {
+      const prismPromise: Promise<PrismResult> = fetch("https://api.sarvam.ai/v2/systemone", {
         method: "POST",
         headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -497,7 +581,7 @@ Return strict JSON ONLY:
         }),
       }).then((r) => r.ok ? r.json() : {}).catch(() => ({}));
 
-      const llmPromise = fetch("https://api.sarvam.ai/v2/chat/completions", {
+      const llmPromise: Promise<ChatResult> = fetch("https://api.sarvam.ai/v2/chat/completions", {
         method: "POST",
         headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -637,112 +721,6 @@ Return strict JSON ONLY:
         callerTranslatedForUser: callerTranslated,
         smsFallbackText: smsFallback,
         audioBase64: tts.audioBase64,
-      }, { headers: CORS });
-    }
-
-    // ------------------------------------------------------------------
-    // Goldy v3.0 Action A: Real Google Auth + Supabase JWT Session Issuer
-    // ------------------------------------------------------------------
-    if (body.action === "google_auth_session" || body.action === "google_email_instant_session") {
-      let verifiedEmail = "";
-      let fullName = String(body.fullName || "").trim();
-      let avatarUrl = "";
-      let googleSub = "";
-
-      if (body.action === "google_auth_session") {
-        const idToken = String(body.idToken || "").trim();
-        const googleAccessToken = String(body.googleAccessToken || "").trim();
-        if (idToken) {
-          const infoRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
-          if (!infoRes.ok) {
-            return Response.json({ ok: false, error: "Invalid Google ID token" }, { status: 401, headers: CORS });
-          }
-          const info = await infoRes.json();
-          if (info.email && (info.email_verified === true || info.email_verified === "true")) {
-            verifiedEmail = String(info.email).toLowerCase().trim();
-            fullName = fullName || String(info.name || verifiedEmail.split("@")[0]);
-            avatarUrl = String(info.picture || "");
-            googleSub = String(info.sub || "");
-          }
-        } else if (googleAccessToken) {
-          const infoRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-            headers: { Authorization: `Bearer ${googleAccessToken}` },
-          });
-          if (!infoRes.ok) {
-            return Response.json({ ok: false, error: "Invalid Google access token" }, { status: 401, headers: CORS });
-          }
-          const info = await infoRes.json();
-          if (info.email) {
-            verifiedEmail = String(info.email).toLowerCase().trim();
-            fullName = fullName || String(info.name || verifiedEmail.split("@")[0]);
-            avatarUrl = String(info.picture || "");
-            googleSub = String(info.sub || "");
-          }
-        }
-      } else {
-        const rawEmail = String(body.email || "").toLowerCase().trim();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
-          return Response.json({ ok: false, error: "Please enter a valid Google email address" }, { status: 400, headers: CORS });
-        }
-        verifiedEmail = rawEmail;
-        fullName = fullName || rawEmail.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-      }
-
-      if (!verifiedEmail) {
-        return Response.json({ ok: false, error: "Could not verify email" }, { status: 400, headers: CORS });
-      }
-
-      // Ensure auth.users record exists (ignore conflict if already registered)
-      await supaAdmin.auth.admin.createUser({
-        email: verifiedEmail,
-        email_confirm: true,
-        user_metadata: {
-          full_name: fullName,
-          avatar_url: avatarUrl,
-          provider: "google",
-          google_sub: googleSub,
-        },
-      }).catch(() => null);
-
-      const { data: linkData, error: linkErr } = await supaAdmin.auth.admin.generateLink({
-        type: "magiclink",
-        email: verifiedEmail,
-      });
-      if (linkErr || !linkData?.properties?.hashed_token) {
-        return Response.json({ ok: false, error: linkErr?.message || "Failed to generate session token" }, { status: 500, headers: CORS });
-      }
-
-      const verifyRes = await fetch(`${supaUrl}/auth/v1/verify`, {
-        method: "POST",
-        headers: {
-          apikey: anonKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          type: "magiclink",
-          token_hash: linkData.properties.hashed_token,
-        }),
-      });
-      const verifyJson = await verifyRes.json();
-      if (!verifyRes.ok || !verifyJson?.access_token || !verifyJson?.user?.id) {
-        return Response.json({ ok: false, error: verifyJson?.msg || verifyJson?.error_description || "Session verification failed" }, { status: 500, headers: CORS });
-      }
-
-      const { data: existingProfile } = await supaAdmin
-        .from("user_onboarding_profiles")
-        .select("*")
-        .eq("user_id", verifyJson.user.id)
-        .maybeSingle();
-
-      return Response.json({
-        ok: true,
-        access_token: verifyJson.access_token,
-        refresh_token: verifyJson.refresh_token || "",
-        userId: verifyJson.user.id,
-        email: verifiedEmail,
-        fullName: existingProfile?.full_name || fullName,
-        avatarUrl,
-        existingProfile: existingProfile || null,
       }, { headers: CORS });
     }
 
@@ -907,7 +885,7 @@ Return strict JSON ONLY:
       const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
       if (!sarvamKey) return Response.json({ ok: false, error: "Voice service temporarily unavailable" }, { status: 503, headers: CORS });
 
-      const prismRes = await fetch("https://api.sarvam.ai/v2/systemone", {
+      const prismRes: PrismResult = await fetch("https://api.sarvam.ai/v2/systemone", {
         method: "POST",
         headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1000,7 +978,7 @@ Return strict JSON ONLY:
       const { key: sarvamKey } = await resolveSarvamKey(supaAdmin, userId, 1600);
       if (!sarvamKey) return Response.json({ ok: false, error: "Service unavailable" }, { status: 503, headers: CORS });
 
-      const prismRes = await fetch("https://api.sarvam.ai/v2/systemone", {
+      const prismRes: PrismResult = await fetch("https://api.sarvam.ai/v2/systemone", {
         method: "POST",
         headers: { "api-subscription-key": sarvamKey, "Content-Type": "application/json" },
         body: JSON.stringify({

@@ -8,6 +8,14 @@ plugins {
     id("org.jetbrains.compose")
 }
 
+// Public OAuth audience only. The client secret belongs in Supabase Auth.
+val googleWebClientId = providers.environmentVariable("GCP_WEB_CLIENT_ID")
+    .orElse("364332895487-c49hj2i7mmfitkdm4at3tgcpd4jv2kia.apps.googleusercontent.com")
+    .get().trim()
+require(googleWebClientId.isEmpty() || googleWebClientId.matches(Regex("""[0-9]+-[a-zA-Z0-9_-]+[.]apps[.]googleusercontent[.]com"""))) {
+    "GCP_WEB_CLIENT_ID must be a public Google web application ID."
+}
+
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
@@ -23,13 +31,13 @@ android {
         applicationId = "in.goldenskaraoke.sankalp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "4.2.0"
+        versionCode = 8
+        versionName = "5.0.0"
 
         buildConfigField(
             "String",
             "GCP_WEB_CLIENT_ID",
-            "\"${System.getenv("GCP_WEB_CLIENT_ID") ?: ""}\""
+            "\"$googleWebClientId\""
         )
     }
 

@@ -37,7 +37,7 @@ fun normalizeWhatsAppDigits(rawPhone: String): String {
  * AudioRecord, MediaPlayer, Credential Manager, Dialer, WhatsApp, Notifications) and iOS
  * (ReplayKit, Dynamic Island ActivityKit, AVAudioRecorder, AVAudioPlayer, NSUserDefaults, UIApplication).
  */
-expect class PlatformBridge {
+expect class PlatformBridge() {
     val platformName: String
     val isAndroid: Boolean
     fun canDrawSystemOverlay(): Boolean
@@ -94,3 +94,5 @@ expect class PlatformBridge {
     fun getOwnerReferenceWavBase64(): String
     fun setActiveVoiceLocale(locale: String, strictLanguage: Boolean)
 }
+
+internal expect fun privateRandomBytes(count: Int): ByteArray

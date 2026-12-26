@@ -1,14 +1,17 @@
 package `in`.goldenskaraoke.sankalp
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioManager
-import android.telecom.TelecomManager
-import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
+import android.os.SystemClock
+import `in`.goldenskaraoke.sankalp.brain.CallMicLease
+import `in`.goldenskaraoke.sankalp.brain.CommandSafety
 import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
@@ -19,23 +22,14 @@ import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * Goldy v4.0 Cloned-Voice SIM & WhatsApp Call Autopilot.
- * Flow:
- *   1. Incoming SIM or WhatsApp call detected -> auto-answers (when armed).
- *   2. Immediately blocks user's microphone (`isMicrophoneMute = true`) so room noise never leaks.
- *   3. Calls `skydive-router` v4 `cloned_call_agent_turn` to speak in the user's own cloned voice
- *      in the caller's native language ("Just give me a minute" or full busy assistant).
- *   4. Floats the prominent Call Takeover card with emerald "Start Talking" button.
- *   5. Tapping "Start Talking" halts AI audio in 0ms and unmutes the user's mic live!
- */
+/** Each answered call has a bounded lifetime independent of the blocking network request. */
 object GoldyClonedCallAutopilot {
 
     private const val PREFS = "goldy_v4_call_autopilot"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
 
-    @Volatile var isAutopilotEnabled: Boolean = true
+    @Volatile var isAutopilotEnabled: Boolean = false
     @Volatile var defaultMode: String = "give_minute" // give_minute | busy_converse
     @Volatile var clonedVoiceId: String = ""
     @Volatile var activeCallSource: String = ""
@@ -43,125 +37,214 @@ object GoldyClonedCallAutopilot {
     @Volatile var isMicBlockedByGoldy: Boolean = false
     @Volatile var isCallTakeoverActive: Boolean = false
     @Volatile var lastSpokenLine: String = ""
+    private var lastCallTriggeredAtMs: Long = -1800L
+    private const val CALL_DEBOUNCE_MS = 1800L
+    private const val TAKEOVER_TIMEOUT_MS = 60_000L
+    private var session: Long = 0
+    private var turn: Job? = null
+    private var timeout: Job? = null
+    private var lease: CallMicLease? = null
+    private var notificationKey: String? = null
+    private var accountSlot: String? = null
 
+    @Synchronized
     fun loadConfig(context: Context) {
-        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        isAutopilotEnabled = sp.getBoolean("enabled", true)
+        val slot = VoiceIdentityVerifier.accountSlot(context)
+        if (slot != accountSlot || slot == null) {
+            stop(context)
+            accountSlot = slot
+            isAutopilotEnabled = false
+            defaultMode = "give_minute"
+            clonedVoiceId = ""
+            lastCallTriggeredAtMs = -CALL_DEBOUNCE_MS
+        }
+        if (slot == null) return
+        val sp = context.getSharedPreferences(PREFS + slot, Context.MODE_PRIVATE)
+        isAutopilotEnabled = sp.getBoolean("enabled", false)
         defaultMode = sp.getString("mode", "give_minute") ?: "give_minute"
         clonedVoiceId = sp.getString("voice_id", "").orEmpty()
     }
 
+    @Synchronized
     fun saveConfig(context: Context, enabled: Boolean, mode: String, voiceId: String) {
+        loadConfig(context)
+        val slot = accountSlot ?: return
+        if (!enabled) stop(context)
         isAutopilotEnabled = enabled
         defaultMode = mode.ifBlank { "give_minute" }
-        if (voiceId.isNotBlank()) clonedVoiceId = voiceId
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        clonedVoiceId = voiceId
+        context.getSharedPreferences(PREFS + slot, Context.MODE_PRIVATE).edit()
             .putBoolean("enabled", isAutopilotEnabled)
             .putString("mode", defaultMode)
             .putString("voice_id", clonedVoiceId)
             .apply()
     }
 
-    @SuppressLint("MissingPermission")
+    @Synchronized
     fun handleIncomingCall(
         context: Context,
         source: String, // "SIM Call" | "WhatsApp Voice"
         callerName: String,
         callerSampleSpeech: String = "",
         locale: String = "hi-IN",
-        simulateOnly: Boolean = false
+        simulateOnly: Boolean = false,
+        callKey: String? = null,
+        answer: (() -> Unit)? = null
     ) {
         loadConfig(context)
-        if (!simulateOnly && !isAutopilotEnabled) return
-
-        activeCallSource = source
-        activeCallerName = callerName.ifBlank { "Caller" }
-
-        // 1. Auto-answer real SIM call if permission granted
-        if (!simulateOnly && source.startsWith("SIM")) {
-            runCatching {
-                val tm = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
-                tm.acceptRingingCall()
-            }
-        } else if (!simulateOnly && source.startsWith("WhatsApp")) {
-            SankalpAccessibilityService.instance?.let { a11y ->
-                PhoneVoiceController.clickNodeByLabel(a11y.rootInActiveWindow, "Answer")
-            }
-        }
-
-        // 2. Mute hardware mic ONLY on real calls (never leave user's mic muted after simulated UI tests!)
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        isCallTakeoverActive = true
+        val owner = accountSlot ?: return
+        if (isCallTakeoverActive || lease != null) return
         if (!simulateOnly) {
-            runCatching {
-                am.isMicrophoneMute = true
-                isMicBlockedByGoldy = true
-            }
-        } else {
-            runCatching {
-                am.isMicrophoneMute = false
-                isMicBlockedByGoldy = false
-            }
+            if (!isAutopilotEnabled || callKey == null || answer == null || SkydiveOverlayService.instance == null) return
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastCallTriggeredAtMs < CALL_DEBOUNCE_MS) return
+            lastCallTriggeredAtMs = now
         }
 
-        val micLabel = if (!simulateOnly) "Mic blocked" else "Preview mode (mic safe)"
-        val modeLabel = if (defaultMode == "busy_converse") "Busy Assistant" else "Give Me 1 Minute"
-        SkydiveOverlayService.instance?.presentClonedCallTakeover(
-            source = source,
-            caller = activeCallerName,
-            statusLine = "$micLabel · Preparing your voice ($modeLabel)..."
-        )
+        val app = context.applicationContext
+        val id = ++session
+        activeCallSource = source
+        activeCallerName = CommandSafety.redactOtp(callerName).first.ifBlank { "Caller" }
+        notificationKey = callKey
+        isCallTakeoverActive = true
+        try {
+            timeout = scope.launch {
+                delay(TAKEOVER_TIMEOUT_MS)
+                synchronized(this@GoldyClonedCallAutopilot) {
+                    if (id == session) stop(app)
+                }
+            }
+            if (!simulateOnly) {
+                val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val owned = CallMicLease({ am.isMicrophoneMute }, { am.isMicrophoneMute = it })
+                lease = owned
+                check(owned.acquire())
+                isMicBlockedByGoldy = true
+                // Acquire the mute before answering, exactly once, after debounce.
+                check(VoiceIdentityVerifier.accountSlot(app) == owner)
+                checkNotNull(answer).invoke()
+            }
+            speak(app, callerSampleSpeech, locale, defaultMode)
+        } catch (_: Exception) {
+            stop(app)
+        }
+    }
 
-        // 3. Call skydive-router v4 cloned_call_agent_turn
-        scope.launch {
-            val refB64 = VoiceIdentityVerifier.getReferenceWavBase64(context)
-            val reply = requestClonedTurn(
-                callerName = activeCallerName,
-                callerSpeech = callerSampleSpeech,
-                mode = defaultMode,
-                userLocale = locale,
-                voiceId = clonedVoiceId,
-                refAudioBase64 = if (clonedVoiceId.startsWith("svc-")) "" else refB64
-            )
-            lastSpokenLine = reply.first
-            val usedCloneTag = if (reply.third) "Your Cloned Voice" else "Goldy Voice"
-            if (isCallTakeoverActive) {
-                SkydiveOverlayService.instance?.presentClonedCallTakeover(
-                    source = source,
-                    caller = activeCallerName,
-                    statusLine = "$micLabel · Speaking in $usedCloneTag:\n\"${reply.first}\""
+    private fun speak(app: Context, sample: String, locale: String, mode: String) {
+        val owner = checkNotNull(accountSlot)
+        check(VoiceIdentityVerifier.accountSlot(app) == owner)
+        turn?.cancel()
+        val id = session
+        val name = activeCallerName
+        val voice = clonedVoiceId
+        val micLabel = if (isMicBlockedByGoldy) "Mic muted for up to one minute" else "Preview"
+        SkydiveOverlayService.instance?.presentClonedCallTakeover(
+            source = activeCallSource,
+            caller = name,
+            statusLine = "$micLabel · Preparing your voice…"
+        )
+        turn = scope.launch {
+            try {
+                val ref = if (voice.startsWith("svc-")) "" else VoiceIdentityVerifier.getReferenceWavBase64(app)
+                ensureActive()
+                check(VoiceIdentityVerifier.accountSlot(app) == owner)
+                val reply = requestClonedTurn(
+                    callerName = name,
+                    callerSpeech = CommandSafety.redactOtp(sample).first,
+                    mode = mode,
+                    userLocale = locale,
+                    voiceId = voice,
+                    refAudioBase64 = ref
                 )
-                reply.second?.let { wav ->
-                    AndroidAudioCoordinator.playBase64Wav(wav)
+                synchronized(this@GoldyClonedCallAutopilot) {
+                    ensureActive()
+                    if (id != session) return@launch
+                    check(VoiceIdentityVerifier.accountSlot(app) == owner)
+                    val wav = checkNotNull(reply.second)
+                    // Never play audio when its accompanying transcript contains a code.
+                    check(!CommandSafety.redactOtp(reply.first).second && wav.length >= 100)
+                    lastSpokenLine = reply.first
+                    SkydiveOverlayService.instance?.presentClonedCallTakeover(
+                        source = activeCallSource, caller = name, statusLine = "$micLabel · ${reply.first}"
+                    )
+                    val speaking = coroutineContext[Job]
+                    AndroidAudioCoordinator.playBase64Wav(wav) {
+                        // Do not acquire the call lock while inside the audio coordinator.
+                        scope.launch {
+                            synchronized(this@GoldyClonedCallAutopilot) {
+                                if (id == session && turn === speaking) stop(app)
+                            }
+                        }
+                    }
+                    check(AndroidAudioCoordinator.isPlayingAudio)
+                }
+            } catch (_: Exception) {
+                synchronized(this@GoldyClonedCallAutopilot) {
+                    if (id == session && coroutineContext[Job] === turn) stop(app)
                 }
             }
         }
     }
 
-    fun onUserStartTalking(context: Context) {
-        val wasActive = isCallTakeoverActive
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        runCatching {
-            am.isMicrophoneMute = false
-            isMicBlockedByGoldy = false
-            isCallTakeoverActive = false
-        }
-        AndroidAudioCoordinator.stopAudio()
-        if (wasActive) {
-            SkydiveOverlayService.instance?.dismissCallTakeover()
-        }
+    @Synchronized
+    fun onCallEnded(context: Context, key: String) {
+        if (key == notificationKey) stop(context)
     }
 
+    @Synchronized
+    fun onUserStartTalking(context: Context) {
+        if (!isCallTakeoverActive) AndroidAudioCoordinator.stopAudio()
+        stop(context, showMicLive = isMicBlockedByGoldy)
+    }
+
+    @Synchronized
+    fun stop(context: Context, showMicLive: Boolean = false) {
+        if (!isCallTakeoverActive && lease == null) return
+        val id = ++session
+        isCallTakeoverActive = false
+        notificationKey = null
+        turn?.cancel()
+        turn = null
+        timeout?.cancel()
+        timeout = null
+        if (lease?.release() != false) lease = null
+        isMicBlockedByGoldy = lease != null
+        if (isMicBlockedByGoldy) {
+            val app = context.applicationContext
+            scope.launch {
+                repeat(3) {
+                    delay(250)
+                    synchronized(this@GoldyClonedCallAutopilot) {
+                        if (session != id || lease == null) return@launch
+                        if (lease?.release() == true) {
+                            lease = null
+                            isMicBlockedByGoldy = false
+                            return@launch
+                        }
+                    }
+                }
+                android.os.Handler(app.mainLooper).post {
+                    if (session == id && isMicBlockedByGoldy) {
+                        android.widget.Toast.makeText(app, "Check the microphone mute in your call controls.", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        activeCallSource = ""
+        activeCallerName = ""
+        lastSpokenLine = ""
+        runCatching { AndroidAudioCoordinator.stopAudio() }
+        SkydiveOverlayService.instance?.dismissCallTakeover(showMicLive && !isMicBlockedByGoldy)
+    }
+
+    @Synchronized
     fun switchModeAndSpeak(context: Context, newMode: String, locale: String = "hi-IN") {
-        defaultMode = newMode
-        handleIncomingCall(
-            context = context,
-            source = activeCallSource.ifBlank { "WhatsApp Voice" },
-            callerName = activeCallerName.ifBlank { "Caller" },
-            callerSampleSpeech = "Can you talk right now?",
-            locale = locale,
-            simulateOnly = true
-        )
+        if (!isCallTakeoverActive) return
+        try {
+            speak(context.applicationContext, "Can you talk right now?", locale, newMode)
+        } catch (_: Exception) {
+            stop(context)
+        }
     }
 
     private fun requestClonedTurn(
@@ -191,10 +274,15 @@ object GoldyClonedCallAutopilot {
                 if (voiceId.isNotBlank()) put("voiceId", voiceId)
                 if (refAudioBase64.isNotBlank()) put("refAudioBase64", refAudioBase64)
             }.toString()
-            conn.outputStream.use { it.write(payload.toByteArray()) }
-            val text = conn.inputStream.bufferedReader().readText()
+            val text = try {
+                conn.outputStream.use { it.write(payload.toByteArray()) }
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
             val obj = json.parseToJsonElement(text).jsonObject
-            val spoken = obj["spokenToCaller"]?.jsonPrimitive?.content ?: "Just give me a minute, I am coming on the line."
+            val spoken = obj["spokenToCaller"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                ?: error("No transcript for call audio")
             val audio = obj["audioBase64"]?.jsonPrimitive?.content
             val usedClone = obj["usedClonedVoice"]?.jsonPrimitive?.booleanOrNull == true
             Triple(spoken, audio, usedClone)

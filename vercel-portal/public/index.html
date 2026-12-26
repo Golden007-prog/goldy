@@ -1,89 +1,1060 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <!-- Release verification, 26 Dec 2026. Android 5.0.0 build 8 passed 502/502 shared tests and 10,000 fuzz cases. The sign-in router passed 18/18 offline tests. All 524,288 calculator presets ran through the shared router. The audit export contains 1,056 validated reviews, 6 failed attempts and 0 timeouts. The 64 focused Gradle checks and four A23 screen reviews produced 176 inspected PNGs. Retained logs had 0 AndroidRuntime errors. Google sign-in reached onboarding on the A23 and a successful Google login was recorded by Supabase. Follow-up checks include camera previews in better lighting, frame times and iOS hardware. -->
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Goldy Skydive v2.0 — Native Android & iOS Ambient AI</title>
-  <meta name="description" content="Download Goldy Skydive v2.0 native Kotlin Multiplatform APK (Android 12-15) and ARM64 IPA (iOS). 1,040 ambient background workflows, minimal-optimal glassmorphism & motion, powered by all 11 Sarvam AI APIs across 22 Indian languages." />
+  <title>Goldy v5.0.0 for Android and iPhone</title>
+  <meta name="description" content="Use Goldy on Android and iPhone to log daily habits, plan reading and workouts, and look up travel phrases in 12 Indian languages." />
+  <meta property="og:title" content="Goldy v5.0.0 · Your voice companion" />
+  <meta property="og:description" content="Track daily progress and use 32 offline planners for reading, travel, study and more. Explore Goldy for Android and iPhone." />
+  <meta property="og:image" content="https://goldenskaraoke.in/api/og/judge" />
+  <meta property="og:url" content="https://goldenskaraoke.in/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2309090B'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Segoe UI,sans-serif' font-size='18' font-weight='700' fill='%23FFFFFF'%3EG%3C/text%3E%3C/svg%3E" />
   <style>
-    :root { --bg:#06080F; --surface:rgba(14,19,32,0.82); --border:rgba(56,189,248,0.28); --muted:#CBD5E1; --text:#F8FAFC; --accent:#38BDF8; --indigo:#818CF8; --gold:#FBBF24; --ok:#34D399; --r:24px; }
-    * { box-sizing:border-box; }
-    body { margin:0; font-family:"DM Sans",system-ui,-apple-system,sans-serif; background:radial-gradient(circle at top,#0B1D48 0%,#06080F 55%); color:var(--text); line-height:1.5; padding:36px 16px 64px; min-height:100vh; }
-    .wrap { max-width:800px; margin:0 auto; }
-    .badge { display:inline-block; padding:5px 12px; border-radius:999px; border:1px solid var(--border); background:rgba(56,189,248,0.12); color:var(--accent); font-size:12px; font-weight:600; margin-bottom:14px; }
-    h1 { font-size:36px; line-height:1.1; margin:0 0 10px; font-weight:700; letter-spacing:-0.02em; }
-    .sub { color:var(--muted); margin:0 0 28px; max-width:64ch; font-size:15px; }
-    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; margin-bottom:20px; }
-    .card { background:var(--surface); border:1px solid var(--border); border-radius:var(--r); padding:24px; backdrop-filter:blur(22px); }
-    .card h2 { font-size:20px; margin:0 0 8px; }
-    .card p { color:var(--muted); font-size:14px; margin:0 0 18px; }
-    .btn { display:inline-block; background:linear-gradient(120deg,var(--accent),var(--indigo)); color:#06080F; text-decoration:none; font-weight:700; font-size:14px; padding:12px 20px; border-radius:999px; }
-    .btn.alt { background:transparent; border:1px solid var(--border); color:var(--text); }
-    .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:20px; }
-    .stat { background:rgba(10,24,54,0.8); border:1px solid rgba(56,189,248,0.34); border-radius:20px; padding:16px; }
-    .stat .n { font-size:26px; font-weight:700; color:#fff; }
-    .stat .l { font-size:12px; color:var(--accent); }
-    .meta { font-size:12px; color:var(--muted); word-break:break-all; margin-top:12px; }
-    .ok { color:var(--ok); font-weight:600; }
-    ol { color:var(--muted); font-size:14px; padding-left:20px; margin:8px 0 0; }
-    li { margin-bottom:6px; }
-    code { color:var(--text); background:#06080F; padding:2px 6px; border-radius:6px; border:1px solid rgba(148,163,184,0.22); font-size:12px; }
-    .edge { position:fixed; bottom:0; left:0; right:0; height:3px; background:linear-gradient(90deg,var(--accent),var(--indigo),var(--gold),var(--accent)); }
-    footer { margin-top:32px; padding-top:16px; border-top:1px solid rgba(148,163,184,0.18); font-size:13px; color:var(--muted); }
-    footer a { color:var(--accent); text-decoration:none; }
+    :root {
+      --bg: #FAFAFA;
+      --surface: #F1F1F4;
+      --border: #E4E4E7;
+      --muted: #52525B;
+      --text: #09090B;
+      --accent: #09090B;
+      --ok: #09090B;
+      --warn: #52525B;
+      --screen-bg: #050505;
+      --screen-surface: #0F0F11;
+      --screen-border: #52525B;
+      --screen-text: #FAFAFA;
+      --screen-muted: #A1A1AA;
+      --screen-wave: #FFFFFF;
+      --r: 8px;
+      --r-sm: 4px;
+      --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "Cascadia Mono", Consolas, ui-monospace, SFMono-Regular, monospace;
+      --s-13: 13px;
+      --s-16: 16px;
+      --s-20: 20px;
+      --s-25: 25px;
+      --s-31: 31px;
+      --s-39: 39px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: var(--s-16);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    a:hover {
+      text-decoration-thickness: 2px;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: var(--r-sm);
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding-inline: 24px;
+    }
+
+    /* Header */
+    .site-header {
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      min-height: 64px;
+      padding-block: 8px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: var(--s-20);
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      border-radius: var(--r);
+      background: var(--text);
+      color: var(--bg);
+      font-size: var(--s-16);
+      font-weight: 700;
+    }
+
+    .site-nav {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .site-nav a {
+      color: var(--muted);
+      text-decoration: none;
+      font-weight: 600;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .site-nav a:hover {
+      color: var(--text);
+    }
+
+    /* Sections */
+    .section {
+      padding-top: 64px;
+      padding-bottom: 64px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section:last-of-type {
+      border-bottom: 0;
+    }
+
+    .section-tight {
+      padding-top: 48px;
+      padding-bottom: 48px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    /* Typography */
+    h1 {
+      margin: 0 0 16px;
+      font-size: var(--s-39);
+      line-height: 1.1;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      max-width: 18ch;
+    }
+
+    h2 {
+      margin: 0 0 16px;
+      font-size: var(--s-25);
+      line-height: 1.25;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    h3 {
+      margin: 0 0 8px;
+      font-size: var(--s-20);
+      line-height: 1.25;
+      font-weight: 600;
+    }
+
+    p {
+      margin: 0 0 16px;
+      max-width: 68ch;
+      color: var(--muted);
+    }
+
+    p:last-child {
+      margin-bottom: 0;
+    }
+
+    .meta-note {
+      font-size: var(--s-16);
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+
+    .status-pill {
+      display: inline-block;
+      padding: 8px 16px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+      font-size: var(--s-16);
+      margin-bottom: 24px;
+    }
+
+    /* Hero */
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 48px;
+      align-items: center;
+    }
+
+    .hero-lead {
+      font-size: var(--s-20);
+      line-height: 1.5;
+      color: var(--muted);
+      max-width: 48ch;
+      margin-bottom: 32px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 48px;
+      padding: 8px 24px;
+      border-radius: var(--r);
+      background: var(--accent);
+      color: #FFFFFF;
+      text-decoration: none;
+      font-weight: 600;
+      border: 1px solid var(--accent);
+    }
+
+    .btn-primary:hover {
+      background: #27272A;
+      border-color: #27272A;
+      text-decoration: none;
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 48px;
+      padding: 8px 24px;
+      border-radius: var(--r);
+      background: var(--bg);
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 600;
+      border: 1px solid #71717A;
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface);
+      text-decoration: none;
+    }
+
+    .hero-facts {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 8px;
+      color: var(--muted);
+    }
+
+    .hero-facts strong {
+      color: var(--text);
+    }
+
+    /* Voice example */
+    .device-figure {
+      margin: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      padding: 24px;
+    }
+
+    .device-screen {
+      background: var(--screen-bg);
+      color: var(--screen-text);
+      border-radius: var(--r);
+      padding: 24px;
+    }
+
+    .device-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding-bottom: 16px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--screen-border);
+    }
+
+    .device-title {
+      font-weight: 700;
+      font-size: var(--s-16);
+      color: var(--screen-text);
+    }
+
+    .device-state {
+      color: var(--screen-wave);
+      font-weight: 600;
+      font-size: var(--s-16);
+    }
+
+    .wave-bar {
+      width: 100%;
+      height: 40px;
+      display: block;
+      margin-bottom: 16px;
+    }
+
+    .device-utterance {
+      background: var(--screen-surface);
+      border: 1px solid var(--screen-border);
+      border-radius: var(--r);
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .device-label {
+      color: var(--screen-muted);
+      font-size: var(--s-16);
+      margin-bottom: 8px;
+    }
+
+    .device-quote {
+      margin: 0;
+      color: var(--screen-text);
+      font-size: var(--s-20);
+      line-height: 1.35;
+      font-weight: 600;
+    }
+
+    .device-reply {
+      margin: 0 0 16px;
+      color: var(--screen-muted);
+      font-size: var(--s-16);
+      line-height: 1.5;
+    }
+
+    .lang-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .lang-tab {
+      min-height: 44px;
+      width: 100%;
+      padding: 8px;
+      overflow-wrap: anywhere;
+      border-radius: 999px;
+      border: 1px solid var(--screen-border);
+      background: transparent;
+      color: var(--screen-muted);
+      font-family: var(--font-sans);
+      font-size: var(--s-16);
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .lang-tab[aria-pressed="true"] {
+      background: var(--screen-text);
+      color: var(--screen-bg);
+      border-color: var(--screen-text);
+    }
+
+    .device-figure figcaption {
+      margin-top: 16px;
+      color: var(--muted);
+      font-size: var(--s-16);
+    }
+
+    /* Key numbers strip */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 32px;
+      margin: 0;
+    }
+
+    .metric-item {
+      border-left: 2px solid var(--border);
+      padding-left: 16px;
+    }
+
+    .metric-item dt {
+      font-size: var(--s-31);
+      line-height: 1.1;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      margin-bottom: 8px;
+    }
+
+    .metric-item dd {
+      margin: 0;
+      color: var(--muted);
+      font-size: var(--s-16);
+    }
+
+    /* Capabilities editorial list (no generic card soup) */
+    .cap-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 32px 48px;
+      margin-top: 32px;
+    }
+
+    .cap-item {
+      border-top: 1px solid var(--border);
+      padding-top: 24px;
+    }
+
+    .cap-item p {
+      margin-bottom: 8px;
+    }
+
+    .cap-detail {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* Safety callout */
+    .safety-panel {
+      background: var(--surface);
+      border-left: 4px solid var(--ok);
+      border-radius: 0 var(--r) var(--r) 0;
+      padding: 24px;
+      margin-top: 32px;
+    }
+
+    .safety-panel h3 {
+      margin-bottom: 8px;
+      color: var(--text);
+    }
+
+    .safety-list {
+      margin: 16px 0 0;
+      padding-left: 24px;
+      color: var(--muted);
+      max-width: 68ch;
+    }
+
+    .safety-list li {
+      margin-bottom: 8px;
+    }
+
+    .safety-list li:last-child {
+      margin-bottom: 0;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      margin-top: 24px;
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: var(--s-16);
+    }
+
+    th, td {
+      padding: 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    thead th {
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    tbody th {
+      color: var(--text);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    td {
+      color: var(--muted);
+    }
+
+    .num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: var(--s-13);
+      font-variant-ligatures: none;
+      color: var(--text);
+      background: var(--surface);
+      padding: 0 4px;
+      border-radius: var(--r-sm);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .hash-code {
+      display: block;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 8px;
+      border-radius: var(--r-sm);
+      word-break: normal;
+      line-height: 1.5;
+    }
+
+    /* Mobile downloads */
+    .install-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 32px;
+      margin-top: 32px;
+    }
+
+    .install-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      padding: 24px;
+    }
+
+    .install-box p {
+      margin-bottom: 16px;
+    }
+
+    .kv-list {
+      margin: 16px 0 0;
+      padding: 0;
+      display: grid;
+      gap: 16px;
+    }
+
+    .kv-list dt {
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+
+    .kv-list dd {
+      margin: 0;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+      word-break: normal;
+    }
+
+    .verify-badge {
+      display: inline-block;
+      color: var(--ok);
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .note-box {
+      margin-top: 24px;
+      padding: 16px 24px;
+      border-left: 4px solid var(--warn);
+      background: var(--surface);
+      border-radius: 0 var(--r) var(--r) 0;
+      color: var(--muted);
+    }
+
+    .note-box strong {
+      color: var(--text);
+    }
+
+    /* Footer */
+    .site-footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding-top: 48px;
+      padding-bottom: 48px;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 24px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 24px;
+    }
+
+    .footer-links a {
+      color: var(--text);
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      font-weight: 600;
+    }
+
+    /* Responsive breakpoints (2 max) */
+    @media (max-width: 900px) {
+      .hero-grid,
+      .cap-grid,
+      .install-grid {
+        grid-template-columns: 1fr;
+        gap: 32px;
+      }
+
+      .metrics-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 24px;
+      }
+
+      .section {
+        padding-top: 48px;
+        padding-bottom: 48px;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .header-inner {
+        flex-wrap: wrap;
+        gap: 8px 16px;
+        padding-block: 8px;
+      }
+
+      .site-nav {
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .metrics-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .cta-row {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .device-figure,
+      .device-screen,
+      .install-box {
+        padding: 16px;
+      }
+
+      .table-wrap {
+        border: 0;
+        overflow: visible;
+      }
+
+      table, thead, tbody, tr, th, td {
+        display: block;
+        width: 100%;
+      }
+
+      thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+
+      tbody tr {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--r);
+        padding: 16px;
+        margin-bottom: 16px;
+      }
+
+      tbody tr:last-child {
+        margin-bottom: 0;
+      }
+
+      tbody th, tbody td {
+        border: 0;
+        padding: 0 0 8px;
+        text-align: left;
+        white-space: normal;
+      }
+
+      tbody td:first-child {
+        display: none;
+      }
+
+      tbody th {
+        font-size: var(--s-20);
+        color: var(--text);
+        padding-bottom: 8px;
+      }
+
+      tbody td:last-child {
+        padding-bottom: 0;
+      }
+
+      .section {
+        padding-top: 48px;
+        padding-bottom: 48px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="badge">v2.0.0 · Native Kotlin Multiplatform · Android &amp; iOS</div>
-    <h1>Goldy Skydive</h1>
-    <p class="sub">Minimal-optimal glassmorphism &amp; fluid motion operating layer for India — 1,040 ambient background workflows, Zero-Touch PDF Sentence Reader, Cross-App Co-Pilot with Payment Guard, and Bilingual Incoming-Call Busy Relay across all 11 Sarvam AI APIs and 22 scheduled Indian languages.</p>
-
-    <div class="stats">
-      <div class="stat"><div class="n">1,040</div><div class="l">Ambient Workflows (8 × 130)</div></div>
-      <div class="stat"><div class="n">11 / 11</div><div class="l">Sarvam AI APIs Live</div></div>
-      <div class="stat"><div class="n">22 + EN</div><div class="l">Indian Languages + RTL</div></div>
-      <div class="stat"><div class="n">2.5dp</div><div class="l">Dormant Ambient Edge Bar</div></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">G</span>
+        <span>Goldy</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#capabilities">Features</a>
+        <a href="#sarvam-stack">Examples</a>
+        <a href="#install">Install</a>
+      </nav>
     </div>
+  </header>
 
-    <div class="grid">
-      <div class="card">
-        <h2>Android (Signed APK)</h2>
-        <p>Android 12–15 with 2.5dp Ambient Edge Bar, gliding smoked-glass capsule (6s auto-fade), CallScreeningService busy relay, BookMyShow/Swiggy Co-Pilot, and 8-mode Camera AR.</p>
-        <a class="btn" href="https://github.com/Golden007-prog/goldy/releases/latest">Download v2.0.0 APK</a>
-        <div class="meta">Package: <code>in.goldenskaraoke.sankalp</code> · V2/V3 Signed</div>
+  <main>
+    <section class="section">
+      <div class="container hero-grid">
+        <div>
+          <p class="status-pill">Goldy v5.0.0 · Build 8</p>
+          <h1>Talk to your phone in your own language.</h1>
+          <p class="hero-lead">
+            Tell Goldy how many pages you read, add a task or plan tomorrow’s workout. See your progress on the home screen of the Android or iPhone app.
+          </p>
+          <div class="cta-row">
+            <a class="btn-primary" href="https://github.com/Golden007-prog/goldy/releases/latest">Android releases</a>
+            <a class="btn-secondary" href="https://github.com/Golden007-prog/goldy/releases/latest">iPhone releases</a>
+          </div>
+          <ul class="hero-facts">
+            <li><strong>Type or speak</strong> to update your daily log.</li>
+            <li><strong>Choose White or Black</strong> to match the light around you.</li>
+            <li><a href="https://github.com/Golden007-prog/goldy">Explore Goldy on GitHub</a></li>
+          </ul>
+        </div>
+
+        <figure class="device-figure" aria-label="Sample commands in four languages">
+          <div class="device-screen">
+            <div class="device-top">
+              <span class="device-title">Hey Goldy</span>
+              <span class="device-state" id="preview-state">English</span>
+            </div>
+            <svg class="wave-bar" viewBox="0 0 320 40" role="img" aria-label="Voice activity waveform">
+              <rect x="8" y="16" width="6" height="8" rx="3" fill="#FFFFFF" />
+              <rect x="24" y="12" width="6" height="16" rx="3" fill="#FFFFFF" />
+              <rect x="40" y="6" width="6" height="28" rx="3" fill="#FFFFFF" />
+              <rect x="56" y="14" width="6" height="12" rx="3" fill="#FFFFFF" />
+              <rect x="72" y="8" width="6" height="24" rx="3" fill="#FFFFFF" />
+              <rect x="88" y="4" width="6" height="32" rx="3" fill="#FFFFFF" />
+              <rect x="104" y="12" width="6" height="16" rx="3" fill="#FFFFFF" />
+              <rect x="120" y="10" width="6" height="20" rx="3" fill="#FFFFFF" />
+              <rect x="136" y="6" width="6" height="28" rx="3" fill="#FFFFFF" />
+              <rect x="152" y="14" width="6" height="12" rx="3" fill="#FFFFFF" />
+              <rect x="168" y="8" width="6" height="24" rx="3" fill="#FFFFFF" />
+              <rect x="184" y="12" width="6" height="16" rx="3" fill="#FFFFFF" />
+              <rect x="200" y="4" width="6" height="32" rx="3" fill="#FFFFFF" />
+              <rect x="216" y="10" width="6" height="20" rx="3" fill="#FFFFFF" />
+              <rect x="232" y="14" width="6" height="12" rx="3" fill="#FFFFFF" />
+              <rect x="248" y="8" width="6" height="24" rx="3" fill="#FFFFFF" />
+              <rect x="264" y="14" width="6" height="12" rx="3" fill="#FFFFFF" />
+              <rect x="280" y="10" width="6" height="20" rx="3" fill="#FFFFFF" />
+              <rect x="296" y="16" width="6" height="8" rx="3" fill="#FFFFFF" />
+            </svg>
+            <div class="device-utterance">
+              <div class="device-label" id="preview-kind">Open an app on Android</div>
+              <p class="device-quote" id="preview-quote">“Hey Goldy, open YouTube for me.”</p>
+            </div>
+            <p class="device-reply" id="preview-reply" aria-live="polite">
+              Goldy looks for YouTube on your phone and opens it if installed.
+            </p>
+            <div class="lang-tabs" role="group" aria-label="Switch preview language">
+              <button type="button" class="lang-tab" data-lang="en" aria-pressed="true">English</button>
+              <button type="button" class="lang-tab" data-lang="bn" aria-pressed="false">বাংলা</button>
+              <button type="button" class="lang-tab" data-lang="hi" aria-pressed="false">हिन्दी</button>
+              <button type="button" class="lang-tab" data-lang="ta" aria-pressed="false">தமிழ்</button>
+            </div>
+          </div>
+          <figcaption>Choose a language to see a sample command. This preview uses text only.</figcaption>
+        </figure>
       </div>
+    </section>
 
-      <div class="card">
-        <h2>iOS (KMP + Swift IPA)</h2>
-        <p>ARM64 native Compose Multiplatform host with ReplayKit Broadcast Extension (&lt;15 MB RAM) and Obsidian-Aura Dynamic Island ActivityKit HUD.</p>
-        <a class="btn alt" href="https://github.com/Golden007-prog/goldy/releases/latest">Download ARM64 IPA</a>
-        <div class="meta">Bundle: <code>in.goldenskaraoke.sankalp.ios</code> · Built on macOS-15 CI</div>
+    <section class="section-tight" aria-label="Inside Goldy">
+      <div class="container">
+        <dl class="metrics-grid">
+          <div class="metric-item">
+            <dt>32</dt>
+            <dd>Offline planners for everyday questions</dd>
+          </div>
+          <div class="metric-item">
+            <dt>524,288</dt>
+            <dd>Presets across those planners, each with a quantity and a second value such as pace or price</dd>
+          </div>
+          <div class="metric-item">
+            <dt>8</dt>
+            <dd>Progress rings based on your own activity</dd>
+          </div>
+          <div class="metric-item">
+            <dt>12</dt>
+            <dd>Indian languages in the offline travel phrasebook</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section" id="capabilities">
+      <div class="container">
+        <h2>Everyday tools in Goldy</h2>
+        <p>Start in Life to track a habit, or open Voice to try a shortcut. Some voice and camera features need an internet connection and permission to use your phone’s microphone or camera.</p>
+
+        <div class="cap-grid">
+          <article class="cap-item">
+            <h3>Keep a daily log</h3>
+            <p>Record water, reading, workouts and tasks. Check this month’s savings or see how many glasses of water you’ve logged today.</p>
+            <p class="cap-detail">“How much have I saved?”</p>
+          </article>
+
+          <article class="cap-item">
+            <h3>Plan with your own numbers</h3>
+            <p>Estimate reading time, fuel or workout breaks. Start with a preset or type a new quantity and pace. The calculations run on your phone.</p>
+            <p class="cap-detail">“Finish 150 pages at 25 pages per day.”</p>
+          </article>
+
+          <article class="cap-item">
+            <h3>Try two actions together</h3>
+            <p>Combine compatible commands in one request. Switch the theme and open a Life tab, or log a glass of water and open Focus.</p>
+            <p class="cap-detail">“Switch to white mode and open Books.”</p>
+          </article>
+
+          <article class="cap-item">
+            <h3>Travel with a phrasebook</h3>
+            <p>Look up a bus stop question, ask for drinking water or thank someone. The phrasebook works offline and offers larger text to show another person.</p>
+            <p class="cap-detail">“Open phrasebook.”</p>
+          </article>
+
+          <article class="cap-item">
+            <h3>Choose your voice</h3>
+            <p>Pick a language or dialect and preview how replies sound. You can also record a short reading in a supported language to try your own voice.</p>
+            <p class="cap-detail">“Change language.”</p>
+          </article>
+
+          <article class="cap-item">
+            <h3>Read a label on Android</h3>
+            <p>Open the camera in Goldy and hold the label steady. Ask about a product or its instructions, then check the original label for details.</p>
+            <p class="cap-detail">“What is this product?”</p>
+          </article>
+        </div>
+
+        <aside class="safety-panel" aria-label="Safety controls">
+          <h3>Stay in control</h3>
+          <p>Confirm payments and enter private details yourself. Keep passwords, PINs and one-time codes out of voice requests.</p>
+          <ul class="safety-list">
+            <li>Goldy checks for payment and checkout controls before tapping on Android.</li>
+            <li>Use the emergency card to save a contact and blood group. You confirm emergency calls in the phone app.</li>
+            <li>On Android, say “Goldy stop” to pause a reply or “stop listening” to turn off hands-free listening.</li>
+          </ul>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="sarvam-stack">
+      <div class="container">
+        <h2>Try these commands in the app</h2>
+        <p>Type an example as shown, then change the numbers to suit your day.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Activity</th>
+                <th scope="col">Try saying</th>
+                <th scope="col">What happens</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="num">1</td>
+                <th scope="row">Water</th>
+                <td>Log 1 glass of water</td>
+                <td>Adds a glass to today’s count.</td>
+              </tr>
+              <tr>
+                <td class="num">2</td>
+                <th scope="row">Savings</th>
+                <td>Saved 500 rupees</td>
+                <td>Adds ₹500 to your monthly log. No money moves.</td>
+              </tr>
+              <tr>
+                <td class="num">3</td>
+                <th scope="row">Tasks</th>
+                <td>Add task buy groceries</td>
+                <td>Adds “buy groceries” to Focus.</td>
+              </tr>
+              <tr>
+                <td class="num">4</td>
+                <th scope="row">Workout</th>
+                <td>Rest 30 seconds between 4 sets</td>
+                <td>Counts three breaks for a total of 1 minute 30 seconds.</td>
+              </tr>
+              <tr>
+                <td class="num">5</td>
+                <th scope="row">Travel</th>
+                <td>Drive 120 km at 15 km per litre</td>
+                <td>Estimates 8 litres of fuel for the trip.</td>
+              </tr>
+              <tr>
+                <td class="num">6</td>
+                <th scope="row">Shared bill</th>
+                <td>Split 2400 among 4 with 10% tip</td>
+                <td>Includes the tip and gives ₹660 per person.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="container">
+        <h2>Get Goldy for your phone</h2>
+        <p>Both links open Goldy’s latest release on GitHub. Check the version and the files listed for your phone before installing.</p>
+
+        <div class="install-grid">
+          <article class="install-box">
+            <h3>Android</h3>
+            <p>Look for the Android installer in the release files. After installation, open Voice to choose which hands-free features to enable.</p>
+            <a class="btn-primary" href="https://github.com/Golden007-prog/goldy/releases/latest">Check Android downloads</a>
+          </article>
+
+          <article class="install-box">
+            <h3>iPhone</h3>
+            <p>Check the release notes for iPhone availability and installation instructions. Phone controls and camera features vary by device.</p>
+            <a class="btn-secondary" href="https://github.com/Golden007-prog/goldy/releases/latest">Check iPhone availability</a>
+          </article>
+        </div>
+
+        <div class="note-box">
+          <strong>Looking for v5.0.0?</strong> This page describes build 8. Published downloads may be for an earlier version.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <p style="color:var(--text);font-weight:600;margin-bottom:8px;">Goldy v5.0.0 · Build 8</p>
+        <p>Built by Oikantik Basu.</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Golden007-prog/goldy">GitHub repository</a>
+        <a href="https://github.com/Golden007-prog/goldy/releases">All releases</a>
+        <a href="/api/og/judge">Share card</a>
       </div>
     </div>
+  </footer>
 
-    <div class="card" style="margin-bottom:16px;">
-      <h2>Flagship Always-On Workflows</h2>
-      <ol>
-        <li><strong>W-0001 Zero-Touch PDF Reader</strong>: Detects stumbled words + full sentence bounds, whispers mother-tongue meaning via Bulbul v4-flash.</li>
-        <li><strong>W-0521 Cross-App Co-Pilot</strong>: Guided navigation across BookMyShow, Swiggy, IRCTC &amp; DigiLocker with hard gold <code>PAYMENT_GUARD_STOP</code> before Pay/UPI/OTP.</li>
-        <li><strong>W-0750 / W-0752 Bilingual Call Relay</strong>: Auto-detects caller language (Sarvam LID), speaks courteous AI disclosure with elder honorifics, and blocks banking OTP leaks.</li>
-      </ol>
-    </div>
+  <script>
+    (function () {
+      var samples = {
+        en: {
+          state: "English",
+          kind: "Open an app on Android",
+          quote: "“Hey Goldy, open YouTube for me.”",
+          reply: "Goldy looks for YouTube on your phone and opens it if installed."
+        },
+        bn: {
+          state: "বাংলা",
+          kind: "Track water",
+          quote: "“জল খেলাম।”",
+          reply: "Goldy adds one glass to today’s water log."
+        },
+        hi: {
+          state: "हिन्दी",
+          kind: "Review savings",
+          quote: "“कितना बचाया?”",
+          reply: "Goldy shows how much you’ve logged in savings this month."
+        },
+        ta: {
+          state: "தமிழ்",
+          kind: "Open your reading shelf",
+          quote: "“புத்தகங்களைத் திற”",
+          reply: "Goldy opens Books in the Life tab."
+        }
+      };
 
-    <div class="card">
-      <h2>Verification Metadata (GCP <code>goldy-518810</code>)</h2>
-      <div class="meta"><span class="ok">SHA-1:</span> <code>97:00:7A:9E:D6:4D:47:DE:28:98:47:40:A6:2B:64:DD:9D:60:96:11</code></div>
-      <div class="meta"><span class="ok">SHA-256:</span> <code>AF:B4:AE:AC:2C:86:42:98:97:38:54:06:C9:FC:75:8A:CD:8B:44:E2:FC:6A:CE:A0:3A:32:1B:B8:2B:1B:90:0A</code></div>
-      <div class="meta"><span class="ok">OAuth Callback:</span> <code>https://rxtwlaxkkmbhjfrldchi.supabase.co/auth/v1/callback</code></div>
-    </div>
+      var stateEl = document.getElementById("preview-state");
+      var kindEl = document.getElementById("preview-kind");
+      var quoteEl = document.getElementById("preview-quote");
+      var replyEl = document.getElementById("preview-reply");
+      var buttons = document.querySelectorAll(".lang-tab");
 
-    <footer>
-      Source repository: <a href="https://github.com/Golden007-prog/goldy">github.com/Golden007-prog/goldy</a> ·
-      Sarvam AI Year-End Hackathon (Dec 25–30, 2026) ·
-      Live streak card: <a href="/api/og/judge">/api/og/judge</a>
-    </footer>
-  </div>
-  <div class="edge"></div>
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var key = btn.getAttribute("data-lang");
+          var item = samples[key];
+          if (!item) return;
+          stateEl.textContent = item.state;
+          kindEl.textContent = item.kind;
+          quoteEl.lang = key;
+          quoteEl.textContent = item.quote;
+          replyEl.textContent = item.reply;
+          buttons.forEach(function (other) {
+            other.setAttribute("aria-pressed", other === btn ? "true" : "false");
+          });
+        });
+      });
+    })();
+  </script>
 </body>
 </html>

@@ -1,5 +1,9 @@
 package `in`.goldenskaraoke.sankalp
 
+import `in`.goldenskaraoke.sankalp.brain.LocalCommands
+import `in`.goldenskaraoke.sankalp.brain.VoiceLevel
+import `in`.goldenskaraoke.sankalp.ui.GoldyDarkMonochromePalette
+import `in`.goldenskaraoke.sankalp.ui.GoldyLightMonochromePalette
 import android.Manifest
 import android.app.NotificationManager
 import android.app.Service
@@ -113,6 +117,7 @@ class SkydiveOverlayService : Service() {
         var instance: SkydiveOverlayService? = null
         @Volatile
         var isRunning: Boolean = false
+        var appForeground by mutableStateOf(false)
     }
 
     private lateinit var wm: WindowManager
@@ -145,8 +150,16 @@ class SkydiveOverlayService : Service() {
     private var targetNormY by mutableStateOf(0.45f)
     private var isBusy by mutableStateOf(false)
 
+    private val themePrefs by lazy { getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE) }
+    private var light by mutableStateOf(false)
+    private val themeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { pref, key ->
+        if (key == "ui_monochrome_light") light = pref.getString(key, "false") == "true"
+    }
+
     override fun onCreate() {
         super.onCreate()
+        light = themePrefs.getString("ui_monochrome_light", "false") == "true"
+        themePrefs.registerOnSharedPreferenceChangeListener(themeListener)
         instance = this
         isRunning = true
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -221,7 +234,7 @@ class SkydiveOverlayService : Service() {
         val savedLocale = v3Prefs.getString("active_voice_locale", locale).orEmpty().ifBlank { locale }
         val strictLang = v3Prefs.getString("voice_strict_lang", "true") != "false"
         locale = savedLocale
-        val shouldListen = getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
+        val shouldListen = ReminderReceiver.currentOwner(this) != null && getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
             .getBoolean("always_listen_v43", true)
         if (shouldListen) {
             voiceEngine?.start(savedLocale, strictLang)
@@ -247,6 +260,17 @@ class SkydiveOverlayService : Service() {
             setViewTreeViewModelStoreOwner(lifecycleOwner)
             setViewTreeSavedStateRegistryOwner(lifecycleOwner)
             setContent {
+                val palette = if (light) GoldyLightMonochromePalette else GoldyDarkMonochromePalette
+                if (appForeground && activeInkOps.isEmpty()) return@setContent
+                val active = capsuleVisible || isBusy || activeInkOps.isNotEmpty()
+                if (!active) {
+                    if (!appForeground) Canvas(Modifier.fillMaxSize()) {
+                        drawRect(palette.ink.copy(alpha = 0.5f),
+                            topLeft = Offset(0f, size.height - 2.dp.toPx()),
+                            size = Size(size.width, 2.dp.toPx()))
+                    }
+                    return@setContent
+                }
                 val inf = rememberInfiniteTransition(label = "edgeAura")
                 val shift by inf.animateFloat(
                     initialValue = 0f,
@@ -261,13 +285,13 @@ class SkydiveOverlayService : Service() {
                     label = "pulse"
                 )
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    // 1. Razor-thin bottom AmbientEdgeGlowBar (2.5dp dormant, 4.5dp active)
-                    val barHeight = if (capsuleVisible || isBusy) 4.5.dp.toPx() else 2.5.dp.toPx()
+                    // 1. Minimalist monochrome bottom AmbientEdgeGlowBar (2dp dormant, 3.5dp active)
+                    val barHeight = if (capsuleVisible || isBusy) 3.5.dp.toPx() else 2.dp.toPx()
                     val edgeBrush = Brush.horizontalGradient(
                         colors = when (capsuleMode) {
-                            "payment_guard" -> listOf(Color(0xFFF59E0B), Color(0xFFFBBF24), Color(0xFFF43F5E), Color(0xFFFBBF24))
-                            "call_relay" -> listOf(Color(0xFF34D399), Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFF34D399))
-                            else -> listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFFBBF24), Color(0xFF38BDF8))
+                            "payment_guard" -> listOf(Color(0xFFD97706), palette.caution, palette.danger, palette.caution)
+                            "call_relay" -> listOf(Color(0xFF059669), palette.live, palette.ink, palette.live)
+                            else -> listOf(palette.border, palette.ink, palette.muted, palette.border)
                         },
                         startX = -size.width * shift,
                         endX = size.width * (2f - shift)
@@ -277,11 +301,11 @@ class SkydiveOverlayService : Service() {
                         topLeft = Offset(0f, size.height - barHeight),
                         size = Size(size.width, barHeight)
                     )
-                    // Soft upward bloom halo directly above the 2.5dp line
-                    val glowH = if (capsuleVisible || isBusy) 18.dp.toPx() else 8.dp.toPx()
+                    // Subtle upward monochrome bloom
+                    val glowH = if (capsuleVisible || isBusy) 14.dp.toPx() else 6.dp.toPx()
                     drawRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0x4438BDF8)),
+                            colors = listOf(Color.Transparent, Color(0x33FFFFFF)),
                             startY = size.height - glowH,
                             endY = size.height
                         ),
@@ -297,7 +321,7 @@ class SkydiveOverlayService : Service() {
                             "payment_guard" -> {
                                 val r = 56.dp.toPx() * pulse
                                 drawRoundRect(
-                                    color = Color(0xFFFBBF24),
+                                    color = palette.caution,
                                     topLeft = Offset(cx - r * 1.4f, cy - 28.dp.toPx()),
                                     size = Size(r * 2.8f, 56.dp.toPx()),
                                     cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
@@ -307,26 +331,26 @@ class SkydiveOverlayService : Service() {
                             "ripple" -> {
                                 val r = 18.dp.toPx() + 34.dp.toPx() * shift
                                 drawCircle(
-                                    color = Color(0xFF38BDF8).copy(alpha = (1f - shift) * 0.9f),
+                                    color = palette.ink.copy(alpha = (1f - shift) * 0.9f),
                                     radius = r,
                                     center = Offset(cx, cy),
                                     style = Stroke(width = 3.dp.toPx())
                                 )
                                 drawCircle(
-                                    color = Color(0xFF38BDF8),
+                                    color = palette.ink,
                                     radius = 9.dp.toPx(),
                                     center = Offset(cx, cy)
                                 )
                             }
                             "reader" -> {
                                 drawRoundRect(
-                                    color = Color(0x4038BDF8),
+                                    color = palette.ink.copy(alpha = 0.25f),
                                     topLeft = Offset(cx - 110.dp.toPx(), cy - 18.dp.toPx()),
                                     size = Size(220.dp.toPx(), 36.dp.toPx()),
                                     cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
                                 )
                                 drawRoundRect(
-                                    color = Color(0xFF38BDF8),
+                                    color = palette.ink,
                                     topLeft = Offset(cx - 110.dp.toPx(), cy - 18.dp.toPx()),
                                     size = Size(220.dp.toPx(), 36.dp.toPx()),
                                     cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
@@ -339,10 +363,10 @@ class SkydiveOverlayService : Service() {
                     // 3. Vector ink callouts from Skydive Router
                     activeInkOps.forEach { op ->
                         val c = when (op.color) {
-                            "red" -> Color(0xFFF43F5E)
-                            "emerald" -> Color(0xFF34D399)
-                            "amber" -> Color(0xFFFBBF24)
-                            else -> Color(0xFF38BDF8)
+                            "red" -> palette.danger
+                            "emerald" -> palette.live
+                            "amber" -> palette.caution
+                            else -> palette.ink
                         }
                         val pt = Offset(
                             op.x.coerceIn(0.08f, 0.92f) * size.width,
@@ -379,6 +403,8 @@ class SkydiveOverlayService : Service() {
             setViewTreeViewModelStoreOwner(lifecycleOwner)
             setViewTreeSavedStateRegistryOwner(lifecycleOwner)
             setContent {
+                val palette = if (light) GoldyLightMonochromePalette else GoldyDarkMonochromePalette
+                if (appForeground && !callTakeoverVisible && !isCameraBarMode) return@setContent
                 val inf = rememberInfiniteTransition(label = "waveAnim")
                 val phase by inf.animateFloat(
                     initialValue = 0f,
@@ -388,9 +414,9 @@ class SkydiveOverlayService : Service() {
                 )
                 if (isCameraBarMode) {
                     Surface(
-                        color = Color(0xD80E1320),
+                        color = palette.surface,
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, Color(0x8838BDF8)),
+                        border = BorderStroke(1.dp, palette.border),
                         modifier = Modifier.padding(horizontal = 8.dp)
                     ) {
                         Row(
@@ -406,14 +432,14 @@ class SkydiveOverlayService : Service() {
                                         activeCameraMode = m
                                         showAmbientCapsule("Camera AR · ${m.shortLabel}", m.description, "reader", 0.5f, 0.4f)
                                     },
-                                    color = if (m == activeCameraMode) Color(0xFF38BDF8) else Color(0xFF06080F),
+                                    color = if (m == activeCameraMode) palette.ink else palette.surface,
                                     shape = RoundedCornerShape(999.dp)
                                 ) {
                                     Text(
                                         m.shortLabel,
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                         fontSize = 11.sp,
-                                        color = if (m == activeCameraMode) Color(0xFF06080F) else Color(0xFFF8FAFC),
+                                        color = if (m == activeCameraMode) palette.onInk else palette.text,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -429,10 +455,10 @@ class SkydiveOverlayService : Service() {
                             exit = slideOutVertically(tween(220)) { it / 2 } + fadeOut(tween(180))
                         ) {
                             Surface(
-                                color = Color(0xFF0A101E),
+                                color = palette.surface,
                                 shadowElevation = 18.dp,
                                 shape = RoundedCornerShape(26.dp),
-                                border = BorderStroke(1.5.dp, Color(0xFF34D399)),
+                                border = BorderStroke(1.5.dp, palette.live),
                                 modifier = Modifier
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                                     .width(340.dp)
@@ -450,7 +476,7 @@ class SkydiveOverlayService : Service() {
                                             "$callSourceLabel · $callCallerName",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF34D399),
+                                            color = palette.live,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -458,21 +484,21 @@ class SkydiveOverlayService : Service() {
                                             if (GoldyClonedCallAutopilot.isMicBlockedByGoldy) "MIC BLOCKED" else "PREVIEW MODE",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFFBBF24)
+                                            color = palette.caution
                                         )
                                     }
                                     Text(
                                         callStatusText,
                                         fontSize = 12.sp,
                                         lineHeight = 17.sp,
-                                        color = Color(0xFFF8FAFC)
+                                        color = palette.text
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         Button(
                                             onClick = { GoldyClonedCallAutopilot.onUserStartTalking(this@SkydiveOverlayService) },
                                             modifier = Modifier.weight(1.4f).height(44.dp),
                                             shape = RoundedCornerShape(999.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF34D399), contentColor = Color(0xFF06080F))
+                                            colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = palette.onInk)
                                         ) {
                                             Text("Start Talking", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                         }
@@ -482,9 +508,9 @@ class SkydiveOverlayService : Service() {
                                             },
                                             modifier = Modifier.weight(1f).height(44.dp),
                                             shape = RoundedCornerShape(999.dp),
-                                            border = BorderStroke(1.dp, Color(0xFF38BDF8))
+                                            border = BorderStroke(1.dp, palette.ink)
                                         ) {
-                                            Text("Talk For Me", fontSize = 11.sp, color = Color(0xFF38BDF8))
+                                            Text("Talk For Me", fontSize = 11.sp, color = palette.ink)
                                         }
                                     }
                                 }
@@ -497,14 +523,14 @@ class SkydiveOverlayService : Service() {
                             exit = slideOutVertically(tween(280)) { it / 2 } + fadeOut(tween(240))
                         ) {
                             val rimColor = when (capsuleMode) {
-                                "payment_guard" -> Color(0xFFFBBF24)
-                                "call_relay" -> Color(0xFF34D399)
-                                else -> Color(0xFF38BDF8)
+                                "payment_guard" -> palette.caution
+                                "call_relay", "listening" -> palette.live
+                                else -> palette.ink
                             }
                             Surface(
-                                color = Color(0xFA0C1222),
-                                shape = RoundedCornerShape(26.dp),
-                                border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(rimColor, Color(0xFF818CF8), Color(0xFFFBBF24)))),
+                                color = palette.surface,
+                                shape = RoundedCornerShape(22.dp),
+                                border = BorderStroke(1.dp, rimColor.copy(alpha = 0.65f)),
                                 modifier = Modifier
                                     .padding(horizontal = 16.dp, vertical = 6.dp)
                                     .width(328.dp)
@@ -521,7 +547,7 @@ class SkydiveOverlayService : Service() {
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(rimColor))
                                             Text(
                                                 capsuleTitle,
@@ -532,17 +558,15 @@ class SkydiveOverlayService : Service() {
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        // Mini live waveform equalizer
-                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            for (i in 0 until 8) {
-                                                val h = (4f + 8f * ((sin(phase + i * 0.85f) + 1f) / 2f)).dp
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(2.5.dp)
-                                                        .height(h)
-                                                        .clip(RoundedCornerShape(2.dp))
-                                                        .background(rimColor)
-                                                )
+                                        if (capsuleMode == "listening") {
+                                            Canvas(Modifier.width(40.dp).height(18.dp)) {
+                                                val level = VoiceLevel.amplitude
+                                                for (i in 0 until 8) {
+                                                    val x = (i + 0.5f) * size.width / 8f
+                                                    val y = size.height * (0.08f + level * (0.28f + 0.13f * sin(phase + i * 0.85f)))
+                                                    drawLine(rimColor, Offset(x, center.y - y), Offset(x, center.y + y),
+                                                        2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                                }
                                             }
                                         }
                                     }
@@ -552,28 +576,28 @@ class SkydiveOverlayService : Service() {
                                             capsuleSubtitle,
                                             fontSize = 13.sp,
                                             lineHeight = 18.sp,
-                                            color = Color(0xFFF8FAFC),
+                                            color = palette.text,
                                             maxLines = 3,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "Auto-fades in 6s · Double-tap to stop in 0 ms",
+                                        "Double-tap to stop",
                                         fontSize = 10.sp,
-                                        color = Color(0xFFCBD5E1)
+                                        color = palette.muted
                                     )
                                 }
                             }
                         }
 
-                        // Tiny dormant ambient edge wake handle (zero app obstruction!)
-                        Surface(
-                            color = Color(0xCC0E1320),
+                        // The full app already has a microphone button and a Stop action.
+                        if (!appForeground) Surface(
+                            color = palette.surface,
                             shape = RoundedCornerShape(999.dp),
                             border = BorderStroke(
                                 1.dp,
-                                if (isBusy) Color(0xFFFBBF24) else Color(0x8838BDF8)
+                                if (isBusy) palette.ink else palette.borderStrong
                             ),
                             modifier = Modifier
                                 .pointerInput(Unit) {
@@ -594,7 +618,7 @@ class SkydiveOverlayService : Service() {
                                         .width(34.dp)
                                         .height(3.dp)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(if (isBusy) Color(0xFFFBBF24) else Color(0xFF38BDF8))
+                                        .background(if (isBusy) palette.muted else palette.ink)
                                 )
                             }
                         }
@@ -656,9 +680,10 @@ class SkydiveOverlayService : Service() {
         targetY: Float = 0.45f
     ) {
         serviceScope.launch {
-            capsuleTitle = title
-            capsuleSubtitle = subtitle
+            capsuleTitle = `in`.goldenskaraoke.sankalp.brain.CommandSafety.redactOtp(title).first
+            capsuleSubtitle = `in`.goldenskaraoke.sankalp.brain.CommandSafety.redactOtp(subtitle).first
             capsuleMode = mode
+            VoiceLevel.capsule.value = VoiceLevel.Capsule(capsuleTitle, capsuleSubtitle, mode == "listening")
             targetNormX = targetX
             targetNormY = targetY
             capsuleVisible = true
@@ -666,6 +691,7 @@ class SkydiveOverlayService : Service() {
             autoFadeJob = serviceScope.launch {
                 delay(6_000L)
                 capsuleVisible = false
+                VoiceLevel.capsule.value = null
                 activeInkOps.clear()
                 capsuleMode = "idle"
             }
@@ -699,6 +725,7 @@ class SkydiveOverlayService : Service() {
     private fun dismissCapsule() {
         autoFadeJob?.cancel()
         capsuleVisible = false
+        VoiceLevel.capsule.value = null
         activeInkOps.clear()
         capsuleMode = "idle"
     }
@@ -713,10 +740,10 @@ class SkydiveOverlayService : Service() {
         }
     }
 
-    fun dismissCallTakeover() {
+    fun dismissCallTakeover(showMicLive: Boolean = true) {
         serviceScope.launch {
             callTakeoverVisible = false
-            showAmbientCapsule("Mic Live", "You are talking now. Say 'Goldy stop' anytime.", "call_relay")
+            if (showMicLive) showAmbientCapsule("Mic Live", "You are talking now. Say 'Goldy stop' anytime.", "call_relay")
         }
     }
 
@@ -763,10 +790,32 @@ class SkydiveOverlayService : Service() {
                 showAmbientCapsule("Typing Mode Ready", "Speak now — Goldy will type into the active box.", "listening")
             }
             is PhoneVoiceController.CommandOutcome.HandledLocally -> {
-                `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary = out.message
-                showAmbientCapsule("Goldy", out.message, "ripple")
-                if (out.message.length <= 120) {
-                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal(out.message)
+                if (out.message.startsWith("__NAV__:")) {
+                    val payload = out.message.removePrefix("__NAV__:")
+                    val op = payload.substringBefore("|")
+                    val msg = payload.substringAfter("|", "Done.")
+                    val ops = op.split(',').map { step ->
+                        if (step.startsWith("theme:")) {
+                            val current = v3Prefs.getString("ui_monochrome_light", "false") == "true"
+                            val light = step == "theme:light" || (step == "theme:toggle" && !current)
+                            v3Prefs.edit().putString("ui_monochrome_light", light.toString()).apply()
+                            if (light) "theme:light" else "theme:dark"
+                        } else step
+                    }
+                    LocalCommands.pendingNavigation.value = LocalCommands.NAV + ops.joinToString(",") + "|" + msg
+                    if (ops.any { !it.startsWith("theme:") }) runCatching {
+                        startActivity(Intent(this, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    }
+                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary = msg
+                    showAmbientCapsule("Goldy", msg, "ripple")
+                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal(msg)
+                } else {
+                    `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary = out.message
+                    showAmbientCapsule("Goldy", out.message, "ripple")
+                    if (out.message.length <= 120) {
+                        `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal(out.message)
+                    }
                 }
             }
             is PhoneVoiceController.CommandOutcome.NeedsCameraVision -> {
@@ -876,7 +925,7 @@ class SkydiveOverlayService : Service() {
             .putBoolean("always_listen_v41", enabled)
             .putBoolean("always_listen", enabled)
             .apply()
-        if (enabled) voiceEngine?.start(locale, strict) else voiceEngine?.stop()
+        if (enabled && ReminderReceiver.currentOwner(this) != null) voiceEngine?.start(locale, strict) else voiceEngine?.stop()
     }
 
     fun updateVoiceLocale(newLocale: String, strict: Boolean) {
@@ -890,7 +939,7 @@ class SkydiveOverlayService : Service() {
 
     fun ensureListeningIfArmed(newLocale: String, strict: Boolean = true) {
         locale = newLocale.ifBlank { locale }
-        val shouldListen = getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
+        val shouldListen = ReminderReceiver.currentOwner(this) != null && getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
             .getBoolean("always_listen_v43", true)
         if (shouldListen && !`in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.isManualRecording) {
             voiceEngine?.start(locale, strict)
@@ -898,6 +947,7 @@ class SkydiveOverlayService : Service() {
     }
 
     private fun emergencyStop() {
+        GoldyClonedCallAutopilot.stop(this)
         autoFadeJob?.cancel()
         activeInkOps.clear()
         bridge.stopAudio()
@@ -940,6 +990,9 @@ class SkydiveOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        VoiceLevel.capsule.value = null
+        themePrefs.unregisterOnSharedPreferenceChangeListener(themeListener)
+        GoldyClonedCallAutopilot.stop(this)
         isRunning = false
         instance = null
         autoFadeJob?.cancel()

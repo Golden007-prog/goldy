@@ -1,5 +1,7 @@
 package `in`.goldenskaraoke.sankalp
 
+import `in`.goldenskaraoke.sankalp.brain.VoiceLevel
+import `in`.goldenskaraoke.sankalp.brain.CommandSafety
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
@@ -230,6 +232,7 @@ class GoldyTouchlessVoiceEngine(
                     nowMs < AndroidAudioCoordinator.muteVadUntilMs ||
                     (nowMs - AndroidAudioCoordinator.lastPlaybackEndedAtMs) < 420L
                 ) {
+                    if (!AndroidAudioCoordinator.isManualRecording) VoiceLevel.reset()
                     inSpeech = false
                     consecutiveSpeech = 0
                     trailingSilence = 0
@@ -240,6 +243,7 @@ class GoldyTouchlessVoiceEngine(
                 }
 
                 val rms = computeRms(frame, read)
+                VoiceLevel.sample(rms)
                 val threshold = max(noiseFloor * 1.85, 190.0)
                 val isVoice = rms > threshold
 
@@ -297,6 +301,7 @@ class GoldyTouchlessVoiceEngine(
         } catch (t: Throwable) {
             Log.w(TAG, "VAD loop ended: ${t.message}")
         } finally {
+            if (!AndroidAudioCoordinator.isManualRecording) VoiceLevel.reset()
             Log.i(TAG, "Closed steady AudioRecord stream.")
             AndroidAudioCoordinator.isBackgroundVadRunning = false
             synchronized(this) {
@@ -358,8 +363,9 @@ class GoldyTouchlessVoiceEngine(
     private fun processSingleWav(wavBytes: ByteArray) {
         val transcript = callSaarasTranscribe(wavBytes, localeTag, strictLanguage)
         if (transcript.isBlank()) return
-        Log.i(TAG, "Heard ($localeTag/strict=$strictLanguage): $transcript")
-        AndroidAudioCoordinator.lastHeardTranscript = transcript
+        AndroidAudioCoordinator.lastHeardTranscript =
+            if (CommandSafety.blocksCommand(transcript) || CommandSafety.isSensitiveField(transcript)) "Private command"
+            else CommandSafety.redactOtp(transcript).first
 
         // 1. Explicit "stop listening" disables Always Listen completely
         if (BasicActions90kEngine.isStopListeningCompletely(transcript)) {

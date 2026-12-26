@@ -15,7 +15,11 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,7 +85,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
     private var imageCapture: ImageCapture? = null
     private var statusText by mutableStateOf("Aim at any product — auto-scanning in 1s...")
     private var explanationText by mutableStateOf("")
-    private var isScanning by mutableStateOf(true)
+    private var isScanning by mutableStateOf(false)
     private val bridge = PlatformBridge()
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -92,6 +96,12 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
             .ifBlank { "What is this product and how do I use it?" }
         val locale = intent.getStringExtra(EXTRA_LOCALE).orEmpty().ifBlank { "en-IN" }
 
+        val autoScan = !intent.getStringExtra(EXTRA_QUESTION).isNullOrBlank()
+        isScanning = autoScan
+        if (!autoScan) statusText = "Frame a label. Tap Scan to send a photo for an explanation."
+        val palette = if (bridge.getLocalPref("ui_monochrome_light") == "true")
+            `in`.goldenskaraoke.sankalp.ui.GoldyLightMonochromePalette
+        else `in`.goldenskaraoke.sankalp.ui.GoldyDarkMonochromePalette
         setContent {
             LaunchedEffect(Unit) {
                 delay(1250L)
@@ -100,14 +110,20 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                 }
             }
 
-            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF06080F))) {
+            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF050505))) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         PreviewView(ctx).also { previewView ->
+                            previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                             val providerFuture = ProcessCameraProvider.getInstance(ctx)
                             providerFuture.addListener({
-                                val provider = providerFuture.get()
+                                if (isFinishing || isDestroyed) return@addListener
+                                val provider = runCatching { providerFuture.get() }.getOrElse {
+                                    isScanning = false
+                                    statusText = "Couldn’t start the camera. Close and try again."
+                                    return@addListener
+                                }
                                 val preview = Preview.Builder().build().also {
                                     it.setSurfaceProvider(previewView.surfaceProvider)
                                 }
@@ -123,36 +139,71 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                                         preview,
                                         cap
                                     )
+                                }.onFailure {
+                                    imageCapture = null
+                                    isScanning = false
+                                    statusText = "Allow camera access, then reopen the camera."
                                 }
                             }, ContextCompat.getMainExecutor(ctx))
                         }
                     }
                 )
 
-                // Minimal Frosted Header
+                // Precision Monochrome 4-Corner Auto-Snap Viewfinder Reticle
+                Canvas(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(bottom = 120.dp)
+                        .size(230.dp)
+                ) {
+                    // Dual stroke keeps each corner visible on a bright or dark scene.
+                    for (outline in listOf(true, false)) {
+                    val c = if (outline) Color.Black.copy(alpha = 0.65f) else Color.White
+                    val sw = if (outline) 4.dp.toPx() else 2.dp.toPx()
+                    val l = 28.dp.toPx()
+                    // Top-left
+                    drawLine(c, Offset(0f, 0f), Offset(l, 0f), sw, StrokeCap.Round)
+                    drawLine(c, Offset(0f, 0f), Offset(0f, l), sw, StrokeCap.Round)
+                    // Top-right
+                    drawLine(c, Offset(size.width, 0f), Offset(size.width - l, 0f), sw, StrokeCap.Round)
+                    drawLine(c, Offset(size.width, 0f), Offset(size.width, l), sw, StrokeCap.Round)
+                    // Bottom-left
+                    drawLine(c, Offset(0f, size.height), Offset(l, size.height), sw, StrokeCap.Round)
+                    drawLine(c, Offset(0f, size.height), Offset(0f, size.height - l), sw, StrokeCap.Round)
+                    // Bottom-right
+                    drawLine(c, Offset(size.width, size.height), Offset(size.width - l, size.height), sw, StrokeCap.Round)
+                    drawLine(c, Offset(size.width, size.height), Offset(size.width, size.height - l), sw, StrokeCap.Round)
+                    // Center crosshair
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    drawCircle(c.copy(alpha = 0.65f), if (outline) 5.dp.toPx() else 3.dp.toPx(), Offset(cx, cy))
+                    }
+                }
+
+                // Minimal Monochrome Header
                 Surface(
-                    color = Color(0xCC0E1320),
+                    color = palette.surface,
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color(0x6638BDF8)),
+                    border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
                         .padding(top = 14.dp, start = 16.dp, end = 16.dp)
                 ) {
                     Text(
-                        "Goldy Camera · Hands-Free Vision",
-                        color = Color(0xFFF8FAFC),
+                        if (autoScan) "Goldy Camera · Auto-Scan" else "Goldy Camera",
+                        color = palette.text,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
 
-                // Bottom Explanation Card
+                // Bottom Monochrome Explanation Sheet
                 Surface(
-                    color = Color(0xE80E1320),
+                    color = palette.surface,
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    border = BorderStroke(1.dp, Color(0x6638BDF8)),
+                    border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -167,7 +218,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                             if (explanationText.isBlank()) statusText else "What I see & how to use it",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF38BDF8)
+                            color = palette.text
                         )
                         if (explanationText.isNotBlank()) {
                             Column(
@@ -180,7 +231,7 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                                     explanationText,
                                     fontSize = 14.sp,
                                     lineHeight = 20.sp,
-                                    color = Color(0xFFF8FAFC)
+                                    color = palette.text
                                 )
                             }
                         }
@@ -195,14 +246,15 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
                                 },
                                 modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF06080F))
-                            ) { Text("Scan Again", fontWeight = FontWeight.Bold) }
+                                enabled = !isScanning,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = palette.onInk)
+                            ) { Text(if (isScanning) "Scanning…" else if (explanationText.isEmpty()) "Scan" else "Scan again", fontWeight = FontWeight.Bold) }
                             OutlinedButton(
                                 onClick = { bridge.stopAudio(); finish() },
                                 modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, Color(0xFFF43F5E))
-                            ) { Text("Stop & Close", color = Color(0xFFF43F5E), fontWeight = FontWeight.SemiBold) }
+                                border = BorderStroke(1.dp, palette.danger)
+                            ) { Text("Stop & Close", color = palette.danger, fontWeight = FontWeight.SemiBold) }
                         }
                     }
                 }
@@ -308,10 +360,12 @@ class TouchlessCameraVisionActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        SkydiveOverlayService.appForeground = true
         SkydiveOverlayService.instance?.pauseVoiceTemporarily(true)
     }
 
     override fun onPause() {
+        SkydiveOverlayService.appForeground = false
         SkydiveOverlayService.instance?.pauseVoiceTemporarily(false)
         super.onPause()
     }

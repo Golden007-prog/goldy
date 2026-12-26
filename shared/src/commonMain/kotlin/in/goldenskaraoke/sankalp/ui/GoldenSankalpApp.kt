@@ -1,5 +1,9 @@
 package `in`.goldenskaraoke.sankalp.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import `in`.goldenskaraoke.sankalp.brain.LocalCommands
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +33,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Create
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridView
@@ -80,9 +86,11 @@ import `in`.goldenskaraoke.sankalp.model.UserOnboardingProfile
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
+import `in`.goldenskaraoke.sankalp.network.GoogleAssertion
 import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -97,7 +105,20 @@ import kotlinx.serialization.json.Json
 @Composable
 fun GoldenSankalpApp(
     bridge: PlatformBridge,
-    onRequestNativeGoogleSignIn: (((String?) -> Unit) -> Unit)? = null
+    onRequestNativeGoogleSignIn: (((GoogleAssertion?) -> Unit) -> Unit)? = null
+) {
+    var session by remember { mutableStateOf(0) }
+    androidx.compose.runtime.key(session) {
+        GoldySession(bridge, onRequestNativeGoogleSignIn, onSignedOut = { session++ })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GoldySession(
+    bridge: PlatformBridge,
+    onRequestNativeGoogleSignIn: (((GoogleAssertion?) -> Unit) -> Unit)?,
+    onSignedOut: () -> Unit
 ) {
     val consumerRepo = remember { ConsumerRepository() }
     val legacyRepo = remember { SarvamSupabaseRepository() }
@@ -114,11 +135,13 @@ fun GoldenSankalpApp(
         else null
     }
 
-    if (restoredToken.isNotBlank() && consumerRepo.accessToken == null) {
-        consumerRepo.accessToken = restoredToken
-        consumerRepo.currentUserId = restoredUserId.ifBlank { null }
-        legacyRepo.userAccessToken = restoredToken
-        legacyRepo.signedInEmail = restoredEmail.ifBlank { null }
+    LaunchedEffect(Unit) {
+        if (restoredToken.isNotBlank() && consumerRepo.accessToken == null) {
+            consumerRepo.accessToken = restoredToken
+            consumerRepo.currentUserId = restoredUserId.ifBlank { null }
+            legacyRepo.userAccessToken = restoredToken
+            legacyRepo.signedInEmail = restoredEmail.ifBlank { null }
+        }
     }
 
     var isSignedIn by remember { mutableStateOf(restoredToken.isNotBlank()) }
@@ -131,16 +154,21 @@ fun GoldenSankalpApp(
             )
         )
     }
+    val currentAge = ConsumerHelpers.calculateAge(userProfile.birthDate).takeIf { it >= 0 }?.toString() ?: "Unknown"
     var showOnboarding by remember { mutableStateOf(restoredToken.isNotBlank() && restoredProfile?.onboardingCompleted != true) }
 
-    val familyList = remember { mutableStateListOf(*ConsumerHelpers.DEFAULT_FAMILY.toTypedArray()) }
+    val familyList = rememberFamilyList(bridge, isSignedIn)
     var selectedLangOption by remember {
         val savedOptId = bridge.getLocalPref("selected_lang_option_id", userProfile.preferredLocale.ifBlank { "en-IN" })
         mutableStateOf(LanguageAndVoiceCatalog.findLanguage(savedOptId))
     }
     var selectedLang by remember { mutableStateOf(IndicLanguage.byCode(selectedLangOption.sttCode)) }
     var strictLanguageLock by remember { mutableStateOf(bridge.getLocalPref("voice_strict_lang", "true") != "false") }
-    var isLightMode by remember { mutableStateOf(false) }
+    var isLightMode by remember { mutableStateOf(bridge.getLocalPref("ui_monochrome_light", "false") == "true") }
+
+    LaunchedEffect(isLightMode) {
+        bridge.setLocalPref("ui_monochrome_light", isLightMode.toString())
+    }
 
     LaunchedEffect(selectedLangOption.id, strictLanguageLock) {
         bridge.setLocalPref("selected_lang_option_id", selectedLangOption.id)
@@ -158,6 +186,7 @@ fun GoldenSankalpApp(
     var statusNote by remember { mutableStateOf<String?>(null) }
     var showLangSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
+    var switchingAccount by remember { mutableStateOf(false) }
 
     LaunchedEffect(statusNote) {
         if (statusNote != null && !isRecordingMic) {
@@ -198,7 +227,7 @@ fun GoldenSankalpApp(
             target == "post" -> activeTab = "post"
             target == "camera" -> {
                 bridge.requestMicAndCameraPermissions()
-                bridge.launchTouchlessCameraVision("What is this product and how do I use it?", selectedLang.code)
+                bridge.launchTouchlessCameraVision("", selectedLang.code)
             }
             target == "voice" -> activeTab = "voice"
             target == "overlay" -> {
@@ -236,11 +265,56 @@ fun GoldenSankalpApp(
         return Triple(spkId, mdl, vid)
     }
 
+    var openSheet by remember { mutableStateOf("") }
+    fun applyVoiceNav(op: String, msg: String) {
+        for (step in op.split(',')) when (step) {
+            "sheet:travel", "sheet:phrases", "sheet:password" -> openSheet = step
+            "theme:light" -> isLightMode = true
+            "theme:dark" -> isLightMode = false
+            "theme:toggle" -> isLightMode = !isLightMode
+            "sheet:lang" -> showLangSheet = true
+            else -> routeFromTarget(step)
+        }
+        statusNote = msg.takeIf { it.isNotBlank() }
+    }
+
+    LaunchedEffect(isSignedIn) {
+        if (isSignedIn) LocalCommands.pendingNavigation.collect { payload ->
+            if (payload != null && LocalCommands.pendingNavigation.compareAndSet(payload, null)) {
+                applyVoiceNav(payload.removePrefix(LocalCommands.NAV).substringBefore('|'), payload.substringAfter('|', "Done."))
+            }
+        }
+    }
+
+    var pendingReply by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun clearPendingReply() {
+        pendingReply?.cancel()
+        pendingReply = null
+        isThinking = false
+    }
+
+    androidx.compose.runtime.DisposableEffect(bridge) {
+        onDispose {
+            pendingReply?.cancel()
+            if (isRecordingMic) bridge.stopMicRecordingWav()
+            bridge.stopAudio()
+        }
+    }
+    LaunchedEffect(isRecordingMic) {
+        if (isRecordingMic) {
+            kotlinx.coroutines.delay(60_000)
+            bridge.stopMicRecordingWav()
+            isRecordingMic = false
+            statusNote = "Recording stopped after one minute. Tap the mic to try again."
+        }
+    }
+
     fun sendQueryToGoldy(queryText: String) {
         val clean = queryText.trim()
         if (clean.isEmpty()) return
+        clearPendingReply()
 
-        // Execute all 92,160+ basic phone voice/text actions locally first (<2ms!)
+        // Local plans, device controls and safety checks run before cloud routing.
         when (val local = bridge.executeLocalVoiceCommand(clean, selectedLang.code)) {
             "__STOP__" -> {
                 bridge.stopAllVoiceNow()
@@ -251,12 +325,13 @@ fun GoldenSankalpApp(
             }
             "__KINDLE__" -> {
                 isThinking = true
-                scope.launch {
+                pendingReply = scope.launch {
                     val pageText = bridge.latestBackgroundScreenContext()
                     val (spkId, mdl, vid) = activeVoiceParams()
                     val pace = bridge.getLocalPref("voice_pace", "1.0").toFloatOrNull() ?: 1.0f
                     val refB64 = if (spkId == "cloned_owner" && !vid.startsWith("svc-")) bridge.getOwnerReferenceWavBase64() else ""
                     val (meaning, words, audio) = consumerRepo.explainKindleSentence(clean, pageText, selectedLangOption.ttsCode, spkId, mdl, vid, refB64, pace)
+                    ensureActive()
                     val body = if (words.isNotBlank()) "$meaning\nKey words: $words" else meaning
                     lastAssistantReply = AssistantChatResult(
                         ok = true,
@@ -273,12 +348,19 @@ fun GoldenSankalpApp(
             }
             null -> { /* Fall through to cloud assistant */ }
             else -> {
+                if (local.startsWith("__NAV__:")) {
+                    val payload = local.removePrefix("__NAV__:")
+                    val op = payload.substringBefore("|")
+                    val msg = payload.substringAfter("|", "Done.")
+                    applyVoiceNav(op, msg)
+                    return
+                }
                 statusNote = local
                 lastAssistantReply = AssistantChatResult(
                     ok = true,
                     replyText = local,
                     nativeSpokenText = local,
-                    suggestedQuickAction = "Open Voice Hub",
+                    suggestedQuickAction = "More tools",
                     targetRoute = "voice",
                     audioBase64 = null
                 )
@@ -288,7 +370,7 @@ fun GoldenSankalpApp(
 
         val localMatch = BixbySkydiveBrain.matchIntent(clean)
         if (localMatch != null && (clean.lowercase().contains("call maa") || clean.lowercase().contains("call mom") || clean.lowercase().contains("call papa"))) {
-            val targetContact = familyList.firstOrNull { clean.contains(it.name, ignoreCase = true) } ?: familyList.firstOrNull()
+            val targetContact = familyList.firstOrNull { clean.contains(it.name, ignoreCase = true) }
             if (targetContact != null) {
                 bridge.placePhoneCall(targetContact.phone)
                 statusNote = "Opening phone dialer for ${targetContact.name}..."
@@ -298,8 +380,8 @@ fun GoldenSankalpApp(
 
         isThinking = true
         statusNote = null
-        scope.launch {
-            val profSummary = "Name: ${userProfile.fullName}, Age: ${userProfile.ageYears}, Gender: ${userProfile.gender}, Role/Dream: ${userProfile.roleAmbition}, Schedule: ${userProfile.scheduleStyle}, Hands-Free: ${userProfile.handsFreeMode}, Savings goal: INR ${userProfile.monthlySavingsGoalInr}/mo"
+        pendingReply = scope.launch {
+            val profSummary = "Name: ${userProfile.fullName}, Age: $currentAge, Gender: ${userProfile.gender}, Role/Dream: ${userProfile.roleAmbition}, Schedule: ${userProfile.scheduleStyle}, Hands-Free: ${userProfile.handsFreeMode}, Savings goal: INR ${userProfile.monthlySavingsGoalInr}/mo"
             val screen = bridge.latestBackgroundScreenContext()
             val (spkId, mdl, vid) = activeVoiceParams()
             val pace = bridge.getLocalPref("voice_pace", "1.0").toFloatOrNull() ?: 1.0f
@@ -317,6 +399,7 @@ fun GoldenSankalpApp(
                 refAudioBase64 = refB64,
                 pace = pace
             )
+            ensureActive()
             lastAssistantReply = res
             res.audioBase64?.let { bridge.playBase64Wav(it); playingAudio = true }
             if (res.audioBase64 == null && localMatch != null) {
@@ -328,6 +411,7 @@ fun GoldenSankalpApp(
 
     fun toggleMicVoice() {
         if (!isRecordingMic) {
+            clearPendingReply()
             bridge.stopAudio()
             val started = bridge.startMicRecording()
             if (started) {
@@ -336,7 +420,7 @@ fun GoldenSankalpApp(
                 statusNote = "Listening... Speak now, then tap mic again."
             } else {
                 bridge.requestMicAndCameraPermissions()
-                statusNote = "Allow Microphone permission, then tap mic to speak."
+                statusNote = "Check microphone permission and finish any active recording first."
             }
         } else {
             isRecordingMic = false
@@ -347,8 +431,9 @@ fun GoldenSankalpApp(
             }
             isThinking = true
             statusNote = "Understanding your voice..."
-            scope.launch {
+            pendingReply = scope.launch {
                 val transcript = consumerRepo.transcribeVoiceWav(wav, selectedLangOption.sttCode, strictLanguageLock)
+                ensureActive()
                 if (transcript.isBlank()) {
                     isThinking = false
                     statusNote = "Couldn't catch that clearly — tap mic and speak a little closer."
@@ -363,7 +448,11 @@ fun GoldenSankalpApp(
                     }
                     "__KINDLE__" -> {
                         val pageText = bridge.latestBackgroundScreenContext()
-                        val (meaning, words, audio) = consumerRepo.explainKindleSentence(transcript, pageText, selectedLang.code)
+                        val (spkId, mdl, vid) = activeVoiceParams()
+                        val pace = bridge.getLocalPref("voice_pace", "1.0").toFloatOrNull() ?: 1.0f
+                        val refB64 = if (spkId == "cloned_owner" && !vid.startsWith("svc-")) bridge.getOwnerReferenceWavBase64() else ""
+                        val (meaning, words, audio) = consumerRepo.explainKindleSentence(transcript, pageText, selectedLangOption.ttsCode, spkId, mdl, vid, refB64, pace)
+                        ensureActive()
                         val body = if (words.isNotBlank()) "$meaning\nKey words: $words" else meaning
                         lastAssistantReply = AssistantChatResult(
                             ok = true,
@@ -384,7 +473,16 @@ fun GoldenSankalpApp(
                     }
                     else -> {
                         isThinking = false
-                        statusNote = "Heard \"$transcript\" · $local"
+                        if (local.startsWith("__NAV__:")) {
+                            val payload = local.removePrefix("__NAV__:")
+                            applyVoiceNav(payload.substringBefore("|"), payload.substringAfter("|", "Done."))
+                        } else {
+                            statusNote = local
+                            lastAssistantReply = AssistantChatResult(
+                                ok = true, replyText = local, nativeSpokenText = local,
+                                suggestedQuickAction = "More tools", targetRoute = "voice", audioBase64 = null
+                            )
+                        }
                     }
                 }
             }
@@ -399,20 +497,33 @@ fun GoldenSankalpApp(
         }
     }
 
-    GoldyGlassTheme {
+    GoldyGlassTheme(isLightMode = isLightMode) {
+        val p = LocalGoldyPalette.current
         when {
-            !isSignedIn -> {
+            !isSignedIn || switchingAccount -> {
+                // Do not replace the current session until the new identity is verified.
+                val loginRepo = if (switchingAccount) remember { ConsumerRepository() } else consumerRepo
                 GoogleSignInScreen(
-                    repo = consumerRepo,
+                    repo = loginRepo,
+                    onCancelSwitch = if (switchingAccount) ({ switchingAccount = false }) else null,
                     onRequestNativeGoogleSignIn = onRequestNativeGoogleSignIn,
+                    onToggleTheme = { isLightMode = !isLightMode },
                     onSignedIn = { auth, cloudProfile ->
+                        if (switchingAccount) {
+                            clearPendingReply()
+                            bridge.stopAllVoiceNow()
+                            LocalCommands.pendingNavigation.value = null
+                            `in`.goldenskaraoke.sankalp.brain.VoiceLevel.capsule.value = null
+                            if (bridge.getLocalPref("auth_user_id", "") != auth.userId)
+                                bridge.setLocalPref("user_profile_json", "")
+                        }
                         bridge.setLocalPref("auth_access_token", auth.access_token)
                         bridge.setLocalPref("auth_user_id", auth.userId)
                         bridge.setLocalPref("auth_email", auth.email)
                         legacyRepo.userAccessToken = auth.access_token
                         legacyRepo.signedInEmail = auth.email
                         if (cloudProfile != null && cloudProfile.onboardingCompleted) {
-                            persistProfile(cloudProfile)
+                            if (switchingAccount) userProfile = cloudProfile else persistProfile(cloudProfile)
                             showOnboarding = false
                         } else {
                             userProfile = UserOnboardingProfile(
@@ -425,6 +536,10 @@ fun GoldenSankalpApp(
                             showOnboarding = true
                         }
                         isSignedIn = true
+                        if (switchingAccount) {
+                            bridge.setLocalPref("user_profile_json", json.encodeToString(userProfile))
+                            onSignedOut()
+                        }
                     }
                 )
             }
@@ -432,7 +547,14 @@ fun GoldenSankalpApp(
             showOnboarding -> {
                 PersonalOnboardingScreen(
                     initialProfile = userProfile,
+                    onToggleTheme = { isLightMode = !isLightMode },
+                    onCancelEdit = if (userProfile.onboardingCompleted) ({ showOnboarding = false }) else null,
                     onComplete = { completedProfile, firstFamily ->
+                        val matchedOpt = LanguageAndVoiceCatalog.findLanguage(completedProfile.preferredLocale)
+                        selectedLangOption = matchedOpt
+                        bridge.setLocalPref("selected_lang_option_id", matchedOpt.id)
+                        bridge.setLocalPref("selected_dialect_label", matchedOpt.englishName)
+                        bridge.setActiveVoiceLocale(matchedOpt.sttCode, strictLanguageLock)
                         persistProfile(completedProfile)
                         if (firstFamily != null) {
                             familyList.removeAll { it.name.equals(firstFamily.name, ignoreCase = true) }
@@ -455,16 +577,16 @@ fun GoldenSankalpApp(
 
             else -> {
                 val layoutDir = if (selectedLang.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-                val lightBg = isLightMode && activeTab == "goldy"
+                val lightBg = isLightMode
 
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(if (lightBg) GoldyTokens.AlabasterBackdrop else GoldyTokens.ObsidianBackdrop)
+                            .background(p.backdropBrush)
                     ) {
                         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                            // Clean Human Top Header
+                            // Clean Monochrome Top Header
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -474,38 +596,38 @@ fun GoldenSankalpApp(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(34.dp)
+                                            .size(44.dp).semantics { contentDescription = "Profile" }
                                             .clip(CircleShape)
-                                            .background(GoldyTokens.AuraCyan.copy(alpha = 0.22f))
-                                            .border(1.dp, GoldyTokens.AuraCyan.copy(alpha = 0.55f), CircleShape)
-                                            .clickable { showProfileSheet = true },
+                                            .background(p.ink)
+                                            .goldyClick { showProfileSheet = true },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             userProfile.fullName.ifBlank { "G" }.take(1).uppercase(),
-                                            fontSize = 14.sp,
+                                            fontSize = 15.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (lightBg) GoldyTokens.PearlInk else GoldyTokens.TextPrimary
+                                            color = p.onInk
                                         )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             "Goldy",
-                                            fontSize = 17.sp,
+                                            fontSize = 18.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (lightBg) GoldyTokens.PearlInk else GoldyTokens.TextPrimary,
+                                            letterSpacing = (-0.3).sp,
+                                            color = p.text,
                                             maxLines = 1
                                         )
                                         if (userProfile.fullName.isNotBlank()) {
                                             Text(
                                                 "Hi, ${userProfile.fullName.substringBefore(' ')}",
                                                 fontSize = 11.sp,
-                                                color = if (lightBg) GoldyTokens.PearlMuted else GoldyTokens.TextMuted,
+                                                color = p.muted,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -516,43 +638,58 @@ fun GoldenSankalpApp(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Surface(
                                         onClick = { showLangSheet = true },
+                                        modifier = Modifier.heightIn(min = 44.dp).semantics { contentDescription = "Language" },
                                         shape = RoundedCornerShape(999.dp),
-                                        color = if (lightBg) GoldyTokens.PearlSurface else GoldyTokens.SmokedGlass,
-                                        border = BorderStroke(1.dp, if (lightBg) GoldyTokens.PearlBorder else GoldyTokens.HairlineBright)
+                                        color = p.surface,
+                                        border = BorderStroke(1.dp, p.border)
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            Icon(Icons.Rounded.Language, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(14.dp))
+                                            Icon(Icons.Rounded.Language, null, tint = p.ink, modifier = Modifier.size(14.dp))
                                             Text(
                                                 selectedLang.nativeName,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (lightBg) GoldyTokens.PearlInk else GoldyTokens.TextPrimary,
+                                                color = p.text,
                                                 maxLines = 1
                                             )
                                         }
                                     }
                                     Surface(
                                         onClick = { isLightMode = !isLightMode },
-                                        shape = CircleShape,
-                                        color = if (lightBg) GoldyTokens.PearlSurface else GoldyTokens.SmokedGlass,
-                                        border = BorderStroke(1.dp, if (lightBg) GoldyTokens.PearlBorder else GoldyTokens.HairlineBorder)
+                                        modifier = Modifier.heightIn(min = 44.dp),
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = p.ink,
+                                        border = BorderStroke(1.dp, p.ink)
                                     ) {
-                                        Icon(
-                                            Icons.Rounded.Contrast,
-                                            contentDescription = "Switch theme",
-                                            tint = if (lightBg) GoldyTokens.PearlInk else GoldyTokens.AuraCyan,
-                                            modifier = Modifier.padding(7.dp).size(15.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                if (isLightMode) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                                contentDescription = "Switch White / Black Mode",
+                                                tint = p.onInk,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                if (isLightMode) "Black" else "White",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = p.onInk,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                             CircularIrisTransitionBox(
-                                transitionKey = "$activeTab-$isLightMode",
+                                transitionKey = activeTab,
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             ) {
                                 when (activeTab) {
@@ -583,24 +720,27 @@ fun GoldenSankalpApp(
                                         selectedLangOption = selectedLangOption,
                                         strictLanguageLock = strictLanguageLock,
                                         onOpenLanguagePicker = { showLangSheet = true },
+                                        onStopPending = { clearPendingReply(); isRecordingMic = false; playingAudio = false },
                                         onToggleStrictLanguage = { locked ->
                                             strictLanguageLock = locked
                                             bridge.setActiveVoiceLocale(selectedLangOption.sttCode, locked)
                                             statusNote = if (locked) "Locked listening to ${selectedLangOption.englishName}." else "Multi-language auto-detect enabled."
                                         },
+                                        onApplyNav = { op, msg -> applyVoiceNav(op, msg) },
                                         repo = consumerRepo,
                                         bridge = bridge,
-                                        onFeedback = { statusNote = it }
+                                        onFeedback = { statusNote = it.takeIf { message -> message.isNotBlank() } }
                                     )
 
                                     "life" -> LifeHubScreen(
                                         initialSection = lifeSection,
+                                        onSectionChange = { lifeSection = it },
                                         profile = userProfile,
                                         selectedLang = selectedLang,
                                         repo = consumerRepo,
                                         legacyRepo = legacyRepo,
                                         bridge = bridge,
-                                        onFeedback = { statusNote = it }
+                                        onFeedback = { statusNote = it.takeIf { message -> message.isNotBlank() } }
                                     )
 
                                     "family" -> FamilyConnectScreen(
@@ -610,7 +750,7 @@ fun GoldenSankalpApp(
                                         repo = consumerRepo,
                                         legacyRepo = legacyRepo,
                                         bridge = bridge,
-                                        onFeedback = { statusNote = it }
+                                        onFeedback = { statusNote = it.takeIf { message -> message.isNotBlank() } }
                                     )
 
                                     "post" -> SocialBufferScreen(
@@ -618,55 +758,60 @@ fun GoldenSankalpApp(
                                         selectedLang = selectedLang,
                                         repo = consumerRepo,
                                         bridge = bridge,
-                                        onFeedback = { statusNote = it }
+                                        onFeedback = { statusNote = it.takeIf { message -> message.isNotBlank() } }
                                     )
                                 }
+                            }
+
+                            // Reserve space so neither the action dock nor its feedback obscures a result.
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                p.scrimBottom.copy(alpha = 0.90f),
+                                                p.scrimBottom
+                                            )
+                                        )
+                                    )
+                            ) {
+                                VoiceStatusPill(visible = !isRecordingMic && statusNote == null)
+                                if (statusNote != null && activeTab != "goldy") {
+                                    Surface(
+                                        color = p.ink,
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                                            .fillMaxWidth()
+                                            .goldyClick { statusNote = null }
+                                    ) {
+                                        Text(
+                                            text = statusNote.orEmpty(),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = p.onInk,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                        )
+                                    }
+                                }
+                                GoldyFloatingPillDock(
+                                    destinations = destinations,
+                                    activeId = activeTab,
+                                    isRecordingMic = isRecordingMic,
+                                    onSelect = { statusNote = null; activeTab = it },
+                                    onMicTap = { toggleMicVoice() }
+                                )
+                                AmbientEdgeGlowBarPreview(active = isRecordingMic)
                             }
                         }
 
-                        // Floating Feedback Banner + Pill Dock + Detached Mic Wake FAB with smooth bottom fade scrim
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .background(
-                                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            if (lightBg) GoldyTokens.PearlCanvas.copy(alpha = 0.90f) else GoldyTokens.ObsidianBg.copy(alpha = 0.90f),
-                                            if (lightBg) GoldyTokens.PearlCanvas else GoldyTokens.ObsidianBg
-                                        )
-                                    )
-                                )
-                        ) {
-                            if (statusNote != null && activeTab != "goldy") {
-                                Surface(
-                                    color = Color(0xF50C1426),
-                                    shape = RoundedCornerShape(999.dp),
-                                    border = BorderStroke(1.dp, GoldyTokens.AuraCyan.copy(alpha = 0.65f)),
-                                    modifier = Modifier
-                                        .padding(horizontal = 20.dp, vertical = 6.dp)
-                                        .fillMaxWidth()
-                                        .clickable { statusNote = null }
-                                ) {
-                                    Text(
-                                        text = statusNote.orEmpty(),
-                                        fontSize = 12.sp,
-                                        color = GoldyTokens.TextPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                                    )
-                                }
-                            }
-                            GoldyFloatingPillDock(
-                                destinations = destinations,
-                                activeId = activeTab,
-                                isRecordingMic = isRecordingMic,
-                                onSelect = { activeTab = it },
-                                onMicTap = { toggleMicVoice() }
-                            )
-                            AmbientEdgeGlowBarPreview(active = overlayActive || isRecordingMic)
+                        when (openSheet) {
+                            "sheet:travel", "sheet:phrases" -> OfflineAccessSheet(bridge, openSheet == "sheet:phrases") { openSheet = "" }
+                            "sheet:password" -> PrivatePasswordSheet { openSheet = "" }
                         }
 
                         // 232 Particular Languages, Regional Dialects & Global Accents Picker Sheet
@@ -678,12 +823,13 @@ fun GoldenSankalpApp(
                             }
                             ModalBottomSheet(
                                 onDismissRequest = { showLangSheet = false },
-                                containerColor = Color(0xFF0A0F1E),
+                                sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                                containerColor = p.surface,
                                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-                                    Text("Choose Language & Dialect (${LanguageAndVoiceCatalog.ALL_LANGUAGES.size} Options)", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                                    Text("Pick your exact language or dialect for \"Hey Goldy\", typing & voice replies.", fontSize = 11.sp, color = GoldyTokens.TextMuted)
+                                    Text("Languages and dialects · ${LanguageAndVoiceCatalog.ALL_LANGUAGES.size}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text)
+                                    Text("Pick your exact language or dialect for \"Hey Goldy\", typing & voice replies.", fontSize = 11.sp, color = p.muted)
                                     Spacer(Modifier.height(8.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -691,8 +837,8 @@ fun GoldenSankalpApp(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                            Text("Lock \"Hey Goldy\" & Mic to Selected", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = GoldyTokens.TextPrimary)
-                                            Text(if (strictLanguageLock) "Strict mode — stops random script mixing" else "Auto-detect mode across Indian languages", fontSize = 10.sp, color = GoldyTokens.TextMuted)
+                                            Text("Use only this language", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                                            Text(if (strictLanguageLock) "Keep replies in the selected script" else "Auto-detect mode across Indian languages", fontSize = 10.sp, color = p.muted)
                                         }
                                         Switch(
                                             checked = strictLanguageLock,
@@ -700,23 +846,18 @@ fun GoldenSankalpApp(
                                                 strictLanguageLock = locked
                                                 bridge.setActiveVoiceLocale(selectedLangOption.sttCode, locked)
                                             },
-                                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GoldyTokens.PrismEmerald)
+                                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = p.live)
                                         )
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     OutlinedTextField(
                                         value = langSearch,
                                         onValueChange = { langSearch = it },
-                                        placeholder = { Text("Search: Bengali, English, Bhojpuri, Tamil, UK...") },
+                                        placeholder = { Text("Search languages or dialects", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(999.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = GoldyTokens.AuraCyan,
-                                            unfocusedBorderColor = GoldyTokens.HairlineBorder,
-                                            focusedTextColor = GoldyTokens.TextPrimary,
-                                            unfocusedTextColor = GoldyTokens.TextPrimary
-                                        )
+                                        colors = goldyFieldColors()
                                     )
                                     Spacer(Modifier.height(8.dp))
                                     Row(
@@ -738,7 +879,7 @@ fun GoldenSankalpApp(
                                         items(filteredLangs, key = { it.id }) { opt ->
                                             val sel = opt.id == selectedLangOption.id
                                             Surface(
-                                                modifier = Modifier.fillMaxWidth().clickable {
+                                                modifier = Modifier.fillMaxWidth().goldyClick {
                                                     selectedLangOption = opt
                                                     selectedLang = IndicLanguage.byCode(opt.sttCode)
                                                     persistProfile(userProfile.copy(preferredLocale = opt.sttCode))
@@ -749,8 +890,8 @@ fun GoldenSankalpApp(
                                                     statusNote = "Language set: ${opt.englishName}${if (strictLanguageLock) " (Locked)" else ""}"
                                                 },
                                                 shape = RoundedCornerShape(16.dp),
-                                                color = if (sel) GoldyTokens.AuraCyan.copy(alpha = 0.18f) else GoldyTokens.SmokedGlass,
-                                                border = BorderStroke(1.dp, if (sel) GoldyTokens.AuraCyan else GoldyTokens.HairlineBorder)
+                                                color = if (sel) p.surfaceSubtle else p.surface,
+                                                border = BorderStroke(1.dp, if (sel) p.ink else p.border)
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
@@ -758,10 +899,10 @@ fun GoldenSankalpApp(
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Column(modifier = Modifier.weight(1f)) {
-                                                        Text(opt.nativeName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = GoldyTokens.TextPrimary)
-                                                        Text("${opt.englishName} · ${opt.category}", fontSize = 11.sp, color = GoldyTokens.TextMuted)
+                                                        Text(opt.nativeName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                                                        Text("${opt.englishName} · ${opt.category}", fontSize = 11.sp, color = p.muted)
                                                     }
-                                                    if (sel) GoldyGlassBadge("Active", GoldyTokens.PrismEmerald)
+                                                    if (sel) GoldyGlassBadge("Active", p.live)
                                                 }
                                             }
                                         }
@@ -775,28 +916,35 @@ fun GoldenSankalpApp(
                         if (showProfileSheet) {
                             ModalBottomSheet(
                                 onDismissRequest = { showProfileSheet = false },
-                                containerColor = Color(0xFF0A0F1E),
+                                containerColor = p.surface,
                                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                             ) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 28.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text(userProfile.fullName.ifBlank { "Your Profile" }, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                                    Text(userProfile.email.ifBlank { "Signed in with Google" }, fontSize = 12.sp, color = GoldyTokens.AuraCyan)
+                                    Text(userProfile.fullName.ifBlank { "Your Profile" }, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = p.text)
+                                    Text(userProfile.email.ifBlank { "Signed in with Google" }, fontSize = 12.sp, color = p.muted)
                                     SmokedGlassCard(cornerRadius = 18.dp) {
-                                        Text("Gender: ${userProfile.gender}", fontSize = 13.sp, color = GoldyTokens.TextPrimary)
-                                        Text("Birthday: ${userProfile.birthDate} (${userProfile.ageYears} yrs)", fontSize = 13.sp, color = GoldyTokens.TextPrimary)
-                                        Text("Goal Path: ${userProfile.roleAmbition}", fontSize = 13.sp, color = GoldyTokens.TextPrimary)
-                                        Text("Schedule: ${userProfile.scheduleStyle.replaceFirstChar { it.uppercase() }} (${userProfile.wakeTime}–${userProfile.sleepTime})", fontSize = 13.sp, color = GoldyTokens.TextMuted)
-                                        Text("Hands-Free: ${userProfile.handsFreeMode.replace('_', ' ')}", fontSize = 13.sp, color = GoldyTokens.TextMuted)
+                                        Text("Gender: ${userProfile.gender}", fontSize = 13.sp, color = p.text)
+                                        Text("Birthday: ${userProfile.birthDate} ($currentAge yrs)", fontSize = 13.sp, color = p.text)
+                                        Text("Goal Path: ${userProfile.roleAmbition}", fontSize = 13.sp, color = p.text)
+                                        Text("Schedule: ${userProfile.scheduleStyle.replaceFirstChar { it.uppercase() }} (${userProfile.wakeTime}–${userProfile.sleepTime})", fontSize = 13.sp, color = p.muted)
+                                        Text("Hands-Free: ${userProfile.handsFreeMode.replace('_', ' ')}", fontSize = 13.sp, color = p.muted)
                                     }
+                                    SelectPill("Switch account", false, onClick = {
+                                        clearPendingReply()
+                                        cancelMicVoice()
+                                        bridge.stopAudio()
+                                        showProfileSheet = false
+                                        switchingAccount = true
+                                    }, modifier = Modifier.fillMaxWidth())
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         Button(
                                             onClick = { showProfileSheet = false; showOnboarding = true },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(999.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraCyan, contentColor = GoldyTokens.ObsidianBg)
+                                            colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
                                         ) {
                                             Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
@@ -804,22 +952,31 @@ fun GoldenSankalpApp(
                                         }
                                         OutlinedButton(
                                             onClick = {
+                                                clearPendingReply()
+                                                bridge.stopAllVoiceNow()
+                                                bridge.setTouchlessAlwaysListening(false, selectedLangOption.sttCode)
+                                                LocalCommands.pendingNavigation.value = null
+                                                `in`.goldenskaraoke.sankalp.brain.VoiceLevel.capsule.value = null
                                                 bridge.setLocalPref("auth_access_token", "")
                                                 bridge.setLocalPref("auth_user_id", "")
                                                 bridge.setLocalPref("auth_email", "")
                                                 bridge.setLocalPref("user_profile_json", "")
                                                 consumerRepo.accessToken = null
+                                                consumerRepo.currentUserId = null
+                                                legacyRepo.userAccessToken = null
+                                                legacyRepo.signedInEmail = null
+                                                onSignedOut()
                                                 showProfileSheet = false
                                                 isSignedIn = false
                                                 showOnboarding = false
                                             },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(999.dp),
-                                            border = BorderStroke(1.dp, GoldyTokens.AuraCoral)
+                                            border = BorderStroke(1.dp, p.danger)
                                         ) {
-                                            Icon(Icons.Rounded.Logout, null, tint = GoldyTokens.AuraCoral, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Logout, null, tint = p.danger, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Sign Out", color = GoldyTokens.AuraCoral)
+                                            Text("Sign Out", color = p.danger)
                                         }
                                     }
                                 }
@@ -849,8 +1006,10 @@ private fun GoldyHomeTab(
     onRoute: (String) -> Unit,
     onToggleAudio: () -> Unit
 ) {
+    val p = LocalGoldyPalette.current
     var askInput by remember { mutableStateOf("") }
     var routineFilter by remember { mutableStateOf("All") }
+    val life = rememberLifeProgress(profile)
     val routines = remember(routineFilter) { BixbySkydiveBrain.routinesByFilter(routineFilter) }
 
     Column(
@@ -858,13 +1017,13 @@ private fun GoldyHomeTab(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(bottom = 112.dp),
+            .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Living Breathing Orb Hero (clean human message!)
+        // Living Breathing Monochrome Orb Hero
         GoldyLivingOrbHero(
-            ringXp = mapOf("r01" to 72, "r02" to 64, "r03" to 80, "r04" to 68, "r05" to 74, "r06" to 86, "r07" to 58, "r08" to 62),
-            streakDays = 1,
+            ringXp = life.ringXp,
+            streakDays = life.streakDays,
             isListening = isRecording || isThinking,
             isLightMode = isLightMode,
             onOrbTap = onOrbTap,
@@ -873,10 +1032,15 @@ private fun GoldyHomeTab(
                 isThinking -> "Thinking"
                 else -> "Ask Goldy"
             },
-            centerSubtitle = "${profile.roleAmbition.substringBefore(" /")} · ${selectedLang.nativeName}"
+            centerSubtitle = when {
+                isRecording -> "Tap to finish"
+                isThinking -> "Please wait"
+                else -> "${life.ringXp.values.count { it == 100 }}/8 goals" +
+                    if (life.streakDays > 0) " · ${life.streakDays}d" else ""
+            }
         )
 
-        // Gemini / Bixby Ask Anything Input Pill
+        // Minimalist Ask Anything Input Pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -885,25 +1049,18 @@ private fun GoldyHomeTab(
             OutlinedTextField(
                 value = askInput,
                 onValueChange = { askInput = it },
-                placeholder = { Text("Say 'Open YouTube for me' or 'Type for me'...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text("Ask, calculate, or 'Open YouTube'...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(999.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = GoldyTokens.AuraCyan,
-                    unfocusedBorderColor = if (isLightMode) GoldyTokens.PearlBorder else GoldyTokens.HairlineBright,
-                    focusedTextColor = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.TextPrimary,
-                    unfocusedTextColor = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.TextPrimary,
-                    focusedContainerColor = if (isLightMode) GoldyTokens.PearlSurface else GoldyTokens.SmokedGlass,
-                    unfocusedContainerColor = if (isLightMode) GoldyTokens.PearlSurface else GoldyTokens.SmokedGlass
-                )
+                colors = goldyFieldColors()
             )
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(GoldyTokens.AuraCyan)
-                    .clickable {
+                    .background(p.ink)
+                    .goldyClick {
                         if (askInput.isNotBlank()) {
                             onSubmitQuery(askInput)
                             askInput = ""
@@ -911,8 +1068,21 @@ private fun GoldyHomeTab(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Send, contentDescription = "Send", tint = GoldyTokens.ObsidianBg, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Send, contentDescription = "Send", tint = p.onInk, modifier = Modifier.size(20.dp))
             }
+        }
+
+        // Instant Tools & 524,288 Omni-Features Quick Strip
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SelectPill("18% GST on 2500", false, onClick = { onSubmitQuery("add 18% gst to 2500") })
+            SelectPill("Loan EMI", false, onClick = { onSubmitQuery("emi for 500000 at 9% for 5 years") })
+            SelectPill("10 mi → km", false, onClick = { onSubmitQuery("convert 10 miles to km") })
+            SelectPill("Split ₹2400 / 4", false, onClick = { onSubmitQuery("split 2400 among 4") })
+            SelectPill(if (isLightMode) "Black Mode" else "White Mode", false, onClick = { onSubmitQuery("toggle theme") })
+            SelectPill("All tools", true, onClick = { onRoute("voice") })
         }
 
         // Assistant Spoken Reply Card
@@ -922,53 +1092,53 @@ private fun GoldyHomeTab(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FourPetalThinkingSpinner(size = 20.dp, color = GoldyTokens.AuraCoral)
+                FourPetalThinkingSpinner(size = 20.dp, color = p.danger)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "Listening... Tap mic or orb when done",
+                    "Listening · Tap the mic to finish",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.AuraCoral
+                    color = p.danger
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "Cancel",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = GoldyTokens.AuraCyan,
-                    modifier = Modifier.clickable { onCancelMic() }
+                    color = p.text,
+                    modifier = Modifier.goldyClick { onCancelMic() }.padding(horizontal = 8.dp, vertical = 16.dp)
                 )
             }
         } else if (isThinking) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                FourPetalThinkingSpinner(size = 22.dp)
+                FourPetalThinkingSpinner(size = 22.dp, color = p.ink)
                 Spacer(Modifier.width(10.dp))
-                Text("Thinking...", fontSize = 13.sp, color = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.AuraCyan)
+                Text("Thinking...", fontSize = 13.sp, color = p.text)
             }
-        } else if (statusNote != null) {
-            Text(statusNote, fontSize = 12.sp, color = if (isLightMode) GoldyTokens.PearlMuted else GoldyTokens.AuraGold, modifier = Modifier.padding(horizontal = 4.dp))
+        } else if (statusNote != null && statusNote != lastReply?.replyText) {
+            Text(statusNote, fontSize = 12.sp, color = p.muted, modifier = Modifier.padding(horizontal = 4.dp))
         }
         if (lastReply != null && !isRecording && !isThinking) {
-            SmokedGlassCard(cornerRadius = 22.dp, borderBrush = GoldyTokens.AuraBrush) {
-                Text(lastReply.replyText, fontSize = 14.sp, lineHeight = 20.sp, color = GoldyTokens.TextPrimary)
+            SmokedGlassCard(cornerRadius = 22.dp, emphasized = true) {
+                Text(lastReply.replyText, fontSize = 14.sp, lineHeight = 20.sp, color = p.text)
                 if (lastReply.audioBase64 != null) {
                     Spacer(Modifier.height(8.dp))
-                    BulbulWaveformPill("Hear reply", playingAudio, GoldyTokens.AuraCyan, onToggleAudio)
+                    BulbulWaveformPill("Hear reply", playingAudio, null, onToggleAudio)
                 }
                 Spacer(Modifier.height(8.dp))
                 SelectPill(lastReply.suggestedQuickAction, true, onClick = { onRoute(lastReply.targetRoute) })
             }
         }
 
-        // 4 Vertical Consumer Quick-Action Pill Capsules
+        // 4 Minimalist Monochrome Quick-Action Pill Capsules
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuickCapsule("Hands-Free", if (overlayActive) "On" else "Edge", Icons.Rounded.Layers, if (overlayActive) GoldyTokens.PrismEmerald else GoldyTokens.AuraCyan, isLightMode, { onRoute("overlay") }, Modifier.weight(1f))
-            QuickCapsule("Camera", "Scan", Icons.Rounded.CameraAlt, GoldyTokens.AuraIndigo, isLightMode, { onRoute("camera") }, Modifier.weight(1f))
-            QuickCapsule("Safe Shop", "Check", Icons.Rounded.ShoppingBag, GoldyTokens.AuraGold, isLightMode, { onRoute("life:money") }, Modifier.weight(1f))
-            QuickCapsule("Family", "Call", Icons.Rounded.Call, GoldyTokens.PrismEmerald, isLightMode, { onRoute("family") }, Modifier.weight(1f))
+            QuickCapsule("Hands-Free", if (overlayActive) "On" else "Edge", Icons.Rounded.Layers, if (overlayActive) p.live else null, { onRoute("overlay") }, Modifier.weight(1f))
+            QuickCapsule("Camera", "Scan", Icons.Rounded.CameraAlt, null, { onRoute("camera") }, Modifier.weight(1f))
+            QuickCapsule("Safe Shop", "Check", Icons.Rounded.ShoppingBag, null, { onRoute("life:money") }, Modifier.weight(1f))
+            QuickCapsule("Family", "Call", Icons.Rounded.Call, null, { onRoute("family") }, Modifier.weight(1f))
         }
 
-        // Signature Notched Action Dock
+        // Signature Monochrome Notched Action Dock
         GoldyNotchedActionDock(
             title = if (overlayActive) "Hands-Free Screen Mode is On" else "Turn On Hands-Free Screen Mode",
             subtitle = if (overlayActive) "Explains screens & pauses safely before payments" else "Slim edge helper · Double-tap to stop",
@@ -978,8 +1148,8 @@ private fun GoldyHomeTab(
 
         // Curated Everyday + Accessibility Hands-Free Routines
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Hands-Free Helpers", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.TextPrimary)
-            Icon(Icons.Rounded.AccessibilityNew, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(18.dp))
+            Text("Hands-Free Helpers", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text)
+            Icon(Icons.Rounded.AccessibilityNew, null, tint = p.ink, modifier = Modifier.size(18.dp))
         }
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("All", "Hands-Free", "Family", "Fitness", "Money", "Focus", "Learning").forEach { f ->
@@ -988,18 +1158,18 @@ private fun GoldyHomeTab(
         }
         routines.take(8).forEach { r ->
             Surface(
-                modifier = Modifier.fillMaxWidth().clickable { onRoute(r.targetRoute) },
+                modifier = Modifier.fillMaxWidth().goldyClick { onRoute(r.targetRoute) },
                 shape = RoundedCornerShape(18.dp),
-                color = if (isLightMode) GoldyTokens.PearlSurface else GoldyTokens.SmokedGlass,
-                border = BorderStroke(1.dp, if (isLightMode) GoldyTokens.PearlBorder else GoldyTokens.HairlineBorder)
+                color = p.surface,
+                border = BorderStroke(1.dp, p.border)
             ) {
                 Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(r.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.TextPrimary)
-                        Text(r.sampleVoiceTrigger, fontSize = 12.sp, color = GoldyTokens.AuraCyan)
-                        Text(r.description, fontSize = 11.sp, color = if (isLightMode) GoldyTokens.PearlMuted else GoldyTokens.TextMuted, lineHeight = 16.sp)
+                        Text(r.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
+                        Text(r.sampleVoiceTrigger, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.text.copy(alpha = 0.85f))
+                        Text(r.description, fontSize = 11.sp, color = p.muted, lineHeight = 16.sp)
                     }
-                    GoldyGlassBadge(r.category, if (r.isAccessibilityFriendly) GoldyTokens.PrismEmerald else GoldyTokens.AuraGold)
+                    GoldyGlassBadge(r.category)
                 }
             }
         }
@@ -1011,32 +1181,34 @@ private fun QuickCapsule(
     title: String,
     subtitle: String,
     icon: ImageVector,
-    accent: Color,
-    isLightMode: Boolean,
+    semanticAccent: Color?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(26.dp)
+    val p = LocalGoldyPalette.current
+    val shape = RoundedCornerShape(22.dp)
+    val iconBg = semanticAccent?.copy(alpha = 0.16f) ?: p.surfaceSubtle
+    val iconTint = semanticAccent ?: p.ink
     Column(
         modifier = modifier
-            .height(104.dp)
+            .height(100.dp)
             .clip(shape)
-            .background(if (isLightMode) GoldyTokens.PearlSurface else GoldyTokens.SmokedGlass)
-            .border(BorderStroke(1.dp, if (isLightMode) GoldyTokens.PearlBorder else accent.copy(alpha = 0.42f)), shape)
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
+            .background(p.surface)
+            .border(BorderStroke(1.dp, semanticAccent?.copy(alpha = 0.55f) ?: p.border), shape)
+            .goldyClick(onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Box(
-            modifier = Modifier.size(38.dp).clip(CircleShape).background(accent.copy(alpha = 0.2f)),
+            modifier = Modifier.size(36.dp).clip(CircleShape).background(iconBg),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(19.dp))
+            Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(18.dp))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 10.sp, color = if (isLightMode) GoldyTokens.PearlMuted else GoldyTokens.TextSubtle, maxLines = 1)
+            Text(title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 10.sp, color = p.muted, maxLines = 1)
         }
     }
 }

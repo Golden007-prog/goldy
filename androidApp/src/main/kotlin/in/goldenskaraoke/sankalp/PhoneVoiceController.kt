@@ -1,8 +1,15 @@
 package `in`.goldenskaraoke.sankalp
 
+import `in`.goldenskaraoke.sankalp.brain.CommandSafety
+import `in`.goldenskaraoke.sankalp.brain.DialTargets
+import `in`.goldenskaraoke.sankalp.brain.LocalCommands
+import `in`.goldenskaraoke.sankalp.brain.LocalCommands.Step
+import `in`.goldenskaraoke.sankalp.brain.ReminderPolicy
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.ActivityManager
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -17,8 +24,10 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.StatFs
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.CalendarContract
@@ -32,6 +41,7 @@ import `in`.goldenskaraoke.sankalp.brain.BasicActions90kEngine
 import `in`.goldenskaraoke.sankalp.brain.BasicVoiceIntent
 import `in`.goldenskaraoke.sankalp.platform.encodeUrlParam
 import `in`.goldenskaraoke.sankalp.platform.normalizeWhatsAppDigits
+import `in`.goldenskaraoke.sankalp.workflow.WorkflowEngine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,6 +84,7 @@ object PhoneVoiceController {
 
     fun executeDictatedPayload(context: Context, spokenText: String): String {
         val clean = spokenText.trim()
+        if (CommandSafety.redactOtp(clean).second || CommandSafety.blocksCommand(clean)) return LocalCommands.BLOCKED
         if (clean.isEmpty()) return "Nothing heard to type."
         val a11y = SankalpAccessibilityService.instance
         if (a11y != null) {
@@ -84,14 +95,64 @@ object PhoneVoiceController {
     }
 
     fun executeLocalOrRoute(context: Context, rawTranscript: String): CommandOutcome {
+        val result = LocalCommands.handleChecked(rawTranscript, unavailable = { macroUnavailable(context, it) }) { step ->
+            when (step) {
+                is BasicVoiceIntent.SetAlarmOrTimer -> requestTimer(context, step, skipUi = true)
+                is BasicVoiceIntent.OpenSettingsPanel -> if (step.panel == "dnd_on") enableDnd(context)
+                    else if (openSettingsPanel(context, step.panel)) Step.Done("Opened Do Not Disturb settings.")
+                    else Step.Halt("Couldn’t open settings.")
+                is BasicVoiceIntent.AudioMediaControl -> {
+                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    changeAudioMode(audio, step.op)
+                }
+                is BasicVoiceIntent.InstantMathOrConvert -> Step.Done(step.answerText)
+                is BasicVoiceIntent.InAppControl -> Step.Done("${LocalCommands.NAV}${step.routeOrOp}|${step.confirmation}")
+                else -> Step.Halt("This step isn’t available.")
+            }
+        }
+        if (result == "__STOP__") return CommandOutcome.EmergencyStop
+        if (result != null) return CommandOutcome.HandledLocally(result)
         val intent = BasicActions90kEngine.parseBasicIntent(rawTranscript)
             ?: return CommandOutcome.NeedsAssistant(rawTranscript)
+        return executeIntent(context, rawTranscript, intent)
+    }
+
+    private fun macroUnavailable(context: Context, intent: BasicVoiceIntent): String? = when {
+        intent is BasicVoiceIntent.OpenSettingsPanel && intent.panel == "dnd_on" &&
+            !hasPolicyAccess(context) -> "Nothing changed. Allow Do Not Disturb access in Settings, then ask again."
+        intent is BasicVoiceIntent.SetAlarmOrTimer && runCatching {
+            Intent(AlarmClock.ACTION_SET_TIMER).resolveActivity(context.packageManager)
+        }.getOrNull() == null -> "Nothing changed. A compatible clock app is needed."
+        else -> null
+    }
+
+    private fun hasPolicyAccess(context: Context) = runCatching {
+        context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
+    }.getOrDefault(false)
+
+    private fun enableDnd(context: Context): Step {
+        if (!hasPolicyAccess(context)) {
+            openSettingsPanel(context, "dnd")
+            return Step.Halt("Allow Do Not Disturb access in Settings, then ask again.")
+        }
+        return runCatching {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+            Step.Done("Requested Do Not Disturb with priority interruptions.")
+        }.getOrElse { Step.Halt("Couldn’t turn on Do Not Disturb.") }
+    }
+
+    private fun executeIntent(context: Context, rawTranscript: String, intent: BasicVoiceIntent): CommandOutcome {
 
         val a11y = SankalpAccessibilityService.instance
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         return when (intent) {
             is BasicVoiceIntent.EmergencyStop -> CommandOutcome.EmergencyStop
+
+            is BasicVoiceIntent.InstantMathOrConvert -> CommandOutcome.HandledLocally(intent.answerText)
+
+            is BasicVoiceIntent.InAppControl -> CommandOutcome.HandledLocally("__NAV__:${intent.routeOrOp}|${intent.confirmation}")
 
             is BasicVoiceIntent.StartDictationMode -> CommandOutcome.ArmDictationMode
 
@@ -100,6 +161,7 @@ object PhoneVoiceController {
                     val (_, msg) = a11y.typeTextIntoActiveOrVisibleField(intent.text, intent.append, intent.submitAfter)
                     CommandOutcome.HandledLocally(msg)
                 } else {
+                    if (CommandSafety.redactOtp(intent.text).second) return CommandOutcome.HandledLocally(LocalCommands.BLOCKED)
                     copyToClipboard(context, intent.text)
                     CommandOutcome.HandledLocally("Copied \"${intent.text}\" — enable Touchless Screen Control to auto-type.")
                 }
@@ -171,7 +233,7 @@ object PhoneVoiceController {
 
             is BasicVoiceIntent.ClickOnScreen -> {
                 if (intent.paymentBlocked || BasicActions90kEngine.isSensitiveTapLabel(intent.targetLabel)) {
-                    CommandOutcome.HandledLocally("Paused safely before '${intent.targetLabel}'. Please confirm personally.")
+                    CommandOutcome.HandledLocally(LocalCommands.BLOCKED)
                 } else {
                     val ok = clickNodeByLabel(a11y?.rootInActiveWindow, intent.targetLabel, intent.longPress)
                     if (ok) CommandOutcome.HandledLocally("${if (intent.longPress) "Held" else "Tapped"} ${intent.targetLabel}.")
@@ -202,6 +264,15 @@ object PhoneVoiceController {
                     runCatching { context.startActivity(i) }
                     CommandOutcome.HandledLocally("Opening selfie camera.")
                 }
+                "qr_scanner" -> {
+                    val lens = context.packageManager.getLaunchIntentForPackage("com.google.ar.lens")
+                        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (lens != null && runCatching { context.startActivity(lens) }.isSuccess) {
+                        CommandOutcome.HandledLocally("Opened Google Lens QR scanner.")
+                    } else {
+                        CommandOutcome.NeedsCameraVision("Scan this QR code or product label.")
+                    }
+                }
                 "video_camera" -> {
                     val i = Intent(MediaStore.ACTION_VIDEO_CAPTURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { context.startActivity(i) }
@@ -211,8 +282,12 @@ object PhoneVoiceController {
             }
 
             is BasicVoiceIntent.OpenSettingsPanel -> {
-                openSettingsPanel(context, intent.panel)
-                CommandOutcome.HandledLocally("Opening ${intent.panel.replace('_', ' ')} settings.")
+                if (intent.panel == "dnd_on") {
+                    return CommandOutcome.HandledLocally(enableDnd(context).message)
+                }
+                if (openSettingsPanel(context, intent.panel))
+                    CommandOutcome.HandledLocally("Opening ${intent.panel.replace('_', ' ')} settings.")
+                else CommandOutcome.HandledLocally("Couldn’t open the requested settings.")
             }
 
             is BasicVoiceIntent.ReadDeviceStatus -> {
@@ -258,26 +333,14 @@ object PhoneVoiceController {
             }
         }
 
-        // Tier 2: Bidirectional normalized & fuzzy launcher label match
+        // Tier 2: Exact normalized launcher label only
         val needle = normalizeAppToken(cleanAppName)
         if (needle.isNotBlank()) {
             val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val apps = runCatching { pm.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
-            val scored = apps.mapNotNull { info ->
-                val rawLabel = info.loadLabel(pm).toString()
-                val label = normalizeAppToken(rawLabel)
-                val score = when {
-                    label == needle -> 100
-                    label.startsWith(needle) -> 85
-                    label.contains(needle) -> 70
-                    needle.length >= 4 && needle.contains(label) && label.length >= 3 -> 55
-                    else -> 0
-                }
-                if (score > 0) score to info else null
-            }.maxByOrNull { it.first }
-
-            if (scored != null) {
-                val launch = pm.getLaunchIntentForPackage(scored.second.activityInfo.packageName)
+            val match = apps.firstOrNull { normalizeAppToken(it.loadLabel(pm).toString()) == needle }
+            if (match != null) {
+                val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     val ok = runCatching { context.startActivity(launch) }.isSuccess
@@ -362,8 +425,8 @@ object PhoneVoiceController {
     }
 
     private fun lookupContactPhone(context: Context, nameOrNumber: String): String? {
-        val digits = nameOrNumber.filter { it.isDigit() || it == '+' }
-        if (digits.length >= 6 && nameOrNumber.none { it.isLetter() }) return digits
+        DialTargets.number(nameOrNumber)?.let { return it }
+        if (nameOrNumber.none { it.isLetter() }) return null
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             return null
         }
@@ -375,11 +438,13 @@ object PhoneVoiceController {
             )
             context.contentResolver.query(
                 uri, proj,
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-                arrayOf("%$nameOrNumber%"),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} = ? COLLATE NOCASE",
+                arrayOf(nameOrNumber.trim()),
                 null
             )?.use { c ->
-                if (c.moveToFirst()) c.getString(1) else null
+                val numbers = mutableListOf<String>()
+                while (c.moveToNext()) numbers += c.getString(1).orEmpty()
+                DialTargets.unique(numbers)
             }
         }.getOrNull()
     }
@@ -387,16 +452,18 @@ object PhoneVoiceController {
     private fun placeCallSmart(context: Context, target: String, speaker: Boolean): String {
         val phone = lookupContactPhone(context, target)
         if (phone.isNullOrBlank()) {
-            runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            return "Opened dialer — grant Contacts permission or pick $target."
+            val opened = runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            return if (opened.isSuccess) "Choose the right contact in the phone app." else "Couldn’t open the phone app."
         }
         val clean = phone.filter { it.isDigit() || it == '+' }
-        val hasCallPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        val isEmergencyCode = CommandSafety.isEmergencyNumber(clean) || clean.length < 6
+        val hasCallPerm = !isEmergencyCode && ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val action = if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        runCatching {
+        val launched = runCatching {
             context.startActivity(Intent(action, Uri.parse("tel:$clean")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-        if (speaker) {
+        if (launched.isFailure) return "Couldn’t open the phone app."
+        if (speaker && hasCallPerm) {
             Handler(Looper.getMainLooper()).postDelayed({
                 runCatching {
                     val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -409,7 +476,7 @@ object PhoneVoiceController {
     }
 
     private fun sendMessageSmart(context: Context, channel: String, recipient: String, message: String): String {
-        val phone = lookupContactPhone(context, recipient).orEmpty()
+        val phone = lookupContactPhone(context, recipient) ?: return "Please use a full phone number or a unique contact name."
         return if (channel == "sms") {
             val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${phone.filter { it.isDigit() || it == '+' }}")).apply {
                 putExtra("sms_body", message)
@@ -426,20 +493,27 @@ object PhoneVoiceController {
         }
     }
 
+    private fun requestTimer(context: Context, timer: BasicVoiceIntent.SetAlarmOrTimer, skipUi: Boolean): Step {
+        if (!timer.isTimer || timer.durationSeconds !in 1..86_400) return Step.Halt("Check the timer duration.")
+        val request = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, timer.durationSeconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, timer.label)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, skipUi)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(request)
+            Step.Done("Timer requested for ${formatDuration(timer.durationSeconds)}.")
+        }.getOrElse { Step.Halt("Couldn’t start the timer.") }
+    }
+
     private fun setAlarmOrTimer(context: Context, intent: BasicVoiceIntent.SetAlarmOrTimer): String {
         if (intent.label == "SHOW_ALARMS") {
-            runCatching { context.startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            return "Opening your alarms."
+            val launched = runCatching { context.startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            return if (launched.isSuccess) "Opening your alarms." else "Couldn’t open Clock."
         }
         return if (intent.isTimer) {
-            val i = Intent(AlarmClock.ACTION_SET_TIMER).apply {
-                putExtra(AlarmClock.EXTRA_LENGTH, intent.durationSeconds.coerceAtLeast(1))
-                putExtra(AlarmClock.EXTRA_MESSAGE, intent.label)
-                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            runCatching { context.startActivity(i) }
-            "Setting a ${formatDuration(intent.durationSeconds)} timer."
+            requestTimer(context, intent, skipUi = false).message
         } else {
             val i = Intent(AlarmClock.ACTION_SET_ALARM).apply {
                 putExtra(AlarmClock.EXTRA_HOUR, intent.hour)
@@ -448,7 +522,7 @@ object PhoneVoiceController {
                 putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { context.startActivity(i) }
+            if (runCatching { context.startActivity(i) }.isFailure) return "Couldn’t open Clock."
             val ampm = if (intent.hour >= 12) "PM" else "AM"
             val h12 = if (intent.hour % 12 == 0) 12 else intent.hour % 12
             "Setting alarm for $h12:${intent.minute.toString().padStart(2, '0')} $ampm."
@@ -456,12 +530,13 @@ object PhoneVoiceController {
     }
 
     private fun formatDuration(secs: Int): String = when {
-        secs >= 3600 -> "${secs / 3600} hour"
-        secs >= 60 -> "${secs / 60} minute"
-        else -> "$secs second"
+        secs % 3600 == 0 -> "${secs / 3600} h"
+        secs % 60 == 0 -> "${secs / 60} min"
+        else -> "$secs s"
     }
 
     private fun createReminderOrNote(context: Context, intent: BasicVoiceIntent.CreateReminderOrNote): String {
+        if (!ReminderPolicy.safeText(intent.title)) return LocalCommands.BLOCKED
         return if (intent.isCalendar) {
             val start = System.currentTimeMillis() + intent.delayMinutes * 60_000L
             val cal = Intent(Intent.ACTION_INSERT).apply {
@@ -471,15 +546,19 @@ object PhoneVoiceController {
                 putExtra(CalendarContract.EXTRA_EVENT_END_TIME, start + 30 * 60_000L)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { context.startActivity(cal) }
-            "Opened Calendar to save \"${intent.title}\"."
+            if (runCatching { context.startActivity(cal) }.isSuccess) "Opened Calendar to save your event."
+            else "Couldn’t open Calendar."
         } else {
-            val id = (System.currentTimeMillis() % 10000).toInt()
-            val prefs = context.getSharedPreferences("goldy_v3_reminders", Context.MODE_PRIVATE)
-            prefs.edit().putString("note_$id", intent.title).apply()
-            NotificationHelper.postReminder(context, id, "Goldy Reminder", intent.title)
-            if (intent.delayMinutes > 0) "Saved reminder: ${intent.title} (${intent.delayMinutes}m)."
-            else "Saved note: ${intent.title}."
+            val owner = ReminderReceiver.currentOwner(context) ?: return "Sign in to save reminders and notes."
+            val id = java.util.UUID.randomUUID().hashCode()
+            if (intent.delayMinutes == 0) {
+                val prefs = context.getSharedPreferences("goldy_v3_reminders", Context.MODE_PRIVATE)
+                prefs.edit().putString("note_${owner}_$id", intent.title).apply()
+                ReminderReceiver.schedule(context, id, "Goldy Note", intent.title, 0)
+                "Saved your note."
+            } else if (ReminderReceiver.schedule(context, id, "Goldy Reminder", intent.title, intent.delayMinutes)) {
+                "Reminder set for about ${intent.delayMinutes} min from now."
+            } else "Couldn’t set this reminder. Check notifications and try again."
         }
     }
 
@@ -564,18 +643,36 @@ object PhoneVoiceController {
         }
         "mute" -> {
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+            runCatching { audio.ringerMode = AudioManager.RINGER_MODE_SILENT }
             "Audio muted."
         }
+        "vibrate_mode", "ring_mode", "media_pause", "media_play" -> changeAudioMode(audio, op).message
         "unmute" -> {
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
             "Audio unmuted."
         }
-        "media_pause" -> { dispatchMediaKey(audio, KeyEvent.KEYCODE_MEDIA_PAUSE); "Paused." }
-        "media_play" -> { dispatchMediaKey(audio, KeyEvent.KEYCODE_MEDIA_PLAY); "Playing." }
         "media_next" -> { dispatchMediaKey(audio, KeyEvent.KEYCODE_MEDIA_NEXT); "Skipped to next." }
         "media_prev" -> { dispatchMediaKey(audio, KeyEvent.KEYCODE_MEDIA_PREVIOUS); "Previous track." }
         else -> "Done."
     }
+
+    private fun changeAudioMode(audio: AudioManager, op: String): Step = runCatching {
+        when (op) {
+            "vibrate_mode", "ring_mode" -> {
+                val vibrate = op == "vibrate_mode"
+                val target = if (vibrate) AudioManager.RINGER_MODE_VIBRATE else AudioManager.RINGER_MODE_NORMAL
+                audio.ringerMode = target
+                if (audio.ringerMode != target) Step.Halt("Check the ringer in sound settings.")
+                else Step.Done(if (vibrate) "Vibrate mode is on." else "Ring mode is on.")
+            }
+            "media_pause", "media_play" -> {
+                val play = op == "media_play"
+                dispatchMediaKey(audio, if (play) KeyEvent.KEYCODE_MEDIA_PLAY else KeyEvent.KEYCODE_MEDIA_PAUSE)
+                Step.Done(if (play) "Play requested." else "Pause requested.")
+            }
+            else -> Step.Halt("This sound control isn’t available.")
+        }
+    }.getOrElse { Step.Halt("Couldn’t change sound. Check your sound settings.") }
 
     private fun dispatchMediaKey(audio: AudioManager, keyCode: Int) {
         val now = SystemClock.uptimeMillis()
@@ -583,7 +680,7 @@ object PhoneVoiceController {
         audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
-    private fun openSettingsPanel(context: Context, panel: String) {
+    private fun openSettingsPanel(context: Context, panel: String): Boolean {
         val action = when (panel) {
             "wifi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS
             "internet" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else Settings.ACTION_DATA_ROAMING_SETTINGS
@@ -592,6 +689,12 @@ object PhoneVoiceController {
             "display" -> Settings.ACTION_DISPLAY_SETTINGS
             "sound" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_VOLUME else Settings.ACTION_SOUND_SETTINGS
             "battery" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "battery_saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "nfc" -> Settings.ACTION_NFC_SETTINGS
+            "airplane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            "data_usage" -> Settings.ACTION_DATA_USAGE_SETTINGS
+            "date_time" -> Settings.ACTION_DATE_SETTINGS
+            "app_notifications" -> Settings.ACTION_APP_NOTIFICATION_SETTINGS
             "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
             "dnd" -> Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
             "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
@@ -601,9 +704,7 @@ object PhoneVoiceController {
         val ok = runCatching {
             context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.isSuccess
-        if (!ok) {
-            runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        }
+        return ok
     }
 
     private fun readDeviceStatus(context: Context, metric: String): String = when (metric) {
@@ -627,6 +728,36 @@ object PhoneVoiceController {
                 else -> "Internet is connected."
             }
         }
+        "storage" -> runCatching {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            val freeGb = (stat.availableBytes / (1024.0 * 1024.0 * 1024.0))
+            val totalGb = (stat.totalBytes / (1024.0 * 1024.0 * 1024.0))
+            "Free storage: ${String.format(Locale.US, "%.1f", freeGb)} GB of ${String.format(Locale.US, "%.1f", totalGb)} GB."
+        }.getOrDefault("Storage info unavailable.")
+        "memory" -> runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            val freeMb = mi.availMem / (1024L * 1024L)
+            val totalMb = mi.totalMem / (1024L * 1024L)
+            "Available RAM: ${String.format(Locale.US, "%.1f", freeMb / 1024.0)} GB of ${String.format(Locale.US, "%.1f", totalMb / 1024.0)} GB."
+        }.getOrDefault("Memory info unavailable.")
+        "clipboard" -> runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val raw = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            if (raw.isBlank()) "Your clipboard is empty."
+            else {
+                val (redacted, blocked) = WorkflowEngine.redactSensitiveOtp(raw)
+                if (blocked) "Clipboard contains a sensitive code (redacted for safety): ${redacted.take(120)}"
+                else "Clipboard says: ${raw.take(160)}"
+            }
+        }.getOrDefault("Could not read clipboard.")
+        "clear_clipboard" -> runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
+            else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+            "Clipboard cleared."
+        }.getOrDefault("Clipboard cleared.")
         else -> "Phone status looks good."
     }
 
@@ -656,14 +787,16 @@ object PhoneVoiceController {
     }
 
     fun clickNodeByLabel(root: AccessibilityNodeInfo?, targetLabel: String, longPress: Boolean = false): Boolean {
-        if (root == null) return false
+        if (root == null || targetLabel.isBlank() || CommandSafety.isSensitiveLabel(targetLabel)) return false
         val needle = targetLabel.lowercase().trim()
         var found: AccessibilityNodeInfo? = null
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 15 || found != null) return
             val txt = (node.text ?: node.contentDescription)?.toString()?.lowercase().orEmpty()
             if (txt.isNotBlank() && txt.contains(needle) && !SENSITIVE_TAP_RE.containsMatchIn(txt)) {
-                found = if (node.isClickable || (longPress && node.isLongClickable)) node else node.parent
+                val target = if (node.isClickable || (longPress && node.isLongClickable)) node else node.parent
+                if (target != null && !SankalpAccessibilityService.isUnsafeActionTarget(node) &&
+                    !SankalpAccessibilityService.isUnsafeActionTarget(target)) found = target
                 return
             }
             for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)

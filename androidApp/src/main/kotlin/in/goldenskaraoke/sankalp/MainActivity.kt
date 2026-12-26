@@ -1,11 +1,12 @@
 package `in`.goldenskaraoke.sankalp
 
+import `in`.goldenskaraoke.sankalp.brain.LocalCommands
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,10 +18,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.lifecycle.lifecycleScope
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import `in`.goldenskaraoke.sankalp.network.GoogleAssertion
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import `in`.goldenskaraoke.sankalp.platform.AndroidBridgeHolder
@@ -35,6 +38,28 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     private var pendingCameraCallback: ((String?) -> Unit)? = null
     private lateinit var bridge: PlatformBridge
     private var fallbackVoiceEngine: GoldyTouchlessVoiceEngine? = null
+    private val themePrefListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+        if (key == "auth_user_id" || key == null) {
+            NotificationHelper.dismissReminders(applicationContext)
+            fallbackVoiceEngine?.stop()
+            fallbackVoiceEngine = null
+            GoldyClonedCallAutopilot.loadConfig(applicationContext)
+        }
+        if (key == "auth_access_token" && sp.getString(key, null).isNullOrBlank()) {
+            GoldyClonedCallAutopilot.loadConfig(applicationContext)
+        }
+        if (key == "ui_monochrome_light") {
+            val isLight = sp.getString("ui_monochrome_light", "false") == "true"
+            runOnUiThread { applySystemBarAppearance(isLight) }
+        }
+    }
+
+    private fun applySystemBarAppearance(isLight: Boolean) {
+        WindowCompat.getInsetsController(window, window.decorView)?.apply {
+            isAppearanceLightStatusBars = isLight
+            isAppearanceLightNavigationBars = isLight
+        }
+    }
 
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -62,9 +87,14 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val v3Prefs = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
+        if (!v3Prefs.contains("voice_legacy_owner")) {
+            v3Prefs.edit().putString("voice_legacy_owner", ReminderReceiver.currentOwner(this).orEmpty()).apply()
+        }
+        GoldyClonedCallAutopilot.loadConfig(applicationContext)
+        applySystemBarAppearance(v3Prefs.getString("ui_monochrome_light", "false") == "true")
+        v3Prefs.registerOnSharedPreferenceChangeListener(themePrefListener)
         AndroidAudioCoordinator.initContext(applicationContext)
-        // Recover cleanly if a previous call test left the system microphone muted
-        runCatching { (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isMicrophoneMute = false }
         bridge = PlatformBridge()
         AndroidBridgeHolder.host = this
         intent?.dataString?.let { AndroidBridgeHolder.onOAuthDeepLink?.invoke(it) }
@@ -73,17 +103,20 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         setContent {
             GoldenSankalpApp(
                 bridge = bridge,
-                onRequestNativeGoogleSignIn = { callback -> launchGoogleCredentialManager(callback) }
+                onRequestNativeGoogleSignIn = if (BuildConfig.GCP_WEB_CLIENT_ID.isNotBlank())
+                    ::launchGoogleCredentialManager else null
             )
         }
     }
 
     override fun onResume() {
         super.onResume()
+        SkydiveOverlayService.appForeground = true
         ensureHandsFreeListenerActive("en-IN")
     }
 
     override fun onPause() {
+        SkydiveOverlayService.appForeground = false
         fallbackVoiceEngine?.stop()
         super.onPause()
     }
@@ -117,6 +150,7 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
                     context = applicationContext,
                     onCommand = { cmd ->
                         val res = executeLocalVoiceCommand(cmd, locale)
+                        if (res?.startsWith(LocalCommands.NAV) == true) LocalCommands.pendingNavigation.value = res
                         if (res != null && !res.startsWith("__")) {
                             AndroidAudioCoordinator.lastActionSummary = res
                             AndroidAudioCoordinator.speakQuickLocal(res)
@@ -135,7 +169,10 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
             }
             AndroidAudioCoordinator.onPauseBackgroundVoice = { fallbackVoiceEngine?.pauseTemporarily() }
             AndroidAudioCoordinator.onResumeBackgroundVoice = { fallbackVoiceEngine?.resumeIfActive() }
-            AndroidAudioCoordinator.onEmergencyStopAll = { fallbackVoiceEngine?.stop() }
+            AndroidAudioCoordinator.onEmergencyStopAll = {
+                fallbackVoiceEngine?.stop()
+                GoldyClonedCallAutopilot.stop(applicationContext)
+            }
             AndroidAudioCoordinator.onArmDictationWindow = { ms -> fallbackVoiceEngine?.armDictationWindow(ms) }
             AndroidAudioCoordinator.onUpdateVoiceLocale = { loc, st -> fallbackVoiceEngine?.updateLocale(loc, st) }
             fallbackVoiceEngine?.start(locale, strictLang)
@@ -147,27 +184,26 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         intent.dataString?.let { AndroidBridgeHolder.onOAuthDeepLink?.invoke(it) }
     }
 
-    private fun launchGoogleCredentialManager(callback: (String?) -> Unit) {
+    private fun launchGoogleCredentialManager(callback: (GoogleAssertion?) -> Unit) {
         val webClientId = BuildConfig.GCP_WEB_CLIENT_ID
-        if (webClientId.isBlank()) {
-            callback(null) // Falls back gracefully to OAuth PKCE browser bounce
-            return
-        }
+        if (webClientId.isBlank()) return callback(null)
         lifecycleScope.launch {
-            runCatching {
-                val cm = CredentialManager.create(this@MainActivity)
-                val opt = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(webClientId)
-                    .setAutoSelectEnabled(false)
-                    .build()
-                val req = GetCredentialRequest.Builder().addCredentialOption(opt).build()
-                val result = cm.getCredential(this@MainActivity, req)
-                val idToken = GoogleIdTokenCredential.createFrom(result.credential.data).idToken
-                callback(idToken)
-            }.onFailure {
-                callback(null)
+            val assertion = try {
+                fun ByteArray.hex() = joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+                val nonce = ByteArray(32).also(java.security.SecureRandom()::nextBytes).hex()
+                val challenge = java.security.MessageDigest.getInstance("SHA-256").digest(nonce.encodeToByteArray()).hex()
+                val option = GetSignInWithGoogleOption.Builder(webClientId).setNonce(challenge).build()
+                val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
+                val credential = CredentialManager.create(this@MainActivity)
+                    .getCredential(this@MainActivity, request).credential
+                val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                GoogleAssertion(token, nonce)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
             }
+            callback(assertion)
         }
     }
 
@@ -255,8 +291,12 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         SkydiveOverlayService.instance?.showAmbientCapsule(title, subtitle, mode, targetX, targetY)
     }
 
-    override fun postReminderNotification(id: Int, title: String, body: String) {
-        NotificationHelper.postReminder(this, id, title, body)
+    override fun scheduleReminder(id: Int, title: String, body: String, delayMinutes: Int) {
+        if (!ReminderReceiver.schedule(applicationContext, id, title, body, delayMinutes)) {
+            runOnUiThread {
+                android.widget.Toast.makeText(applicationContext, "Couldn’t set this reminder. Check notifications and try again.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun getPermissionChecklist(): List<Pair<String, Boolean>> {
@@ -300,9 +340,7 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     override fun enrollOwnerVoice(wavBytes: ByteArray): String {
         val vec = VoiceIdentityVerifier.enrollFromWavBytes(this, wavBytes)
-        val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-        VoiceIdentityVerifier.saveReferenceWavBase64(this, b64)
-        return if (vec != null) "Voice ready · Locked to your voice"
+        return if (vec != null) "Voice sample saved."
         else "Please speak loudly for 8-12 seconds and try again."
     }
 
@@ -333,7 +371,8 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     }
 
     override fun isTouchlessAlwaysListening(): Boolean =
-        getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen_v43", true)
+        ReminderReceiver.currentOwner(this) != null &&
+            getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).getBoolean("always_listen_v43", true)
 
     override fun openAppInfoSettings() {
         runCatching {
@@ -359,7 +398,7 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
                 "Opening hands-free camera..."
             }
             is PhoneVoiceController.CommandOutcome.HandledLocally -> {
-                AndroidAudioCoordinator.lastActionSummary = out.message
+                AndroidAudioCoordinator.lastActionSummary = out.message.substringAfter("|")
                 out.message
             }
             is PhoneVoiceController.CommandOutcome.NeedsAssistant -> null
@@ -418,6 +457,11 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     }
 
     override fun onDestroy() {
+        GoldyClonedCallAutopilot.stop(this)
+        runCatching {
+            getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
+                .unregisterOnSharedPreferenceChangeListener(themePrefListener)
+        }
         fallbackVoiceEngine?.stop()
         fallbackVoiceEngine = null
         if (AndroidBridgeHolder.host === this) AndroidBridgeHolder.host = null

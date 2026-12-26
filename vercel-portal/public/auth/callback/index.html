@@ -3,20 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Opening GoldenSankalp 8x...</title>
+  <title>Opening Goldy…</title>
+  <meta name="referrer" content="no-referrer" />
   <style>
-    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0B0F19; color:#F8FAFC; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px; }
-    .card { max-width:420px; width:100%; background:#111827; border:1px solid #1F2937; border-radius:8px; padding:24px; }
-    a { display:inline-block; margin-top:16px; background:#3186FF; color:#fff; text-decoration:none; padding:12px 20px; border-radius:8px; font-weight:600; }
-    p { color:#94A3B8; font-size:14px; line-height:1.5; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; background:#FAFAFA; color:#09090B; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px; }
+    .card { max-width:420px; width:100%; background:#FFFFFF; border:1px solid #E4E4E7; border-radius:8px; padding:24px; }
+    h1 { margin:0 0 8px; font-size:20px; line-height:1.25; }
+    p { margin:0 0 16px; color:#52525B; font-size:16px; line-height:1.5; }
+    a { display:inline-block; background:#09090B; color:#FFFFFF; text-decoration:none; padding:12px 24px; border-radius:8px; font-weight:600; font-size:16px; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h1 style="margin:0 0 8px;font-size:20px;">Returning to GoldenSankalp 8x</h1>
-    <p>Completing your Google Sign-In handoff into the native Android / iOS Kotlin app.</p>
-    <a id="openBtn" href="goldensankalp://auth/callback">Open Native App</a>
-  </div>
+  <main class="card">
+    <h1>Returning to Goldy</h1>
+    <p>Finish signing in with Google in the app. If it doesn’t open automatically, tap the button below.</p>
+    <a id="openBtn" href="goldensankalp://auth/callback">Open Goldy</a>
+  </main>
   <script>
     const target = "goldensankalp://auth/callback" + window.location.search + window.location.hash;
     document.getElementById("openBtn").href = target;

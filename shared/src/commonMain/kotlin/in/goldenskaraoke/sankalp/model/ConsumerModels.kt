@@ -1,5 +1,9 @@
 package `in`.goldenskaraoke.sankalp.model
 
+import kotlinx.datetime.Clock
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -215,21 +219,19 @@ object ConsumerHelpers {
         "Active Recovery, Walk & Stretch"
     )
 
-    /**
-     * Computes integer age from YYYY-MM-DD relative to a fixed current year/month/day default (2026-12-25).
-     */
-    fun calculateAge(birthDate: String, currentYear: Int = 2026, currentMonth: Int = 12, currentDay: Int = 25): Int {
-        val parts = birthDate.trim().split("-")
-        if (parts.size != 3) return 26
-        val y = parts[0].toIntOrNull() ?: return 26
-        val m = parts[1].toIntOrNull() ?: return 26
-        val d = parts[2].toIntOrNull() ?: return 26
-        if (y !in 1910..currentYear || m !in 1..12 || d !in 1..31) return 26
-        var age = currentYear - y
-        if (currentMonth < m || (currentMonth == m && currentDay < d)) {
-            age -= 1
-        }
-        return age.coerceIn(1, 115)
+    fun calculateAge(birthDate: String): Int {
+        val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
+        return calculateAge(birthDate, today.year, today.monthNumber, today.dayOfMonth)
+    }
+
+    /** A negative result means the supplied date cannot be used as a birthday. */
+    fun calculateAge(birthDate: String, currentYear: Int, currentMonth: Int, currentDay: Int): Int {
+        val dob = runCatching { LocalDate.parse(birthDate.trim()) }.getOrNull() ?: return -1
+        val today = LocalDate(currentYear, currentMonth, currentDay)
+        if (dob > today || dob.year < 1900) return -1
+        val beforeBirthday = today.monthNumber < dob.monthNumber ||
+            (today.monthNumber == dob.monthNumber && today.dayOfMonth < dob.dayOfMonth)
+        return today.year - dob.year - if (beforeBirthday) 1 else 0
     }
 
     /**

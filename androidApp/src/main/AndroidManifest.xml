@@ -4,6 +4,7 @@
 
     <!-- Core Network, Voice, Camera & Overlay -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -25,6 +26,7 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <queries>
+        <intent><action android:name="android.intent.action.SET_TIMER" /></intent>
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
@@ -53,7 +55,7 @@
     </queries>
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
@@ -88,6 +90,8 @@
             android:exported="false"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.GoldenSankalp" />
+
+        <receiver android:name=".ReminderReceiver" android:exported="false" />
 
         <service
             android:name=".SkydiveOverlayService"

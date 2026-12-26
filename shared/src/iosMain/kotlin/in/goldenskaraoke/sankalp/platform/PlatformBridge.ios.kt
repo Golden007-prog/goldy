@@ -2,6 +2,10 @@
 
 package `in`.goldenskaraoke.sankalp.platform
 
+import `in`.goldenskaraoke.sankalp.brain.LocalCommands
+import `in`.goldenskaraoke.sankalp.brain.DialTargets
+import `in`.goldenskaraoke.sankalp.brain.BasicActions90kEngine
+import `in`.goldenskaraoke.sankalp.brain.BasicVoiceIntent
 import platform.AVFAudio.AVAudioPlayer
 import platform.AVFAudio.AVAudioRecorder
 import platform.AVFAudio.AVAudioSession
@@ -29,7 +33,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.posix.memcpy
 
-actual class PlatformBridge {
+actual class PlatformBridge actual constructor() {
     actual val platformName: String = "iOS Native (Kotlin Multiplatform)"
     actual val isAndroid: Boolean = false
 
@@ -90,6 +94,7 @@ actual class PlatformBridge {
     }
 
     actual fun startMicRecording(): Boolean {
+        if (audioRecorder != null) return false
         return runCatching {
             val session = AVAudioSession.sharedInstance()
             session.setCategory(
@@ -113,14 +118,23 @@ actual class PlatformBridge {
             audioRecorder = rec
             rec.prepareToRecord()
             rec.record()
-        }.getOrDefault(false)
+        }.getOrDefault(false).also { started ->
+            if (!started) {
+                audioRecorder = null
+                recordedUrl?.let { platform.Foundation.NSFileManager.defaultManager.removeItemAtURL(it, error = null) }
+                recordedUrl = null
+            }
+        }
     }
 
     actual fun stopMicRecordingWav(): ByteArray? {
         runCatching { audioRecorder?.stop() }
         audioRecorder = null
         val url = recordedUrl ?: return null
-        val data = NSData.dataWithContentsOfURL(url) ?: return null
+        recordedUrl = null
+        val data = try { NSData.dataWithContentsOfURL(url) } finally {
+            platform.Foundation.NSFileManager.defaultManager.removeItemAtURL(url, error = null)
+        } ?: return null
         val size = data.length.toInt()
         if (size <= 0) return null
         val out = ByteArray(size)
@@ -224,6 +238,27 @@ actual class PlatformBridge {
         stdPrefs.stringForKey("goldy_$key") ?: defaultValue
 
     actual fun setLocalPref(key: String, value: String) {
+        if (key == "auth_user_id") {
+            val previous = getLocalPref(key, "")
+            if (previous != value) {
+                if (previous.isNotBlank()) stopAllVoiceNow()
+                // Never expose partially swapped voice settings under a signed-in account.
+                stdPrefs.removeObjectForKey("goldy_auth_user_id")
+                for (field in listOf("cloned_voice_id", "clone_lang_code", "selected_voice_id", "selected_voice_model",
+                    "voice_pace", "call_autopilot", "call_mode", "call_auto", "owner_voice_enrolled", "owner_voice_lock")) {
+                    val activeKey = "goldy_$field"
+                    val outgoing = "goldy_voice_account:$previous:$field"
+                    val old = stdPrefs.objectForKey(activeKey)
+                    if (old == null) stdPrefs.removeObjectForKey(outgoing) else stdPrefs.setObject(old, forKey = outgoing)
+                    val incoming = if (value.isBlank()) null else stdPrefs.objectForKey("goldy_voice_account:$value:$field")
+                    if (incoming == null) stdPrefs.removeObjectForKey(activeKey) else stdPrefs.setObject(incoming, forKey = activeKey)
+                }
+                stdPrefs.removeObjectForKey("goldy_always_listen_v42")
+                for (field in listOf("latest_capsule_title", "latest_vernacular_hint", "latest_capsule_mode", "latest_ink_ops_json")) {
+                    appGroup?.removeObjectForKey(field)
+                }
+            }
+        }
         if (value.isEmpty()) {
             stdPrefs.removeObjectForKey("goldy_$key")
         } else {
@@ -232,10 +267,8 @@ actual class PlatformBridge {
     }
 
     actual fun placePhoneCall(phoneNumber: String) {
-        val clean = phoneNumber.filter { it.isDigit() || it == '+' }
-        if (clean.isNotEmpty()) {
-            openExternalUrl("tel://$clean")
-        }
+        val clean = DialTargets.number(phoneNumber) ?: return
+        openExternalUrl("tel:$clean")
     }
 
     actual fun openWhatsAppChat(phoneNumber: String, message: String) {
@@ -250,11 +283,9 @@ actual class PlatformBridge {
     }
 
     actual fun scheduleLocalReminder(id: Int, title: String, body: String, delayMinutes: Int) {
-        appGroup?.setObject("$title: $body", forKey = "latest_reminder_$id")
-        NSNotificationCenter.defaultCenter.postNotificationName(
-            aName = "SankalpScheduleReminder",
-            `object` = mapOf("id" to id, "title" to title, "body" to body, "delayMinutes" to delayMinutes)
-        )
+        // No native reminder scheduler is connected. Do not persist an undeliverable notification.
+        LocalCommands.pendingNavigation.value =
+            "${LocalCommands.NAV}|Use Reminders on your iPhone to set this alert."
     }
 
     actual fun getPermissionChecklist(): List<Pair<String, Boolean>> = listOf(
@@ -297,6 +328,10 @@ actual class PlatformBridge {
     }
 
     actual fun stopAllVoiceNow() {
+        runCatching { audioRecorder?.stop() }
+        audioRecorder = null
+        recordedUrl?.let { platform.Foundation.NSFileManager.defaultManager.removeItemAtURL(it, error = null) }
+        recordedUrl = null
         stopAudio()
     }
 
@@ -311,14 +346,85 @@ actual class PlatformBridge {
     }
 
     actual fun executeLocalVoiceCommand(transcript: String, locale: String): String? {
-        val q = transcript.lowercase().trim()
-        if (q.contains("goldy stop") || q.contains("stop goldy")) return "__STOP__"
-        if (q.contains("understand this sentence") || q.contains("explain this sentence")) return "__KINDLE__"
-        if (q.contains("open camera") || q.contains("what is this product")) {
-            launchTouchlessCameraVision(transcript, locale)
-            return "Opening camera..."
+        val result = LocalCommands.handleChecked(transcript, unavailable = { intent ->
+            manualControl(intent)?.let { "Nothing changed. $it" }
+        }) { step ->
+            val instruction = manualControl(step)
+            val answer = if (instruction == null) executeIntent(step, transcript, locale) else null
+            if (answer == null) LocalCommands.Step.Halt(instruction ?: LocalCommands.UNSUPPORTED)
+            else LocalCommands.Step.Done(answer)
         }
-        return null
+        if (result != null) return result
+        val intent = BasicActions90kEngine.parseBasicIntent(transcript) ?: return null
+        return executeIntent(intent, transcript, locale)
+    }
+
+    private fun manualControl(intent: BasicVoiceIntent): String? = when (intent) {
+        is BasicVoiceIntent.SetAlarmOrTimer -> "Use Clock on your iPhone to set a timer or alarm."
+        is BasicVoiceIntent.AudioMediaControl -> "Use the sound controls on your iPhone."
+        is BasicVoiceIntent.OpenSettingsPanel -> if (intent.panel.startsWith("dnd"))
+            "Turn on Do Not Disturb in Control Center under Focus." else "Open Settings on your iPhone."
+        else -> null
+    }
+
+    private fun executeIntent(intent: BasicVoiceIntent, transcript: String, locale: String): String? {
+        return when (intent) {
+            is BasicVoiceIntent.EmergencyStop -> "__STOP__"
+            is BasicVoiceIntent.InstantMathOrConvert -> intent.answerText
+            is BasicVoiceIntent.InAppControl -> "__NAV__:${intent.routeOrOp}|${intent.confirmation}"
+            is BasicVoiceIntent.ScreenReadOrExplain -> if (intent.mode == "explain_sentence") "__KINDLE__" else null
+            is BasicVoiceIntent.HardwareCameraTorch -> if (intent.op == "goldy_vision" || intent.op == "qr_scanner") {
+                launchTouchlessCameraVision(transcript, locale)
+                "Opening camera..."
+            } else null
+            is BasicVoiceIntent.OpenApp -> {
+                val url = intent.fallbackWebUrl ?: return "Open ${intent.cleanAppName} from your Home Screen."
+                openExternalUrl(url)
+                "Opening ${intent.cleanAppName}."
+            }
+            is BasicVoiceIntent.YouTubeSearchOrPlay -> {
+                val url = when {
+                    intent.shortsOnly -> "https://m.youtube.com/shorts"
+                    intent.query.isNotBlank() -> "https://www.youtube.com/results?search_query=${encodeUrlParam(intent.query)}"
+                    else -> "https://m.youtube.com"
+                }
+                openExternalUrl(url)
+                "Opening YouTube."
+            }
+            is BasicVoiceIntent.WebOrStoreSearch -> {
+                val enc = encodeUrlParam(intent.query)
+                openExternalUrl("https://www.google.com/search?q=$enc")
+                "Searching for ${intent.query}."
+            }
+            is BasicVoiceIntent.NavigateMaps -> {
+                openExternalUrl("https://maps.google.com/?q=${encodeUrlParam(intent.destination)}")
+                "Opening directions to ${intent.destination}."
+            }
+            is BasicVoiceIntent.SetAlarmOrTimer, is BasicVoiceIntent.AudioMediaControl,
+            is BasicVoiceIntent.OpenSettingsPanel -> manualControl(intent)
+            is BasicVoiceIntent.PlaceCall -> {
+                val phone = DialTargets.number(intent.target) ?: return "Choose the contact in Phone or say the full number."
+                placePhoneCall(phone)
+                "Opening your phone app."
+            }
+            is BasicVoiceIntent.SendMessage -> {
+                if (intent.channel != "whatsapp") return "Use Messages on your iPhone to send this."
+                val phone = DialTargets.number(intent.recipient) ?: return "Use a full phone number for the draft."
+                openWhatsAppChat(phone, intent.message)
+                "Opening message draft for ${intent.recipient}."
+            }
+            is BasicVoiceIntent.CreateReminderOrNote -> {
+                when {
+                    intent.isCalendar -> "Use Calendar on your iPhone to schedule this event."
+                    intent.delayMinutes == 0 -> "Use Notes on your iPhone to save this."
+                    else -> "Use Reminders on your iPhone to set this alert."
+                }
+            }
+            is BasicVoiceIntent.ClickOnScreen -> if (intent.paymentBlocked) {
+                "Paused safely before '${intent.targetLabel}'. Please confirm personally."
+            } else null
+            else -> null
+        }
     }
 
     actual fun armDictationWindow() {}
@@ -330,5 +436,11 @@ actual class PlatformBridge {
     actual fun setActiveVoiceLocale(locale: String, strictLanguage: Boolean) {
         stdPrefs.setObject(locale, forKey = "goldy_active_voice_locale")
         stdPrefs.setBool(strictLanguage, forKey = "goldy_voice_strict_lang")
+    }
+}
+
+internal actual fun privateRandomBytes(count: Int): ByteArray = ByteArray(count).also { bytes ->
+    bytes.usePinned { pinned ->
+        check(platform.Security.SecRandomCopyBytes(platform.Security.kSecRandomDefault, count.toULong(), pinned.addressOf(0)) == 0)
     }
 }

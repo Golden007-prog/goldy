@@ -1,12 +1,56 @@
-# Goldy v4.2.0 — Fully Touchless Voice-Controlled AI Companion (`Golden007-prog/goldy`)
+# Goldy 5.0.0
 
-**Native Kotlin Multiplatform Mobile Application for Android & iOS** — A zero-cycling, fully touchless Gemini / Bixby + Skydive personal AI companion named **`Goldy`**, built for everyday life **and** accessibility users (hands-busy cooking/driving, elders, blind/low-vision, motor/tremor, one-handed, ADHD/fatigue). Powered by **Supabase Auth + Postgres (`rxtwlaxkkmbhjfrldchi`)**, **GCP Google Sign-In (`goldy-518810`)**, and **all 11 Sarvam AI products** operating invisibly across **22 scheduled Indian languages + `en-IN`**.
+Goldy is a native Kotlin Multiplatform voice companion for Android and iOS. Android build 8 and the iOS project both use version 5.0.0. The [installer portal](https://goldenskaraoke.in) points to [published releases](https://github.com/Golden007-prog/goldy/releases/latest). Check the version on the release page before downloading.
 
-> **Pure Native Mobile App (Android Kotlin APK + iOS KMP/Swift ARM64 IPA)** — not a webapp. `https://goldenskaraoke.in` strictly serves the mobile installer card, App Links (`assetlinks.json`), iOS Universal Links (`apple-app-site-association`), OAuth deep-link bounce (`goldensankalp://auth/callback`), and dynamic OpenGraph share cards (`/api/og`).
+## Try it
 
-## Download & Install
-- **Latest Native Releases (v4.2.0 APK + iOS IPA):** [github.com/Golden007-prog/goldy/releases/latest](https://github.com/Golden007-prog/goldy/releases/latest)
-- **Installer Portal:** [https://goldenskaraoke.in](https://goldenskaraoke.in)
+| Say or type | Result |
+| --- | --- |
+| “Log 1 glass of water” | Adds one glass to today's local count. “How much water today” reads it back. |
+| “Skipped coffee 250” | Adds ₹250 to this month's savings. |
+| “Read 15 pages” | Advances the current book or starts a reading log. |
+| “Add task buy groceries” | Adds a Focus task. “Mark task done” completes the first open item. |
+| “Missed gym today” | Preserves the next workout and the current week's progress. |
+| “Switch to white mode and open Books” | Validates both actions, switches theme and opens the reading shelf. |
+| “EMI for 5 lakh at 9% for 5 years” | Estimates the monthly instalment, interest and total repayment. |
+| “Extract GST from 1180 at 18%” | Separates ₹180 included tax from the ₹1,000 base. |
+| “Finish 100 pages at 25 pages per day” | Calculates four reading days without changing the reading log. |
+| “Open phrasebook” | Opens local travel phrases in 12 Indian languages. |
+
+Typed commands and transcribed speech use the same local router. Cloud speech recognition, voice cloning and camera explanations can require a network connection. The Home camera opens a preview before sending a photo. A spoken camera question starts hands-free capture. Android phone controls require device support and permissions. On iOS, unsupported controls give manual guidance.
+
+Eight arcs show today's reading, this week's workouts, monthly savings, completed lessons, completed tasks, water, focus minutes and active days. Existing undated hydration and savings totals are attributed to the first signed-in account for the current day and month. Later entries are scoped by account. Reminder timing is approximate and Android alarms do not survive restart or force-stop.
+
+## What the catalog counts
+
+[The local catalog](docs/GOLDY_500000_OMNI_FEATURES.md) contains **524,288 indexed inputs across 32 offline calculators**. Each calculator has 16 indexed rates and 1,024 quantities. Different inputs can give the same answer. Ordinary phone shortcuts, language aliases and custom rates are excluded. The old server registry separately counts prefix and suffix variants. It was read for comparison and left unchanged.
+
+## Verification
+
+Android 5.0.0 build 8 passed 502/502 shared tests and 10,000 fuzz cases. The sign-in router passed 18/18 offline tests. All 524,288 calculator presets ran through the shared router. The audit export contains 1,056 validated reviews, 6 failed attempts and 0 timeouts. The 64 focused Gradle checks and four A23 screen reviews produced 176 inspected PNGs. Retained logs had 0 AndroidRuntime errors. Google sign-in reached onboarding on the A23 and a successful Google login was recorded by Supabase. Follow-up checks include camera previews in better lighting, frame times and iOS hardware.
+
+### Google sign-in
+
+The **Continue with Google** button opens Android Credential Manager. An existing user can reach it through **Profile → Switch account** and cancel without signing out. New builds use Goldy’s public web client ID. For another project, override `GCP_WEB_CLIENT_ID` in the build environment and match the router setting. Register the Android package and release certificate with Google, configure the Supabase callback, and keep the secret in the provider dashboard. [Android integration](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation) · [Supabase configuration](https://supabase.com/docs/guides/auth/social-login/auth-google)
+
+Manual email sign-in requires the code in the [Supabase email template](https://supabase.com/docs/guides/auth/auth-email-passwordless). The iOS target uses email confirmation until a native Google callback is supplied.
+
+See [the morning log](docs/CODEX_MORNING_ITERATION_LOG.md) for the build history, [the audit report](docs/SUBAGENT_1000_AUDIT_REPORT.md) for failed attempts and limitations, and [the JSONL export](docs/subagent_shards_v5.jsonl) for the findings.
+
+## Build and test
+
+Use the cached Gradle 8.12 executable on the Windows workstation. Supply signing configuration locally and never stage signing keys or environment files.
+
+```powershell
+& 'C:\Users\oikan\.gradle\wrapper\dists\gradle-8.12-all\ejduaidbjup3bmmkhw3rie4zb\gradle-8.12\bin\gradle.bat' :shared:testDebugUnitTest :androidApp:assembleRelease --no-daemon
+python -B tools/verify_goldy_audits.py
+```
+
+iOS requires macOS and Xcode. The Windows shared tests exercise the Android JVM target.
+
+## Earlier milestones
+
+The following historical notes describe previous releases and their original checks.
 
 ## What's New in v4.2.0 (Fixed Voice Clone, `232` Language/Dialect Picker, `260` Voices & Bulletproof `"Hey Goldy"`)
 - **Fixed `"Hey Goldy"` Wake Reliability (`GoldyTouchlessVoiceEngine` v4 + `VoiceIdentityVerifier` v2 + `media-doc-worker` v4)**:
@@ -109,9 +153,3 @@
 - **Build**: Signed V2/V3 release APK (`versionCode = 4`, `versionName = "4.0.0"`, `application-label: 'Goldy'`), **11/11 KMP unit tests passing**, **`0` crashes** in `AndroidRuntime:E`.
 - **Live Edge Smoke Tests**: `cloned_call_agent_turn` (auto-detected `bn-IN`, `188 KB` WAV), OTP scam shield (`otpBlocked: true`, `0` digits leaked, `541 KB` WAV), `kindle_sentence_explain` (`hi-IN`, `376 KB` WAV).
 - **2-Pass Visual & Live Camera QA**: Verified `Goldy` Home 5-icon dock, `Voice` Touchless Hub, opaque floating `Mic Live` & `Call Takeover` overlays, live **Auto-Snap CameraX** real-world bottle scan (**The Man Company Hero** perfume identified with cautions + 3 usage steps, zero shutter tap), `6/7` pre-granted permissions (Accessibility requires user one-tap toggle via Android 14 Restricted Settings), and plain-English scenario explorer.
-
-## Build & Test
-```bash
-./gradlew :shared:testDebugUnitTest --no-daemon
-./gradlew :androidApp:assembleRelease --no-daemon
-```

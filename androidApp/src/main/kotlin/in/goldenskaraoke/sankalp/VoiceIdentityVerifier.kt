@@ -1,7 +1,9 @@
 package `in`.goldenskaraoke.sankalp
 
 import android.content.Context
+import android.util.Base64
 import java.io.File
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -23,64 +25,85 @@ object VoiceIdentityVerifier {
     private const val REF_FILE_NAME = "owner_ref_voice.b64"
     private const val SAMPLE_RATE = 16000
 
-    fun isEnrolled(context: Context): Boolean {
-        val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_PRINT, "")
-        return !raw.isNullOrBlank()
+    // A signed-in upgrade retains its existing print and private WAV in place.
+    // Never let the next login claim unowned files left by a signed-out install.
+    internal fun accountSlot(context: Context): String? {
+        val owner = ReminderReceiver.currentOwner(context) ?: return null
+        val prefs = context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
+        val original = prefs.getString("voice_legacy_owner", null) ?: owner
+        if (owner == original) return ""
+        return "_" + Base64.encodeToString(owner.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     }
 
-    fun isOwnerLockEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getBoolean(KEY_LOCK, false)
+    fun isEnrolled(context: Context): Boolean {
+        return getOwnerPrintJson(context).isNotBlank()
+    }
+
+    fun isOwnerLockEnabled(context: Context): Boolean {
+        val slot = accountSlot(context) ?: return false
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getBoolean(KEY_LOCK + slot, false)
+    }
 
     fun setOwnerLockEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_LOCK, enabled).apply()
+        val slot = accountSlot(context) ?: return
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_LOCK + slot, enabled).apply()
     }
 
-    fun saveReferenceWavBase64(context: Context, b64: String) {
+    private fun saveReferenceWavBase64(context: Context, slot: String, b64: String) {
         // Persist up to ~3 MB base64 in app-private file so 12-15s voice clone samples never get dropped
         if (b64.length in 200..3_000_000) {
             runCatching {
-                File(context.filesDir, REF_FILE_NAME).writeText(b64)
+                File(context.filesDir, REF_FILE_NAME + slot).writeText(b64)
             }
         }
         if (b64.length in 200..750_000) {
-            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putString(KEY_REF_B64, b64).apply()
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putString(KEY_REF_B64 + slot, b64).apply()
         }
     }
 
     fun getReferenceWavBase64(context: Context): String {
+        val slot = accountSlot(context) ?: return ""
         val fileRef = runCatching {
-            val f = File(context.filesDir, REF_FILE_NAME)
+            val f = File(context.filesDir, REF_FILE_NAME + slot)
             if (f.exists() && f.length() > 200) f.readText() else ""
         }.getOrDefault("")
-        if (fileRef.isNotBlank()) return fileRef
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_REF_B64, "").orEmpty()
+        val result = fileRef.ifBlank {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_REF_B64 + slot, "").orEmpty()
+        }
+        return if (accountSlot(context) == slot) result else ""
     }
 
-    fun getOwnerPrintJson(context: Context): String =
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_PRINT, "").orEmpty()
+    fun getOwnerPrintJson(context: Context): String {
+        val slot = accountSlot(context) ?: return ""
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_PRINT + slot, "").orEmpty()
+    }
 
     fun enrollFromWavBytes(context: Context, wavBytes: ByteArray): FloatArray? {
+        val slot = accountSlot(context) ?: return null
         val pcm = wavToPcm16(wavBytes) ?: return null
         val vec = extractVoiceprint(pcm) ?: return null
-        val serialized = vec.joinToString(",") { "%.5f".format(it) }
+        val serialized = vec.joinToString(",") { "%.5f".format(Locale.ROOT, it) }
+        if (accountSlot(context) != slot) return null
+        saveReferenceWavBase64(context, slot, Base64.encodeToString(wavBytes, Base64.NO_WRAP))
         // Do NOT force owner_only_lock ON automatically — user toggles it explicitly if desired
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_PRINT, "[$serialized]")
+            .putString(KEY_PRINT + slot, "[$serialized]")
             .apply()
         return vec
     }
 
     fun verifyIsOwner(context: Context, wavBytes: ByteArray, minSimilarity: Float = 0.58f): Pair<Boolean, Float> {
-        if (!isOwnerLockEnabled(context) || !isEnrolled(context)) return true to 1.0f
-        val stored = loadStoredPrint(context) ?: return true to 1.0f
+        val slot = accountSlot(context) ?: return false to 0f
+        if (!isOwnerLockEnabled(context)) return true to 1.0f
+        val stored = loadStoredPrint(context) ?: return false to 0f
         val pcm = wavToPcm16(wavBytes) ?: return false to 0f
         val probe = extractVoiceprint(pcm) ?: return false to 0f
         val sim = cosineSimilarity(stored, probe)
-        return (sim >= minSimilarity) to sim
+        return (slot == accountSlot(context) && sim >= minSimilarity) to sim
     }
 
     private fun loadStoredPrint(context: Context): FloatArray? {
-        val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_PRINT, "") ?: return null
+        val raw = getOwnerPrintJson(context)
         val nums = raw.removePrefix("[").removeSuffix("]").split(",").mapNotNull { it.trim().toFloatOrNull() }
         return if (nums.size == 20) nums.toFloatArray() else null
     }

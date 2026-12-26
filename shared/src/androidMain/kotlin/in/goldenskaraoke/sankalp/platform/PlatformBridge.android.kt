@@ -1,5 +1,6 @@
 package `in`.goldenskaraoke.sankalp.platform
 
+import `in`.goldenskaraoke.sankalp.brain.VoiceLevel
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -41,7 +42,7 @@ interface AndroidNativeHost {
     fun requestCallScreeningRole()
     fun launchPartnerAppOrWeb(appKey: String, deepQuery: String): Boolean
     fun showAmbientCapsule(title: String, subtitle: String, mode: String, targetX: Float, targetY: Float)
-    fun postReminderNotification(id: Int, title: String, body: String)
+    fun scheduleReminder(id: Int, title: String, body: String, delayMinutes: Int)
     fun getPermissionChecklist(): List<Pair<String, Boolean>>
     fun requestAllTouchlessPermissions()
     fun openNotificationListenerSettings()
@@ -210,15 +211,29 @@ object AndroidAudioCoordinator {
     fun resolveContext(): Context? = AndroidBridgeHolder.host?.getContext() ?: appContext
 
     @Synchronized
-    fun playBase64Wav(base64Wav: String) {
-        val ctx = resolveContext() ?: return
-        if (base64Wav.length < 100 || base64Wav == "null") return
+    fun playBase64Wav(base64Wav: String, onError: () -> Unit = {}) {
+        val ctx = resolveContext() ?: return onError()
+        if (base64Wav.length < 100 || base64Wav == "null") return onError()
+        fun playbackFailed(failed: MediaPlayer) {
+            val current = synchronized(this@AndroidAudioCoordinator) {
+                (mediaPlayer === failed).also { ownsPlayer ->
+                    if (ownsPlayer) {
+                        mediaPlayer = null
+                        isPlayingAudio = false
+                        lastPlaybackEndedAtMs = System.currentTimeMillis()
+                    }
+                }
+            }
+            runCatching { failed.release() }
+            if (current) onError()
+        }
         runCatching {
             stopAudioInternal()
             val bytes = Base64.decode(base64Wav, Base64.DEFAULT)
             val tmp = File(ctx.cacheDir, "goldy_voice.wav")
             FileOutputStream(tmp).use { it.write(bytes) }
             val mp = MediaPlayer().apply {
+                mediaPlayer = this
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
@@ -226,9 +241,11 @@ object AndroidAudioCoordinator {
                         .build()
                 )
                 setDataSource(tmp.absolutePath)
-                setOnPreparedListener {
-                    isPlayingAudio = true
-                    runCatching { it.start() }.onFailure { isPlayingAudio = false }
+                setOnPreparedListener { ready ->
+                    synchronized(this@AndroidAudioCoordinator) {
+                        if (mediaPlayer !== ready) return@setOnPreparedListener
+                        runCatching { ready.start() }.onFailure { playbackFailed(ready) }
+                    }
                 }
                 setOnCompletionListener {
                     synchronized(this@AndroidAudioCoordinator) {
@@ -241,22 +258,17 @@ object AndroidAudioCoordinator {
                     runCatching { it.release() }
                 }
                 setOnErrorListener { failed, _, _ ->
-                    synchronized(this@AndroidAudioCoordinator) {
-                        if (mediaPlayer === failed) {
-                            mediaPlayer = null
-                            isPlayingAudio = false
-                            lastPlaybackEndedAtMs = System.currentTimeMillis()
-                        }
-                    }
-                    runCatching { failed.release() }
+                    playbackFailed(failed)
                     true
                 }
                 prepareAsync()
             }
-            mediaPlayer = mp
-            isPlayingAudio = true
+            isPlayingAudio = mediaPlayer === mp
         }.onFailure {
-            isPlayingAudio = false
+            mediaPlayer?.let { playbackFailed(it) } ?: run {
+                isPlayingAudio = false
+                onError()
+            }
         }
     }
 
@@ -283,31 +295,20 @@ object AndroidAudioCoordinator {
      */
     fun pauseActiveSpeechOnly() {
         stopAudio()
-        resolveContext()?.let { ctx ->
-            runCatching {
-                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.isMicrophoneMute = false
-            }
-        }
         lastActionSummary = "Stopped speaking — still ready for 'Hey Goldy'."
     }
 
     @Suppress("MissingPermission")
     @Synchronized
     fun startManualRecording(): Boolean {
+        if (isManualRecording) return false
         val ctx = resolveContext() ?: return false
+        // Never override mute set by a call, the device owner or the user.
+        if ((ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isMicrophoneMute == true) return false
         return runCatching {
             stopAudioInternal()
             // Release continuous background VAD mic synchronously so there is zero hardware contention
             onPauseBackgroundVoice?.invoke()
-            // Ensure microphone is unmuted when user explicitly presses Mic or Clone Voice
-            (ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.let { am ->
-                if (am.isMicrophoneMute) am.isMicrophoneMute = false
-            }
-
-            if (isManualRecording) {
-                stopManualRecordingInternal()
-            }
 
             val sampleRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(
@@ -331,7 +332,8 @@ object AndroidAudioCoordinator {
                 onResumeBackgroundVoice?.invoke()
                 return false
             }
-            pcmBuffer = ByteArrayOutputStream()
+            val sink = ByteArrayOutputStream()
+            pcmBuffer = sink
             recorder = rec
             isManualRecording = true
             rec.startRecording()
@@ -340,7 +342,8 @@ object AndroidAudioCoordinator {
                 while (isManualRecording) {
                     val read = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
                     if (read > 0) {
-                        pcmBuffer.write(buf, 0, read)
+                        VoiceLevel.pcm16(buf, read)
+                        sink.write(buf, 0, read)
                     } else if (read < 0) {
                         break
                     }
@@ -348,7 +351,7 @@ object AndroidAudioCoordinator {
             }.apply { name = "GoldyManualMic" }.also { it.start() }
             true
         }.getOrElse {
-            isManualRecording = false
+            stopManualRecordingInternal()
             onResumeBackgroundVoice?.invoke()
             false
         }
@@ -366,13 +369,14 @@ object AndroidAudioCoordinator {
         isManualRecording = false
         val t = recordingThread
         recordingThread = null
-        runCatching { t?.join(450) }
         val rec = recorder
         recorder = null
         if (rec != null) {
             runCatching { rec.stop() }
+            runCatching { t?.join(450) }
             runCatching { rec.release() }
         }
+        VoiceLevel.reset()
         val out = pcmBuffer.toByteArray()
         pcmBuffer = ByteArrayOutputStream()
         return out
@@ -386,10 +390,6 @@ object AndroidAudioCoordinator {
             }
         }
         resolveContext()?.let { ctx ->
-            runCatching {
-                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                am?.isMicrophoneMute = false
-            }
             ctx.getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("always_listen_v43", false)
@@ -423,7 +423,7 @@ object AndroidAudioCoordinator {
     }
 }
 
-actual class PlatformBridge {
+actual class PlatformBridge actual constructor() {
     actual val platformName: String = "Android ${Build.VERSION.RELEASE}"
     actual val isAndroid: Boolean = true
 
@@ -562,7 +562,24 @@ actual class PlatformBridge {
     actual fun setLocalPref(key: String, value: String) {
         val ctx = AndroidAudioCoordinator.resolveContext() ?: return
         val prefs = ctx.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
-        prefs.edit().apply {
+        val editor = prefs.edit()
+        val previous = if (key == "auth_user_id") prefs.getString(key, "").orEmpty() else value
+        if (previous != value) {
+            if (previous.isNotBlank()) AndroidAudioCoordinator.stopAllVoiceNow()
+            AndroidAudioCoordinator.lastHeardTranscript = ""
+            AndroidAudioCoordinator.lastActionSummary = ""
+            if (!prefs.contains("voice_legacy_owner")) editor.putString("voice_legacy_owner", previous)
+            // Overlay readers use the active keys. Swap them atomically with the account ID.
+            for (field in listOf("cloned_voice_id", "clone_lang_code", "selected_voice_id", "selected_voice_model",
+                "voice_pace", "call_autopilot", "call_mode")) {
+                val old = prefs.getString(field, null)
+                val outgoing = "voice_account:$previous:$field"
+                if (old == null) editor.remove(outgoing) else editor.putString(outgoing, old)
+                val incoming = if (value.isBlank()) null else prefs.getString("voice_account:$value:$field", null)
+                if (incoming == null) editor.remove(field) else editor.putString(field, incoming)
+            }
+        }
+        editor.apply {
             if (value.isEmpty()) remove(key) else putString(key, value)
         }.apply()
     }
@@ -590,18 +607,7 @@ actual class PlatformBridge {
     }
 
     actual fun scheduleLocalReminder(id: Int, title: String, body: String, delayMinutes: Int) {
-        val host = AndroidBridgeHolder.host ?: return
-        val prefs = host.getContext().getSharedPreferences("goldy_v3_reminders", Context.MODE_PRIVATE)
-        prefs.edit().putString("rem_$id", "$title | $body").apply()
-        if (delayMinutes <= 0) {
-            host.postReminderNotification(id, title, body)
-        } else {
-            val safeDelayMs = (delayMinutes.coerceAtMost(15) * 1000L).coerceAtLeast(2500L)
-            host.postReminderNotification(id, "Reminder Set · $title", body)
-            Handler(Looper.getMainLooper()).postDelayed({
-                runCatching { host.postReminderNotification(id + 500, title, body) }
-            }, safeDelayMs)
-        }
+        AndroidBridgeHolder.host?.scheduleReminder(id, title, body, delayMinutes)
     }
 
     actual fun getPermissionChecklist(): List<Pair<String, Boolean>> =
@@ -675,3 +681,5 @@ actual class PlatformBridge {
         AndroidBridgeHolder.host?.launchTouchlessCameraVision(spokenQuestion, locale)
     }
 }
+
+internal actual fun privateRandomBytes(count: Int): ByteArray = ByteArray(count).also(java.security.SecureRandom()::nextBytes)

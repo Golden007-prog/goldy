@@ -32,7 +32,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -51,8 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import `in`.goldenskaraoke.sankalp.brain.BasicActions90kEngine
-import `in`.goldenskaraoke.sankalp.brain.Touchless40kRegistry
+import `in`.goldenskaraoke.sankalp.brain.Omni500kFeatureEngine
 import `in`.goldenskaraoke.sankalp.model.IndicLanguage
 import `in`.goldenskaraoke.sankalp.model.LanguageAndVoiceCatalog
 import `in`.goldenskaraoke.sankalp.model.ParticularLanguageOption
@@ -61,15 +59,11 @@ import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.cancelChildren
 
 /**
- * Goldy v4.2.0 Touchless Voice Hub:
- * 0. Live "Hey Goldy" Status + Particular Language Lock Bar (232+ Languages & Dialects) + Resume Button
- * 1. Fixed Voice Clone Studio (12-lang Clone Picker, Native 12s Guided Script, Custom Text, Pace, refAudioBase64!)
- * 2. 260 Voice & Speaking Options Explorer (My Cloned Voice + 222 v4-flash + 37 Studio Multi-Lang Voices)
- * 3. SIM & WhatsApp Cloned-Voice Call Autopilot
- * 4. Auto-Snap CameraX Vision + Kindle Sentence Explainer
- * 5. Phone Permissions Checklist + Searchable 133,700+ Voice Actions
+ * Goldy v5.0.0 — Minimalist Monochrome Touchless Voice Hub & 524,288 Omni-Features Studio.
  */
 @Composable
 fun TouchlessVoiceHubScreen(
@@ -78,11 +72,14 @@ fun TouchlessVoiceHubScreen(
     selectedLangOption: ParticularLanguageOption,
     strictLanguageLock: Boolean,
     onOpenLanguagePicker: () -> Unit,
+    onStopPending: () -> Unit,
     onToggleStrictLanguage: (Boolean) -> Unit,
+    onApplyNav: (String, String) -> Unit = { _, _ -> },
     repo: ConsumerRepository,
     bridge: PlatformBridge,
     onFeedback: (String) -> Unit
 ) {
+    val p = LocalGoldyPalette.current
     val scope = rememberCoroutineScope()
     var permRefresh by remember { mutableStateOf(0) }
     val permissions = remember(permRefresh) { bridge.getPermissionChecklist() }
@@ -108,15 +105,15 @@ fun TouchlessVoiceHubScreen(
     var cloneStatus by remember {
         mutableStateOf(
             when {
-                clonedVoiceId.startsWith("svc-") -> "Permanent voice clone ready! Test any sentence below."
+                clonedVoiceId.startsWith("svc-") -> "Permanent voice clone ready. Test any sentence below."
                 clonedVoiceId == "adhoc_ref_audio" || bridge.getOwnerReferenceWavBase64().length > 200 ->
-                    "Reference voice ready — tap Hear My Cloned Voice to play your real voice."
-                else -> "Pick your language below and read the 12-second script clearly."
+                    "Reference voice ready — tap Hear My Cloned Voice."
+                else -> "Pick your language and read the 12-second script clearly."
             }
         )
     }
 
-    var callAutopilot by remember { mutableStateOf(bridge.getLocalPref("call_autopilot", "true") == "true") }
+    var callAutopilot by remember { mutableStateOf(bridge.getLocalPref("call_autopilot", "false") == "true") }
     var callMode by remember { mutableStateOf(bridge.getLocalPref("call_mode", "give_minute")) }
 
     var voiceQuery by remember { mutableStateOf("") }
@@ -125,9 +122,14 @@ fun TouchlessVoiceHubScreen(
         LanguageAndVoiceCatalog.searchVoices(voiceQuery, voiceCat, selectedLangOption.ttsCode)
     }
 
-    var scenarioQuery by remember { mutableStateOf("") }
-    val matchedBasicFamilies = remember(scenarioQuery) { BasicActions90kEngine.searchBasicFamilies(scenarioQuery) }
-    val matchedDomains = remember(scenarioQuery) { Touchless40kRegistry.searchScenarios(scenarioQuery) }
+    var showPlanner by remember { mutableStateOf(false) }
+    if (showPlanner) OfflinePlannerSheet { showPlanner = false }
+    var omniQuery by remember { mutableStateOf("") }
+    var studioReply by remember { mutableStateOf("") }
+    var omniCat by remember { mutableStateOf("All") }
+    val matchedOmni = remember(omniQuery, omniCat) {
+        Omni500kFeatureEngine.searchFeatures(omniQuery, omniCat, limit = 16)
+    }
 
     var liveStatusRaw by remember { mutableStateOf(bridge.getVoiceLiveStatus()) }
     LaunchedEffect(Unit) {
@@ -168,6 +170,7 @@ fun TouchlessVoiceHubScreen(
                     language = cloneLangCode,
                     previewText = previewLine
                 )
+                ensureActive()
                 if (res.ok && res.voiceId.isNotBlank()) {
                     clonedVoiceId = res.voiceId
                     bridge.setLocalPref("cloned_voice_id", res.voiceId)
@@ -175,23 +178,37 @@ fun TouchlessVoiceHubScreen(
                     bridge.setCallAutopilotConfig(callAutopilot, callMode, res.voiceId)
                     selectActiveVoice("cloned_owner", "cloned", "My Cloned Voice")
                     cloneStatus = when {
-                        res.voiceId.startsWith("svc-") -> "Voice cloned & verified! Playing preview in your own voice."
-                        res.usedClonedVoice -> "Live reference voice clone ready! Playing preview in your voice."
-                        else -> res.note.ifBlank { bioMsg }
+                        res.voiceId.startsWith("svc-") -> "Voice cloned & verified. Playing preview."
+                        res.usedClonedVoice -> "Live reference voice clone ready."
+                        else -> bioMsg
                     }
-                    onFeedback(if (res.usedClonedVoice) "Your real cloned voice is ready!" else cloneStatus)
+                    onFeedback(if (res.usedClonedVoice) "Your cloned voice is ready." else cloneStatus)
                 } else {
-                    cloneStatus = res.note.ifBlank { "Could not clone this clip — read the script loudly for 10–12 seconds." }
+                    cloneStatus = "Read clearly for 10–12 seconds and try again."
                     onFeedback(cloneStatus)
                 }
                 res.previewAudioBase64?.let { bridge.playBase64Wav(it) }
                 cloneBusy = false
             }
         } else {
-            cloneStatus = "Too short — please record at least 6–12 seconds clearly."
+            cloneStatus = "Too short — record 6–12 seconds clearly."
         }
     }
 
+    androidx.compose.runtime.DisposableEffect(bridge) {
+        onDispose { if (isRecordingClone) bridge.stopMicRecordingWav() }
+    }
+    var kindleBusy by remember { mutableStateOf(false) }
+    fun stopStudio() {
+        scope.coroutineContext.cancelChildren()
+        isRecordingClone = false
+        cloneBusy = false
+        testingCloneAudio = false
+        previewingVoiceId = null
+        kindleBusy = false
+        onStopPending()
+        bridge.stopAllVoiceNow()
+    }
     LaunchedEffect(isRecordingClone) {
         if (isRecordingClone) {
             cloneSeconds = 0
@@ -199,42 +216,48 @@ fun TouchlessVoiceHubScreen(
                 delay(1000L)
                 if (isRecordingClone) cloneSeconds += 1
             }
-            if (isRecordingClone && cloneSeconds >= 14) {
-                finishVoiceCloneSample()
-            }
+            if (isRecordingClone && cloneSeconds >= 14) finishVoiceCloneSample()
         }
     }
 
-    fun runQuickCommand(cmd: String) {
+    fun runQuickCommand(cmd: String, fromStudio: Boolean = false) {
         when (val res = bridge.executeLocalVoiceCommand(cmd, selectedLang.code)) {
             "__STOP__" -> {
                 alwaysListen = false
                 bridge.setTouchlessAlwaysListening(false, selectedLangOption.sttCode)
-                bridge.stopAllVoiceNow()
+                stopStudio()
                 onFeedback("Goldy stopped — listening and audio paused.")
             }
-            "__KINDLE__" -> onFeedback("Try the Sentence Explainer box below or say it while reading.")
-            null -> onFeedback("Tried: $cmd")
-            else -> onFeedback(res)
+            "__KINDLE__" -> onFeedback("Use Sentence Explainer below or say it while reading.")
+            null -> {
+                onFeedback("This command isn't available on this device.")
+            }
+            else -> {
+                if (res.startsWith("__NAV__:")) {
+                    val payload = res.removePrefix("__NAV__:")
+                    onApplyNav(payload.substringBefore("|"), payload.substringAfter("|", "Done."))
+                } else {
+                    if (fromStudio) studioReply = res else onFeedback(res)
+                }
+            }
         }
     }
 
     var kindleSentence by remember { mutableStateOf("Despite the unforeseen macroeconomic volatility, their conviction remained unwavering.") }
     var kindleMeaning by remember { mutableStateOf("") }
-    var kindleBusy by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .padding(bottom = 116.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Touchless Voice Control", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                Text("232 languages & dialects · 260 voices · Say \"Hey Goldy\" anytime.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+                Text("Voice studio", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = p.text, letterSpacing = (-0.3).sp)
+                Text("Choose a voice, language or shortcut.", fontSize = 12.sp, color = p.muted)
             }
             Surface(
                 onClick = {
@@ -244,65 +267,61 @@ fun TouchlessVoiceHubScreen(
                     }
                     alwaysListen = false
                     bridge.setTouchlessAlwaysListening(false, selectedLangOption.sttCode)
-                    bridge.stopAllVoiceNow()
-                    onFeedback("Goldy stopped — listening and audio paused.")
+                    stopStudio()
+                    onFeedback("Goldy stopped.")
                 },
                 shape = RoundedCornerShape(999.dp),
-                color = GoldyTokens.AuraCoral.copy(alpha = 0.2f),
-                border = BorderStroke(1.dp, GoldyTokens.AuraCoral)
+                color = p.danger.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, p.danger)
             ) {
-                Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Stop, null, tint = GoldyTokens.AuraCoral, modifier = Modifier.size(14.dp))
-                    Text("Stop", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.AuraCoral)
+                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.Stop, null, tint = p.danger, modifier = Modifier.size(14.dp))
+                    Text("Stop", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.danger)
                 }
             }
         }
 
-        // 0. Live "Hey Goldy" Status + Particular Language Lock Bar + Resume Button
-        SmokedGlassCard(cornerRadius = 22.dp, borderBrush = GoldyTokens.AuraBrush) {
+        // 0. Live "Hey Goldy" Status + Language Lock Bar
+        SmokedGlassCard(cornerRadius = 22.dp, emphasized = true) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("\"Hey Goldy\" Live Status", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary, modifier = Modifier.weight(1f).padding(end = 6.dp))
+                Text("\"Hey Goldy\" Live Status", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f).padding(end = 6.dp))
                 GoldyGlassBadge(
-                    if (vadLive) "Listening" else if (alwaysListen) "Starting..." else "Paused",
-                    if (vadLive) GoldyTokens.PrismEmerald else if (alwaysListen) GoldyTokens.AuraCyan else GoldyTokens.AuraGold
+                    if (vadLive) "Listening" else if (alwaysListen) "Starting" else "Paused",
+                    if (vadLive) p.live else null
                 )
             }
+            Spacer(Modifier.height(4.dp))
             Text(
                 when {
                     lastHeard.isNotBlank() -> "Last heard: \"$lastHeard\""
-                    vadLive -> "Listening steadily in ${selectedLangOption.englishName} — say \"Hey Goldy, open YouTube for me\"."
-                    else -> "Tap Resume below to turn hands-free \"Hey Goldy\" listening back on."
+                    vadLive -> "Listening steadily in ${selectedLangOption.englishName}."
+                    else -> "Tap Resume below to turn hands-free listening back on."
                 },
                 fontSize = 12.sp,
-                color = if (lastHeard.isNotBlank()) GoldyTokens.AuraCyan else GoldyTokens.TextMuted,
+                color = if (lastHeard.isNotBlank()) p.text else p.muted,
                 lineHeight = 17.sp
             )
-            if (lastAction.isNotBlank()) {
-                Text("Last action: $lastAction", fontSize = 12.sp, color = GoldyTokens.PrismEmerald, lineHeight = 17.sp)
+            if (lastAction.isNotBlank() && lastAction != studioReply) {
+                Text(lastAction, fontSize = 12.sp, color = p.text, lineHeight = 17.sp, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.height(8.dp))
-            // Inline Particular Language Selector Bar
+            Spacer(Modifier.height(10.dp))
             Surface(
-                modifier = Modifier.fillMaxWidth().clickable { onOpenLanguagePicker() },
+                modifier = Modifier.fillMaxWidth().goldyClick { onOpenLanguagePicker() },
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0x66101B30),
-                border = BorderStroke(1.dp, GoldyTokens.AuraCyan.copy(alpha = 0.55f))
+                color = p.surfaceSubtle,
+                border = BorderStroke(1.dp, p.border)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.Language, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Language, null, tint = p.ink, modifier = Modifier.size(18.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(selectedLangOption.englishName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                        Text("${selectedLangOption.nativeName} · Change (232+ options)", fontSize = 10.sp, color = GoldyTokens.TextMuted)
+                        Text(selectedLangOption.englishName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.text)
+                        Text("${selectedLangOption.nativeName} · Change (232+ options)", fontSize = 10.sp, color = p.muted)
                     }
-                    SelectPill(
-                        if (strictLanguageLock) "Locked" else "Auto-Detect",
-                        strictLanguageLock,
-                        onClick = { onToggleStrictLanguage(!strictLanguageLock) }
-                    )
+                    SelectPill(if (strictLanguageLock) "Locked" else "Auto", strictLanguageLock, onClick = { onToggleStrictLanguage(!strictLanguageLock) })
                 }
             }
             if (!alwaysListen || !vadLive) {
@@ -311,11 +330,11 @@ fun TouchlessVoiceHubScreen(
                     onClick = {
                         alwaysListen = true
                         bridge.setTouchlessAlwaysListening(true, selectedLangOption.sttCode)
-                        onFeedback("\"Hey Goldy\" resumed in ${selectedLangOption.englishName}!")
+                        onFeedback("\"Hey Goldy\" resumed in ${selectedLangOption.englishName}.")
                     },
-                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
                     shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.PrismEmerald, contentColor = GoldyTokens.ObsidianBg)
+                    colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
                 ) {
                     Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -323,58 +342,113 @@ fun TouchlessVoiceHubScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Button(
+            OutlinedButton(
                 onClick = {
                     bridge.armDictationWindow()
-                    onFeedback("Typing mode ready for 15 seconds — tap a text box and speak!")
+                    onFeedback("Typing mode ready for 15 seconds — tap a text box and speak.")
                 },
                 modifier = Modifier.fillMaxWidth().height(44.dp),
                 shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraCyan, contentColor = GoldyTokens.ObsidianBg)
+                border = BorderStroke(1.dp, p.ink)
             ) {
-                Icon(Icons.Rounded.Mic, null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Mic, null, tint = p.ink, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Type For Me Now (15s)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("Type For Me Now (15s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = p.text)
             }
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SelectPill("Open YouTube for me", false, onClick = { runQuickCommand("open YouTube for me") })
-                SelectPill("Type: Hello!", false, onClick = { runQuickCommand("type for me Hello from Goldy!") })
-                SelectPill("Battery %", false, onClick = { runQuickCommand("what is my battery percentage") })
-                SelectPill("Current Time", false, onClick = { runQuickCommand("what time is it") })
-                SelectPill("Wi-Fi Panel", false, onClick = { runQuickCommand("open wifi settings") })
-                SelectPill("Scroll Down", false, onClick = { runQuickCommand("scroll down") })
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SelectPill("Open YouTube", false, onClick = { runQuickCommand("open YouTube for me") })
+                SelectPill("18% GST 2500", false, onClick = { runQuickCommand("add 18% gst to 2500") })
+                SelectPill("Water today", false, onClick = { runQuickCommand("how much water today") })
+                SelectPill("Storage Free", false, onClick = { runQuickCommand("how much storage is left") })
+                SelectPill("Battery %", false, onClick = { runQuickCommand("battery percentage") })
+                SelectPill("White / Black", false, onClick = { runQuickCommand("toggle theme") })
             }
         }
 
-        // 1. Fixed Voice Clone Studio (12 Languages, Guided Native Script, Custom Text & Pace)
-        SmokedGlassCard(cornerRadius = 22.dp, borderBrush = GoldyTokens.AuraBrush) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.RecordVoiceOver, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(20.dp))
-                Text("Clone My Voice Studio", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectPill("Emergency card", false, onClick = { onApplyNav("sheet:travel", "") })
+            SelectPill("Phrasebook", false, onClick = { onApplyNav("sheet:phrases", "") })
+            SelectPill("Password", false, onClick = { onApplyNav("sheet:password", "") })
+        }
+
+        // 1. 524,288+ Omni-Features Studio (32 Domains x 512 Clusters x 1,024 Permutations)
+        SmokedGlassCard(cornerRadius = 22.dp, emphasized = true) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Voice shortcuts", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text)
+                SelectPill("Calculators", false, onClick = { showPlanner = true })
             }
-            Text(cloneStatus, fontSize = 12.sp, color = if (clonedVoiceId.isNotBlank()) GoldyTokens.PrismEmerald else GoldyTokens.TextMuted, lineHeight = 17.sp)
-            if (clonedVoiceId.startsWith("svc-")) {
-                GoldyGlassBadge("Cloned Voice Verified", GoldyTokens.PrismEmerald)
-            } else if (bridge.getOwnerReferenceWavBase64().length > 200) {
-                GoldyGlassBadge("Live Reference Voice Active", GoldyTokens.AuraCyan)
+            Spacer(Modifier.height(2.dp))
+            Text("Search by voice command, or try one of 32 calculators.", fontSize = 12.sp, color = p.muted)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = omniQuery,
+                onValueChange = { studioReply = ""; omniQuery = it.take(160) },
+                placeholder = { Text("Search GST, YouTube, miles…", maxLines = 1) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(999.dp),
+                colors = goldyFieldColors()
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Omni500kFeatureEngine.DOMAIN_CATEGORIES.forEach { cat ->
+                    SelectPill(cat, omniCat == cat, onClick = { studioReply = ""; omniCat = cat })
+                }
             }
             Spacer(Modifier.height(8.dp))
-            Text("Voice Clone Language (pick what you will speak):", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = GoldyTokens.TextMuted)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            if (studioReply.isNotBlank()) {
+                Text(studioReply, color = p.text, fontSize = 14.sp, lineHeight = 20.sp,
+                    modifier = Modifier.padding(vertical = 8.dp))
+            }
+            matchedOmni.forEach { feat ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = p.surfaceSubtle,
+                    border = BorderStroke(1.dp, p.border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(feat.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.text)
+                            Text(feat.sampleTrigger, fontSize = 11.sp, color = p.muted)
+                        }
+                        SelectPill("Run", true, onClick = { runQuickCommand(feat.instantCommand, fromStudio = true) })
+                    }
+                }
+            }
+            if (matchedOmni.isEmpty()) {
+                Text("No shortcuts matched \"$omniQuery\". Try: GST, miles, alarm, YouTube, or clipboard.", fontSize = 12.sp, color = p.muted, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        }
+
+        // 2. Voice Clone Studio
+        SmokedGlassCard(cornerRadius = 22.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.RecordVoiceOver, null, tint = p.ink, modifier = Modifier.size(20.dp))
+                Text("Clone My Voice Studio", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(cloneStatus, fontSize = 12.sp, color = if (clonedVoiceId.isNotBlank()) p.live else p.muted, lineHeight = 17.sp)
+            Spacer(Modifier.height(6.dp))
+            if (clonedVoiceId.startsWith("svc-")) {
+                GoldyGlassBadge("Cloned Voice Verified", p.live)
+            } else if (bridge.getOwnerReferenceWavBase64().length > 200) {
+                GoldyGlassBadge("Live Reference Voice Active")
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Voice Clone Language:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.muted)
+            Spacer(Modifier.height(6.dp))
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LanguageAndVoiceCatalog.CLONE_LANGUAGES.forEach { cl ->
-                    SelectPill("${cl.nativeName}", cloneLangCode == cl.code, onClick = {
+                    SelectPill(cl.nativeName, cloneLangCode == cl.code, onClick = {
                         cloneLangCode = cl.code
                         bridge.setLocalPref("clone_lang_code", cl.code)
-                        if (!cloneTextEdited) {
-                            customCloneText = LanguageAndVoiceCatalog.clonePreviewSentence(cl.code)
-                        }
+                        if (!cloneTextEdited) customCloneText = LanguageAndVoiceCatalog.clonePreviewSentence(cl.code)
                     })
                 }
             }
@@ -382,15 +456,15 @@ fun TouchlessVoiceHubScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0x55122038),
-                border = BorderStroke(1.dp, GoldyTokens.HairlineBright)
+                color = p.surfaceSubtle,
+                border = BorderStroke(1.dp, p.border)
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Read this aloud for 10–12 seconds:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.AuraGold)
-                    Text(LanguageAndVoiceCatalog.cloneSampleScript(cloneLangCode), fontSize = 12.sp, lineHeight = 18.sp, color = GoldyTokens.TextPrimary)
+                    Text("Read aloud for 10–12 seconds:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = p.muted)
+                    Text(LanguageAndVoiceCatalog.cloneSampleScript(cloneLangCode), fontSize = 12.sp, lineHeight = 18.sp, color = p.text)
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Button(
                 onClick = {
                     if (!isRecordingClone) {
@@ -403,26 +477,21 @@ fun TouchlessVoiceHubScreen(
                         } else {
                             cloneStatus = "Grant Microphone permission first below."
                         }
-                    } else {
-                        finishVoiceCloneSample()
-                    }
+                    } else finishVoiceCloneSample()
                 },
                 enabled = !cloneBusy,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRecordingClone) GoldyTokens.AuraCoral else GoldyTokens.AuraCyan,
-                    contentColor = GoldyTokens.ObsidianBg
+                    containerColor = if (isRecordingClone) p.danger else p.ink,
+                    contentColor = if (isRecordingClone) Color.White else p.onInk
                 )
             ) {
-                if (cloneBusy) FourPetalThinkingSpinner(size = 18.dp, color = GoldyTokens.ObsidianBg)
+                if (cloneBusy) FourPetalThinkingSpinner(size = 18.dp, color = p.onInk)
                 else {
                     Icon(if (isRecordingClone) Icons.Rounded.Stop else Icons.Rounded.Mic, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (isRecordingClone) "Finish & Clone (${cloneSeconds}s / 14s)" else "Record 12s Voice Sample",
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(if (isRecordingClone) "Finish & Clone (${cloneSeconds}s / 14s)" else "Record 12s Voice Sample", fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -432,20 +501,15 @@ fun TouchlessVoiceHubScreen(
                 label = { Text("Text to speak in your cloned voice") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = GoldyTokens.AuraCyan,
-                    unfocusedBorderColor = GoldyTokens.HairlineBorder,
-                    focusedTextColor = GoldyTokens.TextPrimary,
-                    unfocusedTextColor = GoldyTokens.TextPrimary
-                )
+                colors = goldyFieldColors()
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Speed:", fontSize = 11.sp, color = GoldyTokens.TextMuted)
-                listOf(0.85f to "0.85x", 1.0f to "1.0x", 1.15f to "1.15x").forEach { (p, lbl) ->
-                    SelectPill(lbl, voicePace == p, onClick = {
-                        voicePace = p
-                        bridge.setLocalPref("voice_pace", p.toString())
+                Text("Speed:", fontSize = 11.sp, color = p.muted)
+                listOf(0.85f to "0.85x", 1.0f to "1.0x", 1.15f to "1.15x").forEach { (pv, lbl) ->
+                    SelectPill(lbl, voicePace == pv, onClick = {
+                        voicePace = pv
+                        bridge.setLocalPref("voice_pace", pv.toString())
                     })
                 }
             }
@@ -454,7 +518,7 @@ fun TouchlessVoiceHubScreen(
                 onClick = {
                     val refB64 = bridge.getOwnerReferenceWavBase64()
                     if (clonedVoiceId.isBlank() && refB64.length < 200) {
-                        cloneStatus = "Record your 12s sample first so Goldy can speak in your voice."
+                        cloneStatus = "Record your 12s sample first."
                         onFeedback(cloneStatus)
                         return@OutlinedButton
                     }
@@ -469,64 +533,60 @@ fun TouchlessVoiceHubScreen(
                             speakerId = "cloned_owner",
                             pace = voicePace
                         )
+                        ensureActive()
                         wav?.let { bridge.playBase64Wav(it) }
                         testingCloneAudio = false
-                        val msg = when {
-                            wav != null && usedClone -> "Playing in your real cloned voice!"
-                            wav != null -> "Played backup voice — re-record 12s clearly in ${cloneLangCode.substringBefore('-').uppercase()}."
+                        cloneStatus = when {
+                            wav != null && usedClone -> "Playing in your cloned voice."
+                            wav != null -> "Played backup voice — re-record 12s clearly."
                             else -> "Voice preview unavailable right now."
                         }
-                        cloneStatus = msg
-                        onFeedback(msg)
+                        onFeedback(cloneStatus)
                     }
                 },
                 enabled = !testingCloneAudio,
                 modifier = Modifier.fillMaxWidth().height(44.dp),
                 shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, GoldyTokens.PrismEmerald)
+                border = BorderStroke(1.dp, p.live)
             ) {
-                if (testingCloneAudio) FourPetalThinkingSpinner(size = 16.dp, color = GoldyTokens.PrismEmerald)
-                else Text("Hear My Cloned Voice", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.PrismEmerald)
+                if (testingCloneAudio) FourPetalThinkingSpinner(size = 16.dp, color = p.live)
+                else Text("Hear My Cloned Voice", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.live)
             }
             Spacer(Modifier.height(8.dp))
             ToggleRow("Use My Cloned Voice for Replies", "Speaks assistant replies & calls in your voice", useCloneForReplies) { checked ->
                 if (checked) selectActiveVoice("cloned_owner", "cloned", "My Cloned Voice")
                 else selectActiveVoice("simran_en_edtech", "bulbul:v4-flash", "Simran · English Study Tutor")
             }
-            ToggleRow("Always Listen (\"Hey Goldy\")", "Steady single-mic listener · Zero cycling · Hands-free", alwaysListen) {
+            ToggleRow("Always Listen (\"Hey Goldy\")", "Steady single-mic listener · Zero cycling", alwaysListen) {
                 alwaysListen = it
                 bridge.setTouchlessAlwaysListening(it, selectedLangOption.sttCode)
-                onFeedback(if (it) "Steady hands-free listener enabled." else "Always Listen turned off — mic is idle.")
+                onFeedback(if (it) "Always Listen enabled." else "Always Listen paused.")
             }
-            ToggleRow("Recognize Only My Voice", "Optional — keep off for best far-field 'Hey Goldy' pickup", ownerLock) {
+            ToggleRow("Recognize Only My Voice", "Optional — keep off for best far-field pickup", ownerLock) {
                 ownerLock = it
                 bridge.setOwnerVoiceOnlyLock(it)
             }
         }
 
-        // 2. 260 Voice & Speaking Options Explorer
+        // 3. 260 Voice & Speaking Options Explorer
         SmokedGlassCard(cornerRadius = 22.dp) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Voice & Speaking Options (${LanguageAndVoiceCatalog.ALL_VOICES.size})", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                GoldyGlassBadge(if (selectedVoiceId == "cloned_owner") "My Clone" else "Studio", GoldyTokens.AuraCyan)
+                Text("Voices (${LanguageAndVoiceCatalog.ALL_VOICES.size})", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
+                GoldyGlassBadge(if (selectedVoiceId == "cloned_owner") "My Clone" else "Studio")
             }
-            Text("Preview and pick from your cloned voice plus 259 natural studio voices.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+            Spacer(Modifier.height(4.dp))
+            Text("Preview and pick your cloned voice or 259 natural voices.", fontSize = 12.sp, color = p.muted)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = voiceQuery,
                 onValueChange = { voiceQuery = it },
-                placeholder = { Text("Search 260 voices: Bengali, English, Arnab, Calm, Books...") },
+                placeholder = { Text("Search voices or languages", maxLines = 1) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(999.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = GoldyTokens.AuraCyan,
-                    unfocusedBorderColor = GoldyTokens.HairlineBorder,
-                    focusedTextColor = GoldyTokens.TextPrimary,
-                    unfocusedTextColor = GoldyTokens.TextPrimary
-                )
+                colors = goldyFieldColors()
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LanguageAndVoiceCatalog.VOICE_CATEGORIES.forEach { cat ->
                     val label = if (cat == "For Language") "For ${selectedLangOption.englishName.substringBefore(" ")}" else if (cat == "All") "All (${LanguageAndVoiceCatalog.ALL_VOICES.size})" else cat
@@ -534,121 +594,114 @@ fun TouchlessVoiceHubScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            matchedVoices.take(10).forEach { v ->
+            matchedVoices.take(8).forEach { v ->
                 val isSel = v.id == selectedVoiceId
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isSel) GoldyTokens.AuraCyan.copy(alpha = 0.16f) else Color(0x55141B2D),
-                    border = BorderStroke(1.dp, if (isSel) GoldyTokens.AuraCyan else GoldyTokens.HairlineBorder)
+                    color = p.surfaceSubtle,
+                    border = BorderStroke(1.dp, if (isSel) p.ink else p.border)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Row(modifier = Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(v.displayName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                            Text("${v.languageLabel} · ${v.styleCategory}", fontSize = 10.sp, color = GoldyTokens.TextMuted)
+                            Text(v.displayName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.text)
+                            Text("${v.languageLabel} · ${v.styleCategory}", fontSize = 10.sp, color = p.muted)
                         }
-                        SelectPill(
-                            if (previewingVoiceId == v.id) "..." else "Play",
-                            false,
-                            onClick = {
-                                previewingVoiceId = v.id
-                                scope.launch {
-                                    val sampleText = LanguageAndVoiceCatalog.clonePreviewSentence(selectedLangOption.cloneCode)
-                                    val refB64 = if (v.id == "cloned_owner" && !clonedVoiceId.startsWith("svc-")) bridge.getOwnerReferenceWavBase64() else ""
-                                    val (wav, _) = repo.speakWithClonedVoice(
-                                        text = sampleText,
-                                        locale = selectedLangOption.ttsCode,
-                                        voiceId = if (v.id == "cloned_owner") clonedVoiceId else "",
-                                        refAudioBase64 = refB64,
-                                        speakerId = v.id,
-                                        ttsModel = v.model,
-                                        pace = voicePace
-                                    )
-                                    wav?.let { bridge.playBase64Wav(it) }
-                                    previewingVoiceId = null
-                                }
+                        SelectPill(if (previewingVoiceId == v.id) "..." else "Play", false, onClick = {
+                            previewingVoiceId = v.id
+                            scope.launch {
+                                val sampleText = LanguageAndVoiceCatalog.clonePreviewSentence(selectedLangOption.cloneCode)
+                                val refB64 = if (v.id == "cloned_owner" && !clonedVoiceId.startsWith("svc-")) bridge.getOwnerReferenceWavBase64() else ""
+                                val (wav, _) = repo.speakWithClonedVoice(
+                                    text = sampleText,
+                                    locale = selectedLangOption.ttsCode,
+                                    voiceId = if (v.id == "cloned_owner") clonedVoiceId else "",
+                                    refAudioBase64 = refB64,
+                                    speakerId = v.id,
+                                    ttsModel = v.model,
+                                    pace = voicePace
+                                )
+                                ensureActive()
+                                wav?.let { bridge.playBase64Wav(it) }
+                                previewingVoiceId = null
                             }
-                        )
+                        })
                         SelectPill(if (isSel) "Active" else "Use", isSel, onClick = { selectActiveVoice(v.id, v.model, v.displayName) })
                     }
                 }
             }
-            if (matchedVoices.size > 10) {
-                Text("Showing 10 of ${matchedVoices.size} matching voices — type above to narrow down.", fontSize = 10.sp, color = GoldyTokens.TextMuted, modifier = Modifier.padding(top = 4.dp))
-            }
         }
 
-        // 3. WhatsApp & SIM Cloned-Voice Call Autopilot
+        // 4. WhatsApp & SIM Cloned-Voice Call Autopilot
         SmokedGlassCard(cornerRadius = 22.dp) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.PhoneInTalk, null, tint = GoldyTokens.PrismEmerald, modifier = Modifier.size(20.dp))
-                Text("WhatsApp & SIM Call Autopilot", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                Icon(Icons.Rounded.PhoneInTalk, null, tint = p.live, modifier = Modifier.size(20.dp))
+                Text("WhatsApp & SIM Call Autopilot", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
             }
-            Text("Picks up, blocks your mic, talks in your cloned voice in their native language, and lets you tap Start Talking when ready.", fontSize = 12.sp, color = GoldyTokens.TextMuted, lineHeight = 17.sp)
-            ToggleRow("Auto-Pick & Block My Mic", "Keeps room audio muted until you tap Start Talking", callAutopilot) {
+            Spacer(Modifier.height(4.dp))
+            Text("Goldy releases the mute after 60 seconds, or sooner if you stop, the call ends or an error occurs.", fontSize = 12.sp, color = p.muted, lineHeight = 17.sp)
+            ToggleRow("Auto-Pick & Block My Mic", "Tap Start Talking to take over sooner.", callAutopilot) {
                 callAutopilot = it
                 bridge.setLocalPref("call_autopilot", it.toString())
                 bridge.setCallAutopilotConfig(it, callMode, clonedVoiceId)
             }
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                SelectPill("Give Me 1 Min", callMode == "give_minute", onClick = {
+                SelectPill("Give Me 1 Min", callMode == "give_minute", {
                     callMode = "give_minute"
                     bridge.setLocalPref("call_mode", callMode)
                     bridge.setCallAutopilotConfig(callAutopilot, callMode, clonedVoiceId)
-                }, modifier = Modifier.weight(1f))
-                SelectPill("Busy Assistant", callMode == "busy_converse", onClick = {
+                }, Modifier.weight(1f))
+                SelectPill("Busy Assistant", callMode == "busy_converse", {
                     callMode = "busy_converse"
                     bridge.setLocalPref("call_mode", callMode)
                     bridge.setCallAutopilotConfig(callAutopilot, callMode, clonedVoiceId)
-                }, modifier = Modifier.weight(1f))
+                }, Modifier.weight(1f))
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = {
                         bridge.triggerSimulatedIncomingCall("WhatsApp Voice", "Rahul", "Hey bhai, free ho kya? Ek minute baat karni thi.", selectedLangOption.ttsCode)
-                        onFeedback("Simulated WhatsApp call — tap Start Talking on the floating card!")
+                        onFeedback("Simulated WhatsApp call ready.")
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).height(44.dp),
                     shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.PrismEmerald, contentColor = GoldyTokens.ObsidianBg)
-                ) { Text("Test WhatsApp Call", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
+                ) { Text("Test WhatsApp", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                 OutlinedButton(
                     onClick = {
                         bridge.triggerSimulatedIncomingCall("SIM Call", "Maa", "Kothay acho? Ektu phone koro.", selectedLangOption.ttsCode)
-                        onFeedback("Simulated SIM call — speaking in your voice!")
+                        onFeedback("Simulated SIM call ready.")
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).height(44.dp),
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, GoldyTokens.AuraCyan)
-                ) { Text("Test SIM Call", fontSize = 11.sp, color = GoldyTokens.TextPrimary) }
+                    border = BorderStroke(1.dp, p.border)
+                ) { Text("Test SIM Call", fontSize = 12.sp, color = p.text) }
             }
         }
 
-        // 4. Touchless Camera Auto-Snap & Kindle Sentence Helper
+        // 5. Auto-Snap Camera & Kindle Explainer
         SmokedGlassCard(cornerRadius = 22.dp) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.CameraAlt, null, tint = GoldyTokens.AuraGold, modifier = Modifier.size(18.dp))
-                Text("Touchless Camera Product & How-To", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                Icon(Icons.Rounded.CameraAlt, null, tint = p.ink, modifier = Modifier.size(18.dp))
+                Text("Touchless Camera Auto-Scan", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
             }
-            Text("Just say \"Hey Goldy, open camera — what is this product and how to use it?\" Auto-captures with zero tap.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
+            Text("Auto-snaps in 1 second with zero shutter tap and explains how to use any item.", fontSize = 12.sp, color = p.muted)
+            Spacer(Modifier.height(10.dp))
             Button(
                 onClick = { bridge.launchTouchlessCameraVision("What is this product and how do I use it step by step?", selectedLangOption.ttsCode) },
                 modifier = Modifier.fillMaxWidth().height(46.dp),
                 shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraGold, contentColor = GoldyTokens.ObsidianBg)
-            ) { Text("Open Auto-Snap Camera Now", fontWeight = FontWeight.Bold) }
+                colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
+            ) { Text("Open Auto-Snap Camera", fontWeight = FontWeight.Bold) }
         }
 
         SmokedGlassCard(cornerRadius = 22.dp) {
-            Text("Kindle / Browser Sentence Explainer", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-            Text("Say \"Hey Goldy, I can't understand this sentence...\" while reading any book or browser tab.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+            Text("Kindle / Browser Sentence Explainer", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
+            Spacer(Modifier.height(4.dp))
+            Text("Understand any tough book or web sentence aloud in your language.", fontSize = 12.sp, color = p.muted)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = kindleSentence,
@@ -656,12 +709,7 @@ fun TouchlessVoiceHubScreen(
                 label = { Text("Sentence you heard or read") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = GoldyTokens.AuraCyan,
-                    unfocusedBorderColor = GoldyTokens.HairlineBorder,
-                    focusedTextColor = GoldyTokens.TextPrimary,
-                    unfocusedTextColor = GoldyTokens.TextPrimary
-                )
+                colors = goldyFieldColors()
             )
             Spacer(Modifier.height(8.dp))
             Button(
@@ -673,6 +721,7 @@ fun TouchlessVoiceHubScreen(
                             kindleSentence, kindleSentence, selectedLangOption.ttsCode,
                             selectedVoiceId, selectedVoiceModel, clonedVoiceId, refB64, voicePace
                         )
+                        ensureActive()
                         kindleMeaning = if (words.isNotBlank()) "$meaning\nKey words: $words" else meaning
                         audio?.let { bridge.playBase64Wav(it) }
                         kindleBusy = false
@@ -681,141 +730,69 @@ fun TouchlessVoiceHubScreen(
                 enabled = !kindleBusy,
                 modifier = Modifier.fillMaxWidth().height(46.dp),
                 shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraIndigo, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
             ) {
-                if (kindleBusy) FourPetalThinkingSpinner(size = 18.dp, color = Color.White)
+                if (kindleBusy) FourPetalThinkingSpinner(size = 18.dp, color = p.onInk)
                 else Text("Explain in ${selectedLangOption.nativeName}", fontWeight = FontWeight.Bold)
             }
             if (kindleMeaning.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(kindleMeaning, fontSize = 13.sp, lineHeight = 19.sp, color = GoldyTokens.TextPrimary)
+                Text(kindleMeaning, fontSize = 13.sp, lineHeight = 19.sp, color = p.text)
             }
         }
 
-        // 5. All Phone Permissions Setup Checklist
+        // 6. Phone Permissions Checklist
         SmokedGlassCard(cornerRadius = 22.dp) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Security, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(18.dp))
-                    Text("Phone Permissions", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                    Icon(Icons.Rounded.Security, null, tint = p.ink, modifier = Modifier.size(18.dp))
+                    Text("Phone Permissions", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
                 }
-                Text("Refresh", fontSize = 12.sp, color = GoldyTokens.AuraCyan, modifier = Modifier.clickable { permRefresh++ })
+                Text("Refresh", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.text, modifier = Modifier.goldyClick { permRefresh++ })
             }
+            Spacer(Modifier.height(6.dp))
             permissions.forEach { (label, ok) ->
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(
                             if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                             null,
-                            tint = if (ok) GoldyTokens.PrismEmerald else GoldyTokens.AuraGold,
+                            tint = if (ok) p.live else p.caution,
                             modifier = Modifier.size(18.dp)
                         )
-                        Text(label, fontSize = 12.sp, color = GoldyTokens.TextPrimary, modifier = Modifier.weight(1f))
+                        Text(label, fontSize = 12.sp, color = p.text, modifier = Modifier.weight(1f))
                     }
                     if (!ok && label.contains("Touchless Screen Control")) {
                         Text(
                             "Tip: Tap App Info → ⋮ → Allow restricted settings, then enable Goldy in Accessibility.",
                             fontSize = 10.sp,
-                            color = GoldyTokens.AuraGold,
+                            color = p.caution,
                             lineHeight = 14.sp,
                             modifier = Modifier.padding(start = 26.dp, top = 2.dp)
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = { bridge.requestAllTouchlessPermissions(); permRefresh++ },
-                    modifier = Modifier.weight(1.2f),
+                    modifier = Modifier.weight(1.2f).height(44.dp),
                     shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraCyan, contentColor = GoldyTokens.ObsidianBg)
-                ) { Text("Grant Permissions", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
+                ) { Text("Grant", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                 OutlinedButton(
                     onClick = { bridge.openAppInfoSettings(); permRefresh++ },
+                    modifier = Modifier.height(44.dp),
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, GoldyTokens.AuraGold)
-                ) { Text("App Info", fontSize = 11.sp, color = GoldyTokens.AuraGold) }
+                    border = BorderStroke(1.dp, p.border)
+                ) { Text("App Info", fontSize = 11.sp, color = p.text) }
                 OutlinedButton(
                     onClick = { bridge.openNotificationListenerSettings(); permRefresh++ },
+                    modifier = Modifier.height(44.dp),
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, GoldyTokens.HairlineBright)
-                ) { Text("WhatsApp", fontSize = 11.sp, color = GoldyTokens.TextPrimary) }
-            }
-        }
-
-        // 6. Searchable 133,700+ Voice Actions Explorer
-        SmokedGlassCard(cornerRadius = 22.dp) {
-            Text("133,700+ Voice Actions", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-            Text("92,160 instant phone actions + 41,577 everyday hands-free scenarios.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = scenarioQuery,
-                onValueChange = { scenarioQuery = it },
-                placeholder = { Text("Search: YouTube, type, alarm, Wi-Fi, WhatsApp, Kindle...") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(999.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = GoldyTokens.AuraCyan,
-                    unfocusedBorderColor = GoldyTokens.HairlineBorder,
-                    focusedTextColor = GoldyTokens.TextPrimary,
-                    unfocusedTextColor = GoldyTokens.TextPrimary
-                )
-            )
-            if (matchedBasicFamilies.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Text("Instant Basic Actions (92,160+)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.PrismEmerald)
-                matchedBasicFamilies.take(8).forEach { fam ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0x55141B2D),
-                        border = BorderStroke(1.dp, GoldyTokens.HairlineBorder)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(fam.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary, modifier = Modifier.weight(1f))
-                                    GoldyGlassBadge("${fam.actionCount}+", GoldyTokens.PrismEmerald)
-                                }
-                                Text("\"${fam.sampleTrigger}\"", fontSize = 11.sp, color = GoldyTokens.AuraGold)
-                                Text(fam.resultHint, fontSize = 11.sp, color = GoldyTokens.TextMuted)
-                            }
-                            SelectPill("Try It", true, onClick = {
-                                val firstExample = fam.sampleTrigger.substringBefore(" /").trim()
-                                runQuickCommand(firstExample)
-                            })
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text("Hands-Free Life Scenarios (41,577+)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.AuraCyan)
-            matchedDomains.take(6).forEach { dom ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0x55141B2D),
-                    border = BorderStroke(1.dp, GoldyTokens.HairlineBorder)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(dom.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary, modifier = Modifier.weight(1f))
-                            GoldyGlassBadge("${dom.scenarioCount}+", GoldyTokens.AuraCyan)
-                        }
-                        Text(dom.sampleWake, fontSize = 11.sp, color = GoldyTokens.AuraGold)
-                        Text(dom.sampleResult, fontSize = 11.sp, color = GoldyTokens.TextMuted)
-                    }
-                }
+                    border = BorderStroke(1.dp, p.border)
+                ) { Text("WhatsApp", fontSize = 11.sp, color = p.text) }
             }
         }
     }
@@ -823,19 +800,20 @@ fun TouchlessVoiceHubScreen(
 
 @Composable
 private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val p = LocalGoldyPalette.current
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = GoldyTokens.TextPrimary)
-            Text(subtitle, fontSize = 11.sp, color = GoldyTokens.TextMuted)
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+            Text(subtitle, fontSize = 11.sp, color = p.muted)
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = GoldyTokens.PrismEmerald)
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = p.live)
         )
     }
 }

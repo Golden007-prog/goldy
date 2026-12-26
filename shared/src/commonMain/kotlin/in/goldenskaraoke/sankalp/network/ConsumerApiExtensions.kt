@@ -21,9 +21,13 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
@@ -31,10 +35,61 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
+/** Only a successful verification response can supply the account identity. */
+internal object EmailSignIn {
+    private val emailPattern = Regex("""[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+""")
+    private val userId = Regex("""[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}""", RegexOption.IGNORE_CASE)
+    fun validEmail(email: String) = email.length in 5..254 && email.none { it.isISOControl() } &&
+        emailPattern.matches(email) && !email.startsWith('.') && ".@" !in email && ".." !in email
+    fun validCode(code: String) = code.length in 6..10 && code.all { it in '0'..'9' }
+
+    fun request(email: String) = buildJsonObject {
+        put("email", email)
+        put("create_user", true)
+    }
+
+    fun verification(email: String, code: String) = buildJsonObject {
+        put("type", "email")
+        put("email", email)
+        put("token", code)
+    }
+
+    private fun JsonObject.string(key: String) =
+        (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+
+    fun session(status: Int, body: String, expectedEmail: String): AuthSessionResult? {
+        if (status !in 200..299 || !validEmail(expectedEmail)) return null
+        val data = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
+        if ("error" in data || "error_code" in data) return null
+        val user = data["user"] as? JsonObject ?: return null
+        val id = user.string("id")
+        val email = user.string("email")
+        val token = data.string("access_token")
+        if (!userId.matches(id) || !email.equals(expectedEmail, ignoreCase = true) ||
+            user.string("email_confirmed_at").isBlank() || token.isBlank() || token.any { it.isWhitespace() || it.isISOControl() }
+        ) return null
+        val metadata = user["user_metadata"] as? JsonObject
+        return AuthSessionResult(
+            ok = true, access_token = token, refresh_token = data.string("refresh_token"),
+            userId = id, email = email, fullName = metadata?.string("full_name").orEmpty(),
+            avatarUrl = metadata?.string("avatar_url").orEmpty()
+        )
+    }
+
+    fun error(status: Int, verifying: Boolean): String = when {
+        status == 429 -> "Please wait a minute before trying again."
+        verifying && status in 400..499 -> "That code didn’t work. Try the latest code or request another."
+        else -> "Email sign-in is unavailable right now. Try again or use Google."
+    }
+}
+
 /**
  * Consumer-facing Supabase + Sarvam API client for Goldy v3.0.
  * Zero master keys in binary; all AI & JWT session calls route through `skydive-router` v3.
  */
+// Deliberately has no generated toString. Discard after one credential exchange.
+class GoogleAssertion(val idToken: String, val nonce: String)
+
 class ConsumerRepository {
 
     private val json = Json {
@@ -58,32 +113,69 @@ class ConsumerRepository {
     private fun routerUrl() = "${SankalpConfig.SUPABASE_URL}/functions/v1/skydive-router"
     private fun authHeaderValue() = "Bearer ${accessToken ?: SankalpConfig.SUPABASE_REALTIME_JWT}"
 
-    suspend fun signInWithGoogleIdTokenV3(idToken: String): Pair<AuthSessionResult, UserOnboardingProfile?> =
-        runCatching {
-            val raw = client.post(routerUrl()) {
+    suspend fun signInWithGoogleIdTokenV3(assertion: GoogleAssertion): Pair<AuthSessionResult, UserOnboardingProfile?> {
+        return try {
+            val response = client.post(routerUrl()) {
                 header(HttpHeaders.Authorization, "Bearer ${SankalpConfig.SUPABASE_REALTIME_JWT}")
+                header("apikey", SankalpConfig.SUPABASE_PUBLISHABLE_KEY)
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject {
                     put("action", "google_auth_session")
-                    put("idToken", idToken)
+                    put("idToken", assertion.idToken)
+                    put("nonce", assertion.nonce)
                 }.toString())
-            }.bodyAsText()
-            parseAuthAndProfile(raw)
-        }.getOrElse { AuthSessionResult(ok = false, error = it.message) to null }
+            }
+            val body = response.bodyAsText()
+            currentCoroutineContext().ensureActive()
+            if (response.status.value in 200..299) parseAuthAndProfile(body)
+            else AuthSessionResult(ok = false) to null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AuthSessionResult(ok = false) to null
+        }
+    }
 
-    suspend fun signInWithGoogleEmailInstant(email: String, fullName: String): Pair<AuthSessionResult, UserOnboardingProfile?> =
-        runCatching {
-            val raw = client.post(routerUrl()) {
-                header(HttpHeaders.Authorization, "Bearer ${SankalpConfig.SUPABASE_REALTIME_JWT}")
+    /** Called only from an explicit send or resend action. A successful send is not a session. */
+    suspend fun requestEmailCode(email: String): String? {
+        if (!EmailSignIn.validEmail(email)) return "Enter a valid email address."
+        return try {
+            val response = client.post("${SankalpConfig.SUPABASE_URL}/auth/v1/otp") {
+                header("apikey", SankalpConfig.SUPABASE_PUBLISHABLE_KEY)
                 contentType(ContentType.Application.Json)
-                setBody(buildJsonObject {
-                    put("action", "google_email_instant_session")
-                    put("email", email.trim())
-                    put("fullName", fullName.trim())
-                }.toString())
-            }.bodyAsText()
-            parseAuthAndProfile(raw)
-        }.getOrElse { AuthSessionResult(ok = false, error = it.message) to null }
+                setBody(EmailSignIn.request(email).toString())
+            }
+            if (response.status.value in 200..299) null else EmailSignIn.error(response.status.value, false)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            "Couldn’t request a code. Check your connection and try again."
+        }
+    }
+
+    suspend fun verifyEmailCode(email: String, code: String): Pair<AuthSessionResult, UserOnboardingProfile?> {
+        fun failure(message: String) = AuthSessionResult(ok = false, error = message) to null
+        if (!EmailSignIn.validEmail(email) || !EmailSignIn.validCode(code)) return failure("Check your email and code.")
+        return try {
+            val response = client.post("${SankalpConfig.SUPABASE_URL}/auth/v1/verify") {
+                header("apikey", SankalpConfig.SUPABASE_PUBLISHABLE_KEY)
+                contentType(ContentType.Application.Json)
+                setBody(EmailSignIn.verification(email, code).toString())
+            }
+            val account = EmailSignIn.session(response.status.value, response.bodyAsText(), email)
+                ?: return failure(EmailSignIn.error(response.status.value, true))
+            // An unavailable profile is not an empty profile. Do not overwrite existing onboarding.
+            val profile = loadProfile(account.access_token, account.userId)?.copy(email = account.email)
+            currentCoroutineContext().ensureActive()
+            accessToken = account.access_token
+            currentUserId = account.userId
+            account to profile
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failure("Couldn’t finish signing in. Check your connection and request a new code.")
+        }
+    }
 
     private fun parseAuthAndProfile(raw: String): Pair<AuthSessionResult, UserOnboardingProfile?> {
         val obj = json.parseToJsonElement(raw).jsonObject
@@ -98,10 +190,8 @@ class ConsumerRepository {
             avatarUrl = obj["avatarUrl"]?.jsonPrimitive?.content.orEmpty(),
             error = obj["error"]?.jsonPrimitive?.content
         )
-        if (res.ok && res.access_token.isNotBlank()) {
-            accessToken = res.access_token
-            currentUserId = res.userId
-        }
+        if (!res.ok || res.access_token.isBlank() || res.userId.isBlank() || res.email.isBlank())
+            return AuthSessionResult(ok = false) to null
         val profEl = obj["existingProfile"]
         val profile = if (profEl is JsonObject) {
             UserOnboardingProfile(
@@ -122,7 +212,10 @@ class ConsumerRepository {
                 onboardingCompleted = profEl["onboarding_completed"]?.jsonPrimitive?.booleanOrNull ?: true
             )
         } else null
-        return res to profile
+        if (profile != null && profile.userId != res.userId) return AuthSessionResult(ok = false) to null
+        accessToken = res.access_token
+        currentUserId = res.userId
+        return res to profile?.copy(email = res.email)
     }
 
     suspend fun upsertOnboardingProfile(profile: UserOnboardingProfile): Boolean {
@@ -161,14 +254,19 @@ class ConsumerRepository {
     suspend fun fetchProfileFromCloud(): UserOnboardingProfile? {
         val tok = accessToken ?: return null
         val uid = currentUserId ?: return null
-        return runCatching {
-            val raw = client.get("${SankalpConfig.SUPABASE_URL}/rest/v1/user_onboarding_profiles?user_id=eq.$uid&limit=1") {
-                header("apikey", SankalpConfig.SUPABASE_PUBLISHABLE_KEY)
-                header(HttpHeaders.Authorization, "Bearer $tok")
-            }.bodyAsText()
-            val arr = json.parseToJsonElement(raw) as? JsonArray ?: return null
-            val profEl = arr.firstOrNull()?.jsonObject ?: return null
-            UserOnboardingProfile(
+        return runCatching { loadProfile(tok, uid) }.getOrNull()
+    }
+
+    private suspend fun loadProfile(tok: String, uid: String): UserOnboardingProfile? {
+        val response = client.get("${SankalpConfig.SUPABASE_URL}/rest/v1/user_onboarding_profiles?user_id=eq.$uid&limit=1") {
+            header("apikey", SankalpConfig.SUPABASE_PUBLISHABLE_KEY)
+            header(HttpHeaders.Authorization, "Bearer $tok")
+        }
+        check(response.status.value in 200..299)
+        val arr = json.parseToJsonElement(response.bodyAsText()) as JsonArray
+        val profEl = arr.firstOrNull()?.jsonObject ?: return null
+        check(profEl["user_id"]?.jsonPrimitive?.content == uid)
+        return UserOnboardingProfile(
                 userId = profEl["user_id"]?.jsonPrimitive?.content.orEmpty(),
                 email = profEl["email"]?.jsonPrimitive?.content.orEmpty(),
                 fullName = profEl["full_name"]?.jsonPrimitive?.content.orEmpty(),
@@ -185,7 +283,6 @@ class ConsumerRepository {
                 workoutDaysTarget = profEl["workout_days_target"]?.jsonPrimitive?.intOrNull ?: 4,
                 onboardingCompleted = profEl["onboarding_completed"]?.jsonPrimitive?.booleanOrNull ?: true
             )
-        }.getOrNull()
     }
 
     suspend fun askGoldyAssistant(

@@ -1,5 +1,7 @@
 package `in`.goldenskaraoke.sankalp.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -49,7 +51,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,8 +66,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.password
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,79 +81,53 @@ import `in`.goldenskaraoke.sankalp.model.FamilyContact
 import `in`.goldenskaraoke.sankalp.model.IndicLanguage
 import `in`.goldenskaraoke.sankalp.model.UserOnboardingProfile
 import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
+import `in`.goldenskaraoke.sankalp.network.GoogleAssertion
+import `in`.goldenskaraoke.sankalp.network.EmailSignIn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-private fun glassFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = GoldyTokens.AuraCyan,
-    unfocusedBorderColor = GoldyTokens.HairlineBorder,
-    focusedTextColor = GoldyTokens.TextPrimary,
-    unfocusedTextColor = GoldyTokens.TextPrimary,
-    focusedLabelColor = GoldyTokens.AuraCyan,
-    unfocusedLabelColor = GoldyTokens.TextMuted,
-    cursorColor = GoldyTokens.AuraCyan,
-    focusedContainerColor = Color(0x660E1320),
-    unfocusedContainerColor = Color(0x440E1320)
-)
+private fun glassFieldColors() = goldyFieldColors()
 
 /**
  * Gate 1: Clean consumer Google Sign-In backed by Supabase Auth.
- * Attempts native Google Credential Manager first, and offers a seamless Google Email sign-in
- * sheet so users can always sign into a real Supabase `auth.users` account with zero dead ends.
+ * Native Google sign-in first, with a separately verified email option.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GoogleSignInScreen(
     repo: ConsumerRepository,
-    onRequestNativeGoogleSignIn: (((String?) -> Unit) -> Unit)?,
+    onRequestNativeGoogleSignIn: (((GoogleAssertion?) -> Unit) -> Unit)?,
+    onToggleTheme: () -> Unit,
+    onCancelSwitch: (() -> Unit)? = null,
     onSignedIn: (AuthSessionResult, UserOnboardingProfile?) -> Unit
 ) {
+    val p = LocalGoldyPalette.current
     val scope = rememberCoroutineScope()
     var isBusy by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
     var showAccountSheet by remember { mutableStateOf(false) }
-    var emailInput by remember { mutableStateOf("") }
-    var nameInput by remember { mutableStateOf("") }
-
-    fun submitEmailAccount(email: String, name: String) {
-        val cleanEmail = email.trim()
-        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
-            errorMsg = "Please enter a valid Google email address."
-            return
-        }
-        errorMsg = null
-        isBusy = true
-        scope.launch {
-            val (res, prof) = repo.signInWithGoogleEmailInstant(cleanEmail, name.trim())
-            isBusy = false
-            if (res.ok && res.access_token.isNotBlank()) {
-                showAccountSheet = false
-                onSignedIn(res, prof)
-            } else {
-                errorMsg = res.error ?: "Could not sign in right now. Please try again."
-            }
-        }
-    }
+    var googleMessage by remember { mutableStateOf("") }
 
     fun startGoogleSignIn() {
-        errorMsg = null
+        if (isBusy || showAccountSheet) return
         if (onRequestNativeGoogleSignIn == null) {
             showAccountSheet = true
             return
         }
         isBusy = true
-        onRequestNativeGoogleSignIn { idToken ->
-            if (idToken.isNullOrBlank()) {
+        googleMessage = ""
+        onRequestNativeGoogleSignIn { assertion ->
+            if (assertion == null) {
                 isBusy = false
-                showAccountSheet = true
+                googleMessage = "No account selected. Try again or continue with email."
             } else {
                 scope.launch {
-                    val (res, prof) = repo.signInWithGoogleIdTokenV3(idToken)
+                    val (res, prof) = repo.signInWithGoogleIdTokenV3(assertion)
                     isBusy = false
                     if (res.ok && res.access_token.isNotBlank()) {
                         onSignedIn(res, prof)
                     } else {
-                        showAccountSheet = true
+                        googleMessage = "Couldn’t complete Google sign-in. Try again or use email."
                     }
                 }
             }
@@ -155,7 +137,7 @@ fun GoogleSignInScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(GoldyTokens.ObsidianBackdrop)
+            .background(LocalGoldyPalette.current.backdropBrush)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -167,14 +149,18 @@ fun GoogleSignInScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (onCancelSwitch != null && !isBusy) SelectPill("Cancel", false, onCancelSwitch)
+                Spacer(Modifier.weight(1f))
+                SelectPill(if (p.isLight) "Black mode" else "White mode", false, onToggleTheme)
+            }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 GoldyLivingOrbHero(
-                    ringXp = mapOf("r01" to 75, "r02" to 65, "r03" to 85, "r04" to 70, "r05" to 60, "r06" to 90, "r07" to 55, "r08" to 60),
-                    streakDays = 1,
+                    ringXp = emptyMap(),
+                    streakDays = 0,
                     isListening = isBusy,
-                    isLightMode = false,
+                    isLightMode = p.isLight,
                     onOrbTap = { if (!isBusy) startGoogleSignIn() },
                     centerHeadline = "Goldy",
                     centerSubtitle = "Your AI Companion"
@@ -185,14 +171,14 @@ fun GoogleSignInScreen(
                     fontSize = 24.sp,
                     lineHeight = 31.sp,
                     fontWeight = FontWeight.Bold,
-                    color = GoldyTokens.TextPrimary,
+                    color = p.text,
                     textAlign = TextAlign.Center
                 )
                 Text(
                     text = "Speak in your own language to read books, stay fit on flexible days, stop impulse spending, learn real skills, stay focused, and call family without touching your phone.",
                     fontSize = 14.sp,
                     lineHeight = 21.sp,
-                    color = GoldyTokens.TextMuted,
+                    color = p.muted,
                     textAlign = TextAlign.Center
                 )
             }
@@ -211,92 +197,182 @@ fun GoogleSignInScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (errorMsg != null) {
-                    Text(errorMsg!!, fontSize = 12.sp, color = GoldyTokens.AuraCoral, textAlign = TextAlign.Center)
-                }
-
-                Button(
+                if (googleMessage.isNotBlank()) Text(googleMessage, fontSize = 13.sp, color = p.muted)
+                if (onRequestNativeGoogleSignIn != null) Button(
                     onClick = { startGoogleSignIn() },
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                     shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = GoldyTokens.ObsidianBg)
+                    colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
                 ) {
                     if (isBusy) {
-                        FourPetalThinkingSpinner(size = 22.dp, color = GoldyTokens.AuraCobalt)
+                        FourPetalThinkingSpinner(size = 22.dp, color = p.onInk)
                         Spacer(Modifier.width(10.dp))
                         Text("Signing in...", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     } else {
                         Box(
-                            modifier = Modifier.size(26.dp).clip(CircleShape).background(Color(0xFFEEF2FF)),
+                            modifier = Modifier.size(26.dp).clip(CircleShape).background(p.onInk),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("G", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF2563EB))
+                            Text("G", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = p.ink)
                         }
                         Spacer(Modifier.width(12.dp))
                         Text("Continue with Google", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
-                Text(
-                    text = "Secure sign-in powered by Google & Supabase",
-                    fontSize = 11.sp,
-                    color = GoldyTokens.TextSubtle
-                )
+                OutlinedButton(
+                    onClick = { showAccountSheet = true },
+                    enabled = !isBusy && !showAccountSheet,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    border = BorderStroke(1.dp, p.borderStrong),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (onRequestNativeGoogleSignIn == null) p.ink else p.surface,
+                        contentColor = if (onRequestNativeGoogleSignIn == null) p.onInk else p.text
+                    )
+                ) { Text("Continue with email", fontSize = 15.sp) }
             }
         }
 
         if (showAccountSheet) {
-            ModalBottomSheet(
-                onDismissRequest = { if (!isBusy) showAccountSheet = false },
-                containerColor = Color(0xFF0A1020),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            EmailVerificationSheet(repo, onDismiss = { showAccountSheet = false }) { session, profile ->
+                showAccountSheet = false
+                onSignedIn(session, profile)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EmailVerificationSheet(
+    repo: ConsumerRepository,
+    onDismiss: () -> Unit,
+    onSignedIn: (AuthSessionResult, UserOnboardingProfile?) -> Unit
+) {
+    val p = LocalGoldyPalette.current
+    // Dismissing the sheet cancels its requests and discards all entry state.
+    val scope = rememberCoroutineScope()
+    var email by remember { mutableStateOf("") }
+    var sentTo by remember { mutableStateOf<String?>(null) }
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var seconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(seconds) {
+        if (seconds > 0) {
+            delay(1000)
+            seconds--
+        }
+    }
+
+    fun sendCode() {
+        if (busy || seconds > 0) return
+        val address = email.trim()
+        if (!EmailSignIn.validEmail(address)) {
+            error = "Enter a valid email address."
+            return
+        }
+        code = ""
+        error = null
+        busy = true
+        scope.launch {
+            val message = repo.requestEmailCode(address)
+            if (message == null) {
+                sentTo = address
+                seconds = 60
+            } else error = message
+            busy = false
+        }
+    }
+
+    fun verify() {
+        val address = sentTo ?: return
+        if (busy || !EmailSignIn.validCode(code)) return
+        val entered = code
+        code = ""
+        error = null
+        busy = true
+        scope.launch {
+            val (session, profile) = repo.verifyEmailCode(address, entered)
+            busy = false
+            if (session.ok && session.userId.isNotBlank() && session.access_token.isNotBlank()) {
+                onSignedIn(session, profile)
+            } else error = session.error ?: "Couldn’t confirm this code. Please try again."
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { code = ""; onDismiss() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = p.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            val confirming = sentTo != null
+            Text(if (confirming) "Check your email" else "Continue with email",
+                fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+            if (confirming) {
+                Text("Enter the code sent to $sentTo. Keep it private and type it here yourself.",
+                    fontSize = 15.sp, lineHeight = 22.sp, color = p.muted)
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { input ->
+                        if (input.length <= 10 && input.all { it in '0'..'9' }) {
+                            code = input
+                            error = null
+                        }
+                    },
+                    enabled = !busy,
+                    label = { Text("Verification code") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().semantics { password() },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = goldyFieldColors()
+                )
+            } else {
+                Text("We’ll email a one-time code to sign you in or create an account.",
+                    fontSize = 15.sp, lineHeight = 22.sp, color = p.muted)
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it.take(254); error = null },
+                    enabled = !busy,
+                    label = { Text("Email address") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = goldyFieldColors()
+                )
+            }
+            error?.let { Text(it, color = p.text, fontSize = 14.sp, lineHeight = 20.sp) }
+            Button(
+                onClick = { if (confirming) verify() else sendCode() },
+                enabled = !busy && (!confirming || EmailSignIn.validCode(code)),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                if (busy) FourPetalThinkingSpinner(size = 20.dp, color = p.muted)
+                else Text(if (confirming) "Verify and continue" else "Send code", fontSize = 16.sp)
+            }
+            if (confirming) {
+                TextButton(
+                    onClick = { sendCode() }, enabled = !busy && seconds == 0,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
-                    Text("Sign in with your Google Account", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                    Text(
-                        "Enter your Google email and name to create or sync your personal Goldy profile securely.",
-                        fontSize = 13.sp,
-                        color = GoldyTokens.TextMuted
-                    )
-                    OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        label = { Text("Your Name") },
-                        placeholder = { Text("e.g. Rohan Sharma") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = glassFieldColors()
-                    )
-                    OutlinedTextField(
-                        value = emailInput,
-                        onValueChange = { emailInput = it },
-                        label = { Text("Google Email") },
-                        placeholder = { Text("you@gmail.com") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = glassFieldColors()
-                    )
-                    if (errorMsg != null) {
-                        Text(errorMsg!!, fontSize = 12.sp, color = GoldyTokens.AuraCoral)
-                    }
-                    Button(
-                        onClick = { submitEmailAccount(emailInput, nameInput) },
-                        enabled = !isBusy,
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraCyan, contentColor = GoldyTokens.ObsidianBg)
-                    ) {
-                        if (isBusy) FourPetalThinkingSpinner(size = 20.dp, color = GoldyTokens.ObsidianBg)
-                        else Text("Continue to Setup", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Text(if (seconds > 0) "Resend in $seconds s" else "Resend code",
+                        color = if (seconds > 0) p.muted else p.text)
                 }
+                TextButton(
+                    onClick = { sentTo = null; code = ""; error = null; seconds = 0 },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("Use another email", color = p.text) }
             }
         }
     }
@@ -304,15 +380,16 @@ fun GoogleSignInScreen(
 
 @Composable
 private fun TrustFeatureRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
-    SmokedGlassCard(cornerRadius = 18.dp, fillColor = Color(0x880E1320)) {
+    val p = LocalGoldyPalette.current
+    SmokedGlassCard(cornerRadius = 18.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
-                modifier = Modifier.size(34.dp).clip(CircleShape).background(GoldyTokens.AuraCyan.copy(alpha = 0.16f)),
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(p.surfaceSubtle),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(18.dp))
+                Icon(icon, null, tint = p.ink, modifier = Modifier.size(18.dp))
             }
-            Text(text, fontSize = 13.sp, lineHeight = 18.sp, color = GoldyTokens.TextPrimary, modifier = Modifier.weight(1f))
+            Text(text, fontSize = 13.sp, lineHeight = 18.sp, color = p.text, modifier = Modifier.weight(1f))
         }
     }
 }
@@ -327,15 +404,20 @@ private fun TrustFeatureRow(icon: androidx.compose.ui.graphics.vector.ImageVecto
 @Composable
 fun PersonalOnboardingScreen(
     initialProfile: UserOnboardingProfile,
+    onToggleTheme: () -> Unit,
+    onCancelEdit: (() -> Unit)? = null,
     onComplete: (UserOnboardingProfile, FamilyContact?) -> Unit
 ) {
+    val p = LocalGoldyPalette.current
     var step by remember { mutableIntStateOf(0) }
     var fullName by remember { mutableStateOf(initialProfile.fullName) }
     var gender by remember { mutableStateOf(initialProfile.gender.ifBlank { "Male" }) }
-    val initParts = remember(initialProfile.birthDate) { initialProfile.birthDate.split("-") }
-    var birthDay by remember { mutableStateOf(initParts.getOrNull(2) ?: "15") }
-    var birthMonth by remember { mutableStateOf(initParts.getOrNull(1) ?: "06") }
-    var birthYear by remember { mutableStateOf(initParts.getOrNull(0) ?: "2000") }
+    val initParts = remember(initialProfile) {
+        if (initialProfile.onboardingCompleted) initialProfile.birthDate.split("-") else emptyList()
+    }
+    var birthDay by remember { mutableStateOf(initParts.getOrNull(2).orEmpty()) }
+    var birthMonth by remember { mutableStateOf(initParts.getOrNull(1).orEmpty()) }
+    var birthYear by remember { mutableStateOf(initParts.getOrNull(0).orEmpty()) }
     var preferredLocale by remember { mutableStateOf(initialProfile.preferredLocale.ifBlank { "en-IN" }) }
 
     var roleAmbition by remember { mutableStateOf(initialProfile.roleAmbition.ifBlank { "AI & ML" }) }
@@ -346,8 +428,8 @@ fun PersonalOnboardingScreen(
 
     var gymDaysTarget by remember { mutableIntStateOf(initialProfile.workoutDaysTarget.coerceIn(3, 6)) }
     var savingsGoal by remember { mutableIntStateOf(initialProfile.monthlySavingsGoalInr) }
-    var famName by remember { mutableStateOf("Maa") }
-    var famRelation by remember { mutableStateOf("Mother") }
+    var famName by remember { mutableStateOf("") }
+    var famRelation by remember { mutableStateOf("") }
     var famPhone by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
 
@@ -367,20 +449,26 @@ fun PersonalOnboardingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(GoldyTokens.ObsidianBackdrop)
+            .background(p.backdropBrush)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (onCancelEdit != null) SelectPill("Cancel", false, onCancelEdit)
+                Spacer(Modifier.weight(1f))
+                SelectPill(if (p.isLight) "Black mode" else "White mode", false, onToggleTheme)
+            }
+            Spacer(Modifier.height(16.dp))
             // Progress Bar
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("About You", "Your Routine", "Life Setup").forEachIndexed { idx, label ->
                     val active = idx <= step
-                    val barColor by animateColorAsState(if (active) GoldyTokens.AuraCyan else GoldyTokens.HairlineBorder, tween(250), label = "bar")
+                    val barColor by animateColorAsState(if (active) p.ink else p.border, tween(250), label = "bar")
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Box(modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)).background(barColor))
-                        Text(label, fontSize = 11.sp, fontWeight = if (idx == step) FontWeight.Bold else FontWeight.Medium, color = if (active) GoldyTokens.TextPrimary else GoldyTokens.TextSubtle, maxLines = 1)
+                        Text(label, fontSize = 11.sp, fontWeight = if (idx == step) FontWeight.Bold else FontWeight.Medium, color = if (active) p.text else p.subtle, maxLines = 1)
                     }
                 }
             }
@@ -388,18 +476,18 @@ fun PersonalOnboardingScreen(
             Spacer(Modifier.height(16.dp))
 
             Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+                modifier = Modifier.weight(1f).verticalScroll(androidx.compose.runtime.key(step) { rememberScrollState() }).padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (step) {
                     0 -> {
-                        Text("Tell Goldy about you", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                        Text("This helps tailor your workouts, advice, language, and daily reminders.", fontSize = 13.sp, color = GoldyTokens.TextMuted)
+                        Text("Tell Goldy about you", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
+                        Text("This helps tailor your workouts, advice, language, and daily reminders.", fontSize = 13.sp, color = LocalGoldyPalette.current.muted)
 
                         SmokedGlassCard(cornerRadius = 22.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.Person, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(18.dp))
-                                Text("Name & Gender", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                                Icon(Icons.Rounded.Person, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
+                                Text("Name & Gender", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
                             }
                             Spacer(Modifier.height(10.dp))
                             OutlinedTextField(
@@ -413,7 +501,7 @@ fun PersonalOnboardingScreen(
                                 colors = glassFieldColors()
                             )
                             Spacer(Modifier.height(10.dp))
-                            Text("Gender", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+                            Text("Gender", fontSize = 12.sp, color = LocalGoldyPalette.current.muted)
                             Spacer(Modifier.height(6.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ConsumerHelpers.GENDER_OPTIONS.forEach { opt ->
@@ -425,10 +513,10 @@ fun PersonalOnboardingScreen(
                         SmokedGlassCard(cornerRadius = 22.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Rounded.Cake, null, tint = GoldyTokens.AuraGold, modifier = Modifier.size(18.dp))
-                                    Text("Birthday", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                                    Icon(Icons.Rounded.Cake, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
+                                    Text("Birthday", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
                                 }
-                                GoldyGlassBadge("$computedAge yrs", GoldyTokens.AuraGold)
+                                if (computedAge >= 0) GoldyGlassBadge("$computedAge yrs")
                             }
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -467,8 +555,8 @@ fun PersonalOnboardingScreen(
 
                         SmokedGlassCard(cornerRadius = 22.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.Language, null, tint = GoldyTokens.PrismEmerald, modifier = Modifier.size(18.dp))
-                                Text("Preferred Language", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                                Icon(Icons.Rounded.Language, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
+                                Text("Preferred Language", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
                             }
                             Spacer(Modifier.height(8.dp))
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -480,11 +568,11 @@ fun PersonalOnboardingScreen(
                     }
 
                     1 -> {
-                        Text("Your goal & daily rhythm", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                        Text("Goldy adjusts daily next steps to match who you want to become — and stays calm when days shift.", fontSize = 13.sp, color = GoldyTokens.TextMuted)
+                        Text("Your goal & daily rhythm", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
+                        Text("Goldy adjusts daily next steps to match who you want to become — and stays calm when days shift.", fontSize = 13.sp, color = LocalGoldyPalette.current.muted)
 
                         SmokedGlassCard(cornerRadius = 22.dp) {
-                            Text("What path or dream fits you best?", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                            Text("What path or dream fits you best?", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
                             Spacer(Modifier.height(8.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ConsumerHelpers.ROLE_AMBITIONS.forEach { role ->
@@ -494,7 +582,7 @@ fun PersonalOnboardingScreen(
                         }
 
                         SmokedGlassCard(cornerRadius = 22.dp) {
-                            Text("Daily Schedule Style", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                            Text("Daily Schedule Style", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 listOf("flexible" to "Changes Daily", "fixed" to "Fixed Hours", "shift" to "Shift / Late").forEach { (k, lbl) ->
@@ -510,8 +598,8 @@ fun PersonalOnboardingScreen(
 
                         SmokedGlassCard(cornerRadius = 22.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.AccessibilityNew, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(18.dp))
-                                Text("Hands-Free Preference", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                                Icon(Icons.Rounded.AccessibilityNew, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
+                                Text("Hands-Free Preference", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
                             }
                             Spacer(Modifier.height(8.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -523,15 +611,15 @@ fun PersonalOnboardingScreen(
                     }
 
                     2 -> {
-                        Text("Almost ready!", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                        Text("Set gentle goals you can keep even on busy weeks, plus one family contact for hands-free calling.", fontSize = 13.sp, color = GoldyTokens.TextMuted)
+                        Text("Almost ready!", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
+                        Text("Set gentle goals you can keep even on busy weeks, plus one family contact for hands-free calling.", fontSize = 13.sp, color = LocalGoldyPalette.current.muted)
 
                         SmokedGlassCard(cornerRadius = 22.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.FitnessCenter, null, tint = GoldyTokens.PrismEmerald, modifier = Modifier.size(18.dp))
-                                Text("Flexible Gym Goal", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                                Icon(Icons.Rounded.FitnessCenter, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
+                                Text("Flexible Gym Goal", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
                             }
-                            Text("Miss a day? Totally fine — Goldy reshapes your week without resetting progress.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+                            Text("Miss a day? Totally fine — Goldy reshapes your week without resetting progress.", fontSize = 12.sp, color = LocalGoldyPalette.current.muted)
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 listOf(3, 4, 5).forEach { d ->
@@ -542,8 +630,8 @@ fun PersonalOnboardingScreen(
 
                         SmokedGlassCard(cornerRadius = 22.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.Savings, null, tint = GoldyTokens.AuraGold, modifier = Modifier.size(18.dp))
-                                Text("Monthly Savings Target", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                                Icon(Icons.Rounded.Savings, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
+                                Text("Monthly Savings Target", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
                             }
                             Spacer(Modifier.height(8.dp))
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -555,8 +643,8 @@ fun PersonalOnboardingScreen(
 
                         SmokedGlassCard(cornerRadius = 22.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.FamilyRestroom, null, tint = GoldyTokens.AuraCyan, modifier = Modifier.size(18.dp))
-                                Text("First Family Contact (Optional)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+                                Icon(Icons.Rounded.FamilyRestroom, null, tint = LocalGoldyPalette.current.ink, modifier = Modifier.size(18.dp))
+                                Text("First Family Contact (Optional)", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = LocalGoldyPalette.current.text)
                             }
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -580,7 +668,7 @@ fun PersonalOnboardingScreen(
                 }
 
                 if (validationError != null) {
-                    Text(validationError!!, fontSize = 12.sp, color = GoldyTokens.AuraCoral)
+                    Text(validationError!!, fontSize = 12.sp, color = LocalGoldyPalette.current.danger)
                 }
             }
 
@@ -593,11 +681,11 @@ fun PersonalOnboardingScreen(
                     OutlinedButton(
                         onClick = { step -= 1; validationError = null },
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, GoldyTokens.HairlineBright),
+                        border = BorderStroke(1.dp, p.border),
                         modifier = Modifier.height(52.dp)
                     ) {
-                        Icon(Icons.Rounded.ChevronLeft, null, tint = GoldyTokens.TextPrimary)
-                        Text("Back", color = GoldyTokens.TextPrimary, fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Rounded.ChevronLeft, null, tint = p.text)
+                        Text("Back", color = p.text, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -605,6 +693,14 @@ fun PersonalOnboardingScreen(
                     onClick = {
                         if (step == 0 && fullName.trim().length < 2) {
                             validationError = "Please enter your name so Goldy can greet you."
+                            return@Button
+                        }
+                        if (step == 0 && computedAge < 0) {
+                            validationError = "Enter a valid birthday, including the four-digit year."
+                            return@Button
+                        }
+                        if (step == 2 && famPhone.isNotBlank() && EmergencyCard.number(famPhone).isNullOrBlank()) {
+                            validationError = "Enter a valid phone number or leave the contact blank."
                             return@Button
                         }
                         if (step < 2) {
@@ -626,12 +722,12 @@ fun PersonalOnboardingScreen(
                                 workoutDaysTarget = gymDaysTarget,
                                 onboardingCompleted = true
                             )
-                            val firstFam = if (famPhone.filter { it.isDigit() }.length >= 10) {
+                            val firstFam = if (famPhone.isNotBlank()) {
                                 FamilyContact(
                                     id = "fm-onboard",
                                     name = famName.ifBlank { "Family" },
                                     relation = famRelation.ifBlank { "Loved One" },
-                                    phone = famPhone.trim(),
+                                    phone = EmergencyCard.number(famPhone).orEmpty(),
                                     preferredLocale = preferredLocale,
                                     lastCalledNote = "Added today"
                                 )
@@ -641,7 +737,7 @@ fun PersonalOnboardingScreen(
                     },
                     modifier = Modifier.weight(1f).height(52.dp),
                     shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraCyan, contentColor = GoldyTokens.ObsidianBg)
+                    colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
                 ) {
                     Text(if (step < 2) "Next" else "Finish & Open Goldy", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     if (step < 2) Icon(Icons.Rounded.ChevronRight, null, modifier = Modifier.size(18.dp))
@@ -658,18 +754,19 @@ internal fun SelectPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val p = LocalGoldyPalette.current
     Surface(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.heightIn(min = 44.dp).goldyClick(onClick = onClick),
         shape = RoundedCornerShape(999.dp),
-        color = if (selected) Color.White else Color(0x88141B2D),
-        border = BorderStroke(1.dp, if (selected) Color.White else GoldyTokens.HairlineBorder)
+        color = if (selected) p.ink else p.surfaceSubtle,
+        border = BorderStroke(1.dp, if (selected) p.ink else p.border)
     ) {
         Box(modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
             Text(
                 label,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) GoldyTokens.ObsidianBg else GoldyTokens.TextPrimary,
+                color = if (selected) p.onInk else p.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -679,11 +776,12 @@ internal fun SelectPill(
 
 @Composable
 private fun ModeChoiceTile(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
+    val p = LocalGoldyPalette.current
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        color = if (selected) GoldyTokens.AuraCyan.copy(alpha = 0.16f) else Color(0x55141B2D),
-        border = BorderStroke(1.dp, if (selected) GoldyTokens.AuraCyan else GoldyTokens.HairlineBorder)
+        color = if (selected) p.surfaceSubtle else p.surface,
+        border = BorderStroke(1.dp, if (selected) p.ink else p.border)
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -693,12 +791,12 @@ private fun ModeChoiceTile(title: String, subtitle: String, selected: Boolean, o
             Icon(
                 Icons.Rounded.CheckCircle,
                 null,
-                tint = if (selected) GoldyTokens.AuraCyan else GoldyTokens.TextSubtle,
+                tint = if (selected) p.ink else p.subtle,
                 modifier = Modifier.size(20.dp)
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
-                Text(subtitle, fontSize = 11.sp, color = GoldyTokens.TextMuted)
+                Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.text)
+                Text(subtitle, fontSize = 11.sp, color = p.muted)
             }
         }
     }

@@ -55,8 +55,8 @@ object CrossAppActionAgent {
 
         if (!allowTap) {
             overlay?.showAmbientCapsule(
-                title = "PAYMENT_GUARD_STOP",
-                subtitle = step.englishSummary.ifBlank { "Confirm payment personally" },
+                title = "Action paused",
+                subtitle = "Check the details and confirm personally.",
                 mode = "payment_guard",
                 targetX = step.targetX,
                 targetY = step.targetY

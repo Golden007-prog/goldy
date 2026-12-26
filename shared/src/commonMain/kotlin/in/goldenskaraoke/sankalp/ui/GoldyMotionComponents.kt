@@ -1,5 +1,13 @@
 package `in`.goldenskaraoke.sankalp.ui
 
+import `in`.goldenskaraoke.sankalp.brain.VoiceLevel
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -8,6 +16,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -42,13 +51,19 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,15 +86,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import `in`.goldenskaraoke.sankalp.model.TrackRing
+import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Centerpiece hero combining:
- * - Reference Video 2: Stacked undulating cyan-indigo-coral-gold acoustic wave ribbons
- * - Reference Image 1: Breathing multi-halo pulsing core orb + concentric 8-Ring daily orbit
- * - Reference Video 1: Rolling tabular integer percentage counter
+ * Goldy v5.0.0 — Kinetic Monochrome Motion Graphics Library.
+ * - GoldyLivingOrbHero: 60-tick counter-rotating Vernier precision dial + 3 harmonic monochrome waves
+ *   + graduated concentric monochrome arcs + tabular numerals (`tnum`).
+ * - GoldyFloatingPillDock: Spring-morphing inverted monochrome pill dock + sonar-pulse Mic FAB.
+ * - GoldyNotchedActionDock: Precision notched bottom dock with shimmer monochrome chevrons.
+ * - MonochromeBreathingHalo: Interactive 4-4-4 calm breathing & eye-rest kinetic ring.
+ * - BulbulWaveformPill, FourPetalThinkingSpinner, AmbientEdgeGlowBarPreview: Full Black/White aware.
  */
 @Composable
 fun GoldyLivingOrbHero(
@@ -92,6 +112,7 @@ fun GoldyLivingOrbHero(
     centerHeadline: String? = null,
     centerSubtitle: String? = null
 ) {
+    val p = LocalGoldyPalette.current
     val avgPct = remember(ringXp) {
         if (ringXp.isEmpty()) 0 else (ringXp.values.sum() / 8).coerceIn(0, 100)
     }
@@ -102,63 +123,78 @@ fun GoldyLivingOrbHero(
     )
     val closedCount = remember(ringXp) { ringXp.values.count { it >= 100 } }
 
-    val inf = rememberInfiniteTransition(label = "orbHero")
+    val inf = rememberInfiniteTransition(label = "monochromeOrb")
     val wavePhase by inf.animateFloat(
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(if (isListening) 1500 else 3600, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(if (isListening) 1250 else 3800, easing = LinearEasing), RepeatMode.Restart),
         label = "wave"
     )
     val breath by inf.animateFloat(
-        initialValue = 0.94f,
-        targetValue = if (isListening) 1.09f else 1.03f,
-        animationSpec = infiniteRepeatable(tween(if (isListening) 650 else 2100, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        initialValue = 0.96f,
+        targetValue = if (isListening) 1.07f else 1.02f,
+        animationSpec = infiniteRepeatable(tween(if (isListening) 620 else 2400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "breath"
     )
-    val slowSpin by inf.animateFloat(
+    val outerDialSpin by inf.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Restart),
-        label = "spin"
+        animationSpec = infiniteRepeatable(tween(if (isListening) 9000 else 36000, easing = LinearEasing), RepeatMode.Restart),
+        label = "outerDial"
     )
+    val innerSpin by inf.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(if (isListening) 6500 else 22000, easing = LinearEasing), RepeatMode.Restart),
+        label = "innerSpin"
+    )
+
+    val activeInk = if (isListening) p.danger else p.ink
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(232.dp)
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() },
-                onClick = onOrbTap
-            ),
+            .height(236.dp)
+            .semantics { stateDescription = "$closedCount of 8 daily goals complete" }
+            .goldyClick(onOrbTap),
         contentAlignment = Alignment.Center
     ) {
-        // Layer 1: Undulating Acoustic Wave Ribbons (Reference Video 2)
+        // Layer 1: 3 Minimalist Harmonic Monochrome Waveform Threads
+        val path = remember { Path() }
+        val density = LocalDensity.current
+        val waveStroke = remember(isListening, density) {
+            with(density) { Stroke(if (isListening) 1.6.dp.toPx() else 1.dp.toPx(), cap = StrokeCap.Round) }
+        }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val midY = size.height / 2f
-            val ribbons = listOf(
-                Triple(GoldyTokens.AuraCyan.copy(alpha = 0.34f), 22f, 0f),
-                Triple(GoldyTokens.AuraIndigo.copy(alpha = 0.30f), 16f, 1.3f),
-                Triple(GoldyTokens.AuraGold.copy(alpha = 0.25f), 12f, 2.5f),
-                Triple(GoldyTokens.AuraCoral.copy(alpha = 0.22f), 18f, 3.8f)
-            )
-            ribbons.forEach { (color, ampDp, phaseOff) ->
-                val amp = ampDp * (if (isListening) 1.45f else 0.9f)
-                val path = Path()
-                val step = 12f
+            val level = VoiceLevel.amplitude
+            for (i in 0..2) {
+                val color = (if (i == 1) p.muted else activeInk).copy(alpha = (if (isListening) 0.56f else 0.34f) - i * 0.1f)
+                val amp = (10f - 2.5f * i) * this.density * ((if (isListening) 0.85f else 0.34f) + 2.6f * level)
+                val phaseOff = i * 1.72f
+                path.reset()
+                val step = 10f
                 var x = 0f
                 while (x <= size.width + step) {
                     val norm = x / size.width.coerceAtLeast(1f)
-                    val env = sin(norm * PI).toFloat()
-                    val y = midY + sin(norm * 2.4f * PI + wavePhase + phaseOff).toFloat() * amp * env
+                    val envelope = sin(norm * PI).toFloat()
+                    val y = midY + sin(norm * 2.6f * PI + wavePhase + phaseOff).toFloat() * amp * envelope
                     if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
                     x += step
                 }
-                drawPath(path, color = color, style = Stroke(width = if (isListening) 3.2.dp.toPx() else 2.2.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(
+                    path = path,
+                    color = color,
+                    style = waveStroke
+                )
             }
         }
 
-        // Layer 2: Multi-Halo Concentric 8-Ring Orbit around Breathing Orb
+        val arcStroke = remember(density) { with(density) { Stroke(1.5.dp.toPx(), cap = StrokeCap.Round) } }
+        val sweep = remember(activeInk) {
+            Brush.sweepGradient(listOf(activeInk.copy(alpha = 0.7f), Color.Transparent, activeInk.copy(alpha = 0.3f), Color.Transparent))
+        }
+        // Layer 2: Precision 60-Tick Vernier Dial + Graduated Concentric Monochrome Arcs
         Canvas(
             modifier = Modifier
                 .size(216.dp)
@@ -168,74 +204,216 @@ fun GoldyLivingOrbHero(
                 }
         ) {
             val c = Offset(size.width / 2f, size.height / 2f)
-            // Soft outer aura bloom
+            val dialR = size.minDimension * 0.495f
+
+            // Subtle ambient monochrome disc backing behind dial core
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        if (isListening) GoldyTokens.AuraCoral.copy(alpha = 0.32f) else GoldyTokens.AuraCyan.copy(alpha = 0.28f),
-                        GoldyTokens.AuraIndigo.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    center = c,
-                    radius = size.minDimension * 0.56f
-                ),
-                radius = size.minDimension * 0.56f,
+                color = p.surface,
+                radius = size.minDimension * 0.31f,
                 center = c
             )
 
-            // 8 Equal Peer Concentric Rings (clear center core for text!)
-            val outerR = size.minDimension * 0.48f
-            val innerR = size.minDimension * 0.29f
-            val band = (outerR - innerR) / 8f
-            val strokeW = (band * 0.68f).coerceAtLeast(3.dp.toPx())
-            val trackBg = if (isLightMode) Color(0x220F172A) else Color(0x28F8FAFC)
-            TrackRing.ALL.forEachIndexed { idx, track ->
-                val r = outerR - idx * band
-                val tl = Offset(c.x - r, c.y - r)
-                val sz = Size(r * 2f, r * 2f)
-                drawArc(trackBg, -90f, 360f, false, tl, sz, style = Stroke(strokeW, cap = StrokeCap.Round))
-                val xp = (ringXp[track.xpKey] ?: 0).coerceIn(0, 100)
-                if (xp > 0) {
-                    drawArc(Color(track.colorHex), -90f, 360f * (xp / 100f), false, tl, sz, style = Stroke(strokeW, cap = StrokeCap.Round))
+            // Outer 60-tick counter-rotating Vernier scale
+            rotate(outerDialSpin, pivot = c) {
+                for (i in 0 until 60) {
+                    val major = i % 5 == 0
+                    val rad = (i * 6.0) * PI / 180.0
+                    val len = if (major) 7.dp.toPx() else 3.5.dp.toPx()
+                    val start = Offset(
+                        c.x + (dialR - len) * cos(rad).toFloat(),
+                        c.y + (dialR - len) * sin(rad).toFloat()
+                    )
+                    val end = Offset(
+                        c.x + dialR * cos(rad).toFloat(),
+                        c.y + dialR * sin(rad).toFloat()
+                    )
+                    drawLine(
+                        color = activeInk.copy(alpha = if (major) 0.58f else 0.18f),
+                        start = start,
+                        end = end,
+                        strokeWidth = if (major) 1.5.dp.toPx() else 1.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
                 }
             }
 
-            // Rotating inner spectral halo ring
-            rotate(slowSpin, pivot = c) {
+            // Concentric monochrome arc tracks (one arc per persisted metric)
+            val outerR = size.minDimension * 0.435f
+            val innerR = size.minDimension * 0.32f
+            val gap = (outerR - innerR) / 7f
+            val trackBg = p.border
+            for (idx in 0 until 8) {
+                val r = outerR - idx * gap
+                val tl = Offset(c.x - r, c.y - r)
+                val sz = Size(r * 2f, r * 2f)
+                val avg = (ringXp[TrackRing.ALL[idx].xpKey] ?: 0).coerceIn(0, 100).toFloat()
+                drawArc(trackBg, -90f, 360f, false, tl, sz, style = arcStroke)
+                if (avg > 0f) {
+                    val alpha = (1.0f - idx * 0.08f).coerceAtLeast(0.35f)
+                    drawArc(
+                        activeInk.copy(alpha = alpha),
+                        -90f,
+                        360f * (avg / 100f),
+                        false,
+                        tl,
+                        sz,
+                        style = arcStroke
+                    )
+                }
+            }
+
+            // Inner opposite-rotating hairline orbital ring with cardinal dot marker
+            rotate(innerSpin, pivot = c) {
+                val orbR = size.minDimension * 0.285f
                 drawCircle(
-                    brush = Brush.sweepGradient(
-                        listOf(GoldyTokens.AuraCyan, GoldyTokens.AuraIndigo, GoldyTokens.AuraGold, GoldyTokens.AuraCyan)
-                    ),
-                    radius = innerR - 4.dp.toPx(),
+                    brush = sweep,
+                    radius = orbR,
                     center = c,
-                    style = Stroke(width = 1.6.dp.toPx())
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+                drawCircle(
+                    color = activeInk,
+                    radius = 3.dp.toPx(),
+                    center = Offset(c.x, c.y - orbR)
                 )
             }
         }
 
-        // Layer 3: Core Orb Readout (Tabular rolling % counter or custom headline)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // Layer 3: Crisp High-Contrast Core Typography
+        Column(Modifier.widthIn(max = 114.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
                 text = centerHeadline ?: "$rollingPct%",
                 style = TextStyle(
-                    fontSize = if (centerHeadline != null) 22.sp else 31.sp,
+                    fontSize = if (centerHeadline != null) 21.sp else 32.sp,
                     fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp,
                     fontFeatureSettings = "tnum",
-                    color = if (isLightMode) GoldyTokens.PearlInk else GoldyTokens.TextPrimary
+                    color = p.text
                 )
             )
+            Spacer(Modifier.height(2.dp))
             Text(
-                text = if (isListening) "Listening..." else (centerSubtitle ?: "$closedCount/8 Ready · ${streakDays}d"),
+                text = centerSubtitle ?: "$closedCount/8 ready · ${streakDays}d",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isListening) GoldyTokens.AuraCoral else if (isLightMode) GoldyTokens.PearlMuted else GoldyTokens.AuraCyan
+                color = if (isListening) p.danger else p.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 /**
- * Reference Video 1: 380ms circular iris reveal transition triggered whenever switching tabs or modes.
+ * Interactive Kinetic 4-4-4 Box-Breathing & Eye-Rest Halo (Monochrome Minimalist Motion).
+ */
+@Composable
+fun MonochromeBreathingHalo(modifier: Modifier = Modifier) {
+    val p = LocalGoldyPalette.current
+    var running by remember { mutableStateOf(false) }
+    var phaseIdx by remember { mutableIntStateOf(0) } // 0=Inhale, 1=Hold, 2=Exhale, 3=Hold
+    var secsLeft by remember { mutableIntStateOf(4) }
+    var cyclesDone by remember { mutableIntStateOf(0) }
+
+    val labels = remember { listOf("Inhale", "Hold", "Exhale", "Rest") }
+    LaunchedEffect(running) {
+        if (!running) {
+            phaseIdx = 0
+            secsLeft = 4
+            return@LaunchedEffect
+        }
+        while (running) {
+            for (sec in 4 downTo 1) {
+                secsLeft = sec
+                delay(1000L)
+            }
+            phaseIdx = (phaseIdx + 1) % 4
+            if (phaseIdx == 0) {
+                cyclesDone += 1
+                if (cyclesDone == 4) running = false
+            }
+        }
+    }
+
+    val targetScale = when {
+        !running -> 0.82f
+        phaseIdx == 0 || phaseIdx == 1 -> 1.0f
+        else -> 0.78f
+    }
+    val ringScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = tween(durationMillis = if (running) 3400 else 500, easing = FastOutSlowInEasing),
+        label = "breathHalo"
+    )
+
+    SmokedGlassCard(cornerRadius = 22.dp, emphasized = running) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Calm Breathing (4-4-4-4)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
+                Text("Four rounds · 64 seconds", fontSize = 12.sp, color = p.muted)
+            }
+            GoldyGlassBadge("$cyclesDone cycles")
+        }
+        Spacer(Modifier.height(12.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(156.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(144.dp)) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                val maxR = size.minDimension * 0.48f
+                drawCircle(p.border, radius = maxR, center = c, style = Stroke(1.dp.toPx()))
+                drawCircle(
+                    color = p.ink.copy(alpha = 0.08f),
+                    radius = maxR * ringScale,
+                    center = c
+                )
+                drawCircle(
+                    color = p.ink.copy(alpha = 0.30f),
+                    radius = maxR * (ringScale * 0.86f).coerceAtLeast(0.2f),
+                    center = c,
+                    style = Stroke(1.5.dp.toPx())
+                )
+                drawCircle(
+                    color = p.ink,
+                    radius = maxR * (ringScale * 0.75f).coerceAtLeast(0.60f),
+                    center = c,
+                    style = Stroke(2.2.dp.toPx())
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    if (running) labels[phaseIdx] else "Ready",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = p.text
+                )
+                Text(
+                    if (running) "${secsLeft}s" else "4s rhythm",
+                    style = TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum", color = p.muted)
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = {
+                if (!running) cyclesDone = 0
+                running = !running
+            },
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+            shape = RoundedCornerShape(999.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)
+        ) {
+            Text(if (running) "Stop breathing exercise" else "Start breathing exercise", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/**
+ * 320ms smooth circular iris reveal when switching tabs or monochrome modes.
  */
 @Composable
 fun CircularIrisTransitionBox(
@@ -244,26 +422,27 @@ fun CircularIrisTransitionBox(
     content: @Composable () -> Unit
 ) {
     val progress = remember { Animatable(1f) }
-    LaunchedEffect(transitionKey) {
-        progress.snapTo(0.22f)
-        progress.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
-    }
-    val shape = remember(progress.value) {
-        GenericShape { size, _ ->
-            val maxR = hypot(size.width.toDouble(), size.height.toDouble()).toFloat()
-            val curR = maxR * progress.value
-            val cx = size.width / 2f
-            val cy = size.height * 0.88f
-            addOval(Rect(cx - curR, cy - curR, cx + curR, cy + curR))
+    val scale = androidx.compose.runtime.rememberCoroutineScope().coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor ?: 1f
+    LaunchedEffect(transitionKey, scale) {
+        if (scale == 0f) {
+            progress.snapTo(1f)
+            return@LaunchedEffect
         }
+        progress.snapTo(0.28f)
+        progress.animateTo(1f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
     }
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .graphicsLayer { alpha = 0.7f + 0.3f * progress.value }
-    ) {
-        content()
-    }
+    val reveal = remember { Path() }
+    Box(modifier.drawWithContent {
+        val fraction = progress.value
+        if (fraction >= 1f) drawContent() else {
+            val radius = hypot(size.width * 0.5f, size.height * 0.88f) * fraction
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.88f
+            reveal.reset()
+            reveal.addOval(Rect(cx - radius, cy - radius, cx + radius, cy + radius))
+            clipPath(reveal) { this@drawWithContent.drawContent() }
+        }
+    }) { content() }
 }
 
 data class DockDestination(
@@ -273,9 +452,7 @@ data class DockDestination(
 )
 
 /**
- * Reference Image 1 + Reference Video 3:
- * Translucent dark charcoal floating pill bottom dock where the active tab smoothly expands
- * into a crisp white inner pill ([Icon] Label) paired beside a detached circular Mic FAB.
+ * Minimalist Monochrome Floating Pill Dock + Sonar-Pulse Detached Mic FAB.
  */
 @Composable
 fun GoldyFloatingPillDock(
@@ -286,53 +463,61 @@ fun GoldyFloatingPillDock(
     onMicTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val inf = rememberInfiniteTransition(label = "micPulse")
+    val p = LocalGoldyPalette.current
+    val inf = rememberInfiniteTransition(label = "sonarMic")
     val micScale by inf.animateFloat(
         initialValue = 1f,
-        targetValue = if (isRecordingMic) 1.12f else 1.0f,
-        animationSpec = infiniteRepeatable(tween(580, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        targetValue = if (isRecordingMic) 1.09f else 1.0f,
+        animationSpec = infiniteRepeatable(tween(560, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "micScale"
+    )
+    val sonar by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+        label = "sonar"
     )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
             modifier = Modifier.weight(1f),
             shape = RoundedCornerShape(999.dp),
-            color = GoldyTokens.FloatingDockBg,
-            border = BorderStroke(1.dp, GoldyTokens.HairlineRimBrush)
+            color = p.dockBg,
+            border = BorderStroke(1.dp, p.border)
         ) {
             Row(
                 modifier = Modifier
                     .padding(horizontal = 6.dp, vertical = 6.dp)
-                    .animateContentSize(spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)),
+                    .animateContentSize(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 destinations.forEach { dest ->
                     val selected = dest.id == activeId
                     val pillBg by animateColorAsState(
-                        if (selected) Color.White else Color.Transparent,
-                        tween(240),
+                        if (selected) p.ink else Color.Transparent,
+                        tween(220),
                         label = "pillBg"
                     )
                     val tint by animateColorAsState(
-                        if (selected) GoldyTokens.ObsidianBg else GoldyTokens.TextMuted,
-                        tween(240),
+                        if (selected) p.onInk else p.muted,
+                        tween(220),
                         label = "tint"
                     )
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(pillBg)
-                            .clickable { onSelect(dest.id) }
-                            .padding(horizontal = if (selected) 14.dp else 12.dp, vertical = 10.dp),
+                            .sizeIn(minHeight = 44.dp, minWidth = 44.dp)
+                            .goldyClick { onSelect(dest.id) }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -357,36 +542,42 @@ fun GoldyFloatingPillDock(
             }
         }
 
-        // Detached circular pulsing Mic Wake FAB (Reference Video 3)
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .graphicsLayer {
-                    scaleX = micScale
-                    scaleY = micScale
+        // Detached circular Sonar-Pulse Monochrome Mic FAB
+        Box(modifier = Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+            if (isRecordingMic) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    val r1 = 24.dp.toPx() + 18.dp.toPx() * sonar
+                    val r2 = 24.dp.toPx() + 18.dp.toPx() * ((sonar + 0.5f) % 1f)
+                    drawCircle(p.danger.copy(alpha = (1f - sonar) * 0.55f), r1, c, style = Stroke(2.dp.toPx()))
+                    drawCircle(p.danger.copy(alpha = (1f - ((sonar + 0.5f) % 1f)) * 0.45f), r2, c, style = Stroke(1.5.dp.toPx()))
                 }
-                .clip(CircleShape)
-                .background(
-                    if (isRecordingMic) Brush.linearGradient(listOf(GoldyTokens.AuraCoral, GoldyTokens.AuraGold))
-                    else Brush.linearGradient(listOf(GoldyTokens.AuraCyan, GoldyTokens.AuraIndigo))
+            }
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .graphicsLayer {
+                        scaleX = micScale
+                        scaleY = micScale
+                    }
+                    .clip(CircleShape)
+                    .background(if (isRecordingMic) p.danger else p.ink)
+                    .goldyClick(onClick = onMicTap),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isRecordingMic) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    contentDescription = if (isRecordingMic) "Stop listening" else "Speak to Goldy",
+                    tint = if (isRecordingMic) Color.White else p.onInk,
+                    modifier = Modifier.size(23.dp)
                 )
-                .clickable(onClick = onMicTap),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (isRecordingMic) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                contentDescription = if (isRecordingMic) "Stop listening" else "Speak to Goldy",
-                tint = GoldyTokens.ObsidianBg,
-                modifier = Modifier.size(24.dp)
-            )
+            }
         }
     }
 }
 
 /**
- * Reference Video 1 + Atlas Archetype 2:
- * Signature notched curved bottom action dock with top-center semicircular concave cutout
- * cradling a floating circular status/shield badge + animated triple-chevron >>> shimmer.
+ * Monochrome Precision Notched Bottom Action Dock with animated shimmer chevrons.
  */
 @Composable
 fun GoldyNotchedActionDock(
@@ -396,6 +587,7 @@ fun GoldyNotchedActionDock(
     onAction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val p = LocalGoldyPalette.current
     val inf = rememberInfiniteTransition(label = "chevShimmer")
     val phase by inf.animateFloat(
         initialValue = 0f,
@@ -403,13 +595,15 @@ fun GoldyNotchedActionDock(
         animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
         label = "phase"
     )
-    val accentColor = if (armed) GoldyTokens.PrismEmerald else GoldyTokens.AuraCyan
+    val badgeBg = if (armed) p.live else p.ink
+    val badgeFg = if (armed) Color.White else p.onInk
+    val borderColor = if (armed) p.live.copy(alpha = 0.6f) else p.border
 
     val density = LocalDensity.current
     Box(modifier = modifier.fillMaxWidth().height(104.dp), contentAlignment = Alignment.BottomCenter) {
         val notchedShape = remember(density) {
             with(density) {
-                val r = 28.dp.toPx()
+                val r = 24.dp.toPx()
                 val notchR = 25.dp.toPx()
                 val topY = 20.dp.toPx()
                 val padN = 10.dp.toPx()
@@ -432,15 +626,14 @@ fun GoldyNotchedActionDock(
             }
         }
 
-        // Dock Surface
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(104.dp)
                 .clip(notchedShape)
-                .background(if (armed) Color(0xD80A1F24) else GoldyTokens.SmokedGlassStrong)
-                .border(1.dp, accentColor.copy(alpha = 0.55f), notchedShape)
-                .clickable(onClick = onAction)
+                .background(p.surface)
+                .border(1.dp, borderColor, notchedShape)
+                .goldyClick(onClick = onAction)
                 .padding(start = 20.dp, end = 16.dp, top = 48.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -450,63 +643,65 @@ fun GoldyNotchedActionDock(
                     title,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = GoldyTokens.TextPrimary,
+                    color = p.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     subtitle,
                     fontSize = 11.sp,
-                    color = GoldyTokens.TextMuted,
+                    color = p.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 for (i in 0..2) {
-                    val alpha = (1f - ((phase - i + 3f) % 3f) / 3f).coerceIn(0.25f, 1f)
+                    val alpha = (1f - ((phase - i + 3f) % 3f) / 3f).coerceIn(0.22f, 1f)
                     Icon(
                         Icons.Rounded.ChevronRight,
                         contentDescription = null,
-                        tint = accentColor.copy(alpha = alpha),
+                        tint = (if (armed) p.live else p.ink).copy(alpha = alpha),
                         modifier = Modifier.size(20.dp).offset(x = (-6 * (2 - i)).dp)
                     )
                 }
             }
         }
 
-        // Cradled circular shield badge inside top-center semicircular notch
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .size(42.dp)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(accentColor, GoldyTokens.AuraIndigo)))
-                .clickable(onClick = onAction),
+                .background(badgeBg)
+                .border(1.dp, borderColor, CircleShape)
+                .goldyClick(onClick = onAction),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = if (armed) Icons.Rounded.Shield else Icons.Rounded.AutoAwesome,
                 contentDescription = title,
-                tint = GoldyTokens.ObsidianBg,
-                modifier = Modifier.size(20.dp)
+                tint = badgeFg,
+                modifier = Modifier.size(19.dp)
             )
         }
     }
 }
 
 /**
- * Reference Video 2: Sleek dark charcoal Bulbul audio playback waveform pill
- * ([Play/Stop Circle] |||||l||l|||l|| 0:06).
+ * Monochrome audio waveform playback pill.
  */
 @Composable
 fun BulbulWaveformPill(
     label: String,
     isPlaying: Boolean,
-    accentColor: Color = GoldyTokens.AuraCyan,
+    accentColor: Color? = null,
     onTogglePlay: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val p = LocalGoldyPalette.current
+    val resolvedAccent = if (accentColor == GoldyTokens.PrismEmerald) p.live else p.ink
+    val resolvedIconTint = if (accentColor == GoldyTokens.PrismEmerald) Color.White else p.onInk
     val inf = rememberInfiniteTransition(label = "bulbulWave")
     val phase by inf.animateFloat(
         initialValue = 0f,
@@ -517,8 +712,8 @@ fun BulbulWaveformPill(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(999.dp),
-        color = Color(0xFF10141F),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f))
+        color = p.surfaceSubtle,
+        border = BorderStroke(1.dp, p.border)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
@@ -527,16 +722,16 @@ fun BulbulWaveformPill(
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(accentColor)
-                    .clickable(onClick = onTogglePlay),
+                    .background(resolvedAccent)
+                    .goldyClick(onClick = onTogglePlay),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                     contentDescription = label,
-                    tint = GoldyTokens.ObsidianBg,
+                    tint = resolvedIconTint,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -550,14 +745,14 @@ fun BulbulWaveformPill(
                     val h = if (isPlaying) {
                         (6f + (base * 0.85f) * ((sin(phase + idx * 0.55f) + 1.1f) / 2.1f)).dp
                     } else {
-                        (base * 0.62f).dp
+                        (base * 0.58f).dp
                     }
                     Box(
                         modifier = Modifier
                             .width(2.5.dp)
                             .height(h)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (idx % 3 == 0) accentColor else GoldyTokens.TextMuted.copy(alpha = 0.65f))
+                            .background(if (idx % 3 == 0) resolvedAccent else p.muted.copy(alpha = 0.55f))
                     )
                 }
             }
@@ -565,7 +760,7 @@ fun BulbulWaveformPill(
                 text = label,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = GoldyTokens.TextMuted,
+                color = p.muted,
                 modifier = Modifier.padding(end = 6.dp)
             )
         }
@@ -573,43 +768,47 @@ fun BulbulWaveformPill(
 }
 
 /**
- * Reference Video 3: Rotating 4-petal geometric thinking bloom spinner.
+ * Geometric monochrome 4-dot rotating thinking bloom spinner.
  */
 @Composable
 fun FourPetalThinkingSpinner(
-    size: Dp = 26.dp,
-    color: Color = GoldyTokens.AuraCyan,
+    size: Dp = 24.dp,
+    color: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val inf = rememberInfiniteTransition(label = "petalSpin")
+    val p = LocalGoldyPalette.current
+    val resolved = color ?: p.ink
+    val inf = rememberInfiniteTransition(label = "monoSpin")
     val angle by inf.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
         label = "angle"
     )
     Canvas(modifier = modifier.size(size)) {
         val c = Offset(this.size.width / 2f, this.size.height / 2f)
-        val petalR = this.size.minDimension * 0.22f
-        val dist = this.size.minDimension * 0.24f
+        val petalR = this.size.minDimension * 0.19f
+        val dist = this.size.minDimension * 0.25f
         rotate(angle, pivot = c) {
-            drawCircle(color, petalR, Offset(c.x, c.y - dist))
-            drawCircle(GoldyTokens.AuraIndigo, petalR, Offset(c.x + dist, c.y))
-            drawCircle(GoldyTokens.AuraGold, petalR, Offset(c.x, c.y + dist))
-            drawCircle(GoldyTokens.PrismEmerald, petalR, Offset(c.x - dist, c.y))
+            drawCircle(resolved, petalR, Offset(c.x, c.y - dist))
+            drawCircle(resolved.copy(alpha = 0.68f), petalR, Offset(c.x + dist, c.y))
+            drawCircle(resolved.copy(alpha = 0.42f), petalR, Offset(c.x, c.y + dist))
+            drawCircle(resolved.copy(alpha = 0.22f), petalR, Offset(c.x - dist, c.y))
         }
     }
 }
 
 /**
- * Ambient 2.5dp (4.5dp active) shimmering gradient edge bar preview inside the app.
+ * Crisp monochrome specular bottom edge progress bar (2dp dormant, 3.5dp active).
  */
 @Composable
 fun AmbientEdgeGlowBarPreview(
     active: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val inf = rememberInfiniteTransition(label = "edgePrev")
+    val p = LocalGoldyPalette.current
+    if (!active) return
+    val inf = rememberInfiniteTransition(label = "monoEdge")
     val shift by inf.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -619,14 +818,45 @@ fun AmbientEdgeGlowBarPreview(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (active) 4.5.dp else 2.5.dp)
+            .height(if (active) 3.5.dp else 2.dp)
     ) {
         drawRect(
             brush = Brush.horizontalGradient(
-                colors = listOf(GoldyTokens.AuraCyan, GoldyTokens.AuraIndigo, GoldyTokens.AuraGold, GoldyTokens.AuraCyan),
+                colors = listOf(p.border, p.ink, p.muted, p.border),
                 startX = -size.width * shift,
                 endX = size.width * (2f - shift)
             )
         )
+    }
+}
+
+/** Foreground equivalent of the system overlay. It takes layout space above the dock. */
+@Composable
+internal fun VoiceStatusPill(visible: Boolean) {
+    if (!visible) return
+    val message = VoiceLevel.capsule.collectAsState().value ?: return
+    val p = LocalGoldyPalette.current
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).goldyClick { VoiceLevel.capsule.value = null },
+        shape = RoundedCornerShape(22.dp), color = p.surface, border = BorderStroke(1.dp, p.border)
+    ) {
+        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (message.listening) message.title else message.detail.ifBlank { message.title },
+                modifier = Modifier.weight(1f), color = if (message.listening) p.live else p.text,
+                fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (message.listening) {
+                val phase by rememberInfiniteTransition(label = "meter").animateFloat(
+                    0f, 2f * PI.toFloat(), infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "level")
+                Canvas(Modifier.width(48.dp).height(18.dp)) {
+                    val level = VoiceLevel.amplitude
+                    repeat(8) { i ->
+                        val x = size.width * (i + 0.5f) / 8f
+                        val h = size.height * (0.08f + level * (0.28f + 0.13f * sin(phase + i * 0.85f)))
+                        drawLine(p.live, Offset(x, center.y - h), Offset(x, center.y + h), 2.dp.toPx(), StrokeCap.Round)
+                    }
+                }
+            }
+        }
     }
 }

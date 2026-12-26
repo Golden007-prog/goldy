@@ -2,13 +2,11 @@ package `in`.goldenskaraoke.sankalp
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +15,7 @@ import android.text.InputType
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
+import `in`.goldenskaraoke.sankalp.brain.CommandSafety
 import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 
 /**
@@ -32,10 +31,50 @@ class SankalpAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: SankalpAccessibilityService? = null
 
-        private val SENSITIVE_FIELD_RE = Regex(
-            "\\b(password|passcode|otp|pin|cvv|card number|upi pin|mpin|secret|security code)\\b",
-            RegexOption.IGNORE_CASE
-        )
+        private fun isCredential(node: AccessibilityNodeInfo): Boolean {
+            if (node.isPassword) return true
+            val variation = node.inputType and InputType.TYPE_MASK_VARIATION
+            return when (node.inputType and InputType.TYPE_MASK_CLASS) {
+                InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                else -> false
+            }
+        }
+
+        private fun metadata(node: AccessibilityNodeInfo): String = listOfNotNull(
+            node.hintText, node.contentDescription, node.viewIdResourceName?.substringAfterLast('/'),
+            node.labeledBy?.text, node.text
+        ).joinToString(" ")
+
+        private fun unsafe(node: AccessibilityNodeInfo): Boolean =
+            isCredential(node) || CommandSafety.isSensitiveLabel(metadata(node))
+
+        /** A generic Continue button on a checkout screen is still a payment action. */
+        fun isUnsafeActionTarget(node: AccessibilityNodeInfo): Boolean =
+            instance?.safeActionWindow(node.windowId) != true || !node.refresh() || unsafeTarget(node)
+
+        /** A label, a clickable wrapper and its child icon can all bear different names. */
+        private fun unsafeTarget(node: AccessibilityNodeInfo): Boolean {
+            if (!node.isVisibleToUser || !node.isEnabled) return true
+            var parent = node.parent
+            var depth = 0
+            while (parent != null && depth++ < 20) {
+                if (unsafe(parent)) return true
+                parent = parent.parent
+            }
+            var remaining = 128
+            fun unsafeBranch(child: AccessibilityNodeInfo, level: Int): Boolean {
+                if (--remaining < 0 || level > 16 || unsafe(child)) return true
+                for (i in 0 until child.childCount) {
+                    val item = child.getChild(i) ?: return true
+                    if (item.isVisibleToUser && unsafeBranch(item, level + 1)) return true
+                }
+                return false
+            }
+            return parent != null || unsafeBranch(node, 0)
+        }
     }
 
     private var cameraController: UniversalCameraHudController? = null
@@ -50,7 +89,7 @@ class SankalpAccessibilityService : AccessibilityService() {
         val wantsListen = getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE)
             .getBoolean("always_listen_v43", true)
         val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (wantsListen && hasMic && Settings.canDrawOverlays(this) && !SkydiveOverlayService.isRunning) {
+        if (wantsListen && hasMic && ReminderReceiver.currentOwner(this) != null && Settings.canDrawOverlays(this) && !SkydiveOverlayService.isRunning) {
             runCatching {
                 val intent = Intent(this, SkydiveOverlayService::class.java)
                 ContextCompat.startForegroundService(this, intent)
@@ -80,6 +119,11 @@ class SankalpAccessibilityService : AccessibilityService() {
 
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 14 || sb.length > 9000) return
+            if (isSensitiveNode(node)) {
+                // Keep a recognizable payment stop in the summary without leaking its value.
+                sb.append("[Sensitive PIN or OTP field]\n")
+                return
+            }
             val label = (node.text ?: node.contentDescription)?.toString()?.trim()
             if (!label.isNullOrEmpty()) {
                 node.getBoundsInScreen(rect)
@@ -87,7 +131,7 @@ class SankalpAccessibilityService : AccessibilityService() {
                 val ny = (rect.centerY().toFloat() / screenH).coerceIn(0f, 1f)
                 sb.append("[${"%.2f".format(nx)},${"%.2f".format(ny)}] ")
                 if (node.isClickable) sb.append("(BTN) ")
-                sb.append(label.take(80)).append('\n')
+                sb.append(CommandSafety.redactOtp(label).first.take(80)).append('\n')
             }
             for (i in 0 until node.childCount) {
                 walk(node.getChild(i), depth + 1)
@@ -103,46 +147,29 @@ class SankalpAccessibilityService : AccessibilityService() {
         var total = 0
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 14 || total >= maxChars) return
-            if (node.isVisibleToUser && !isSensitiveNode(node)) {
+            if (isSensitiveNode(node)) return
+            if (node.isVisibleToUser) {
                 val t = node.text?.toString()?.trim().orEmpty()
                 if (t.length >= 2 && !t.startsWith("http")) {
-                    parts.add(t)
+                    parts.add(CommandSafety.redactOtp(t).first)
                     total += t.length + 1
                 }
             }
             for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
         }
         walk(root, 0)
-        return parts.distinct().joinToString(". ").take(maxChars)
+        return CommandSafety.redactOtp(parts.distinct().joinToString(". ")).first.take(maxChars.coerceAtLeast(0))
     }
 
-    private fun isSensitiveNode(node: AccessibilityNodeInfo): Boolean {
-        if (node.isPassword) return true
-        val it = node.inputType
-        val variation = it and InputType.TYPE_MASK_VARIATION
-        val cls = it and InputType.TYPE_MASK_CLASS
-        if (cls == InputType.TYPE_CLASS_TEXT && (
-                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                )
-        ) return true
-        if (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) {
-            return true
-        }
-        val meta = listOfNotNull(
-            node.hintText?.toString(),
-            node.contentDescription?.toString(),
-            node.viewIdResourceName
-        ).joinToString(" ")
-        return SENSITIVE_FIELD_RE.containsMatchIn(meta)
-    }
+    private fun isSensitiveNode(node: AccessibilityNodeInfo): Boolean =
+        isCredential(node) || CommandSafety.isSensitiveField(metadata(node))
 
-    private fun copyToClipboard(text: String) {
-        runCatching {
+    private fun copyToClipboard(text: String): Boolean {
+        if (CommandSafety.redactOtp(text).second || CommandSafety.isSensitiveField(text)) return false
+        return runCatching {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("Goldy", text))
-        }
+        }.isSuccess
     }
 
     private fun candidateRoots(): List<AccessibilityNodeInfo> {
@@ -200,14 +227,13 @@ class SankalpAccessibilityService : AccessibilityService() {
     ): Pair<Boolean, String> {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) return false to "Nothing to type yet."
-        // Always copy to clipboard first so user never loses dictated words
-        copyToClipboard(cleanText)
-
+        if (CommandSafety.redactOtp(cleanText).second || CommandSafety.isSensitiveField(cleanText)) {
+            return false to "Please enter private details yourself."
+        }
         val target = findBestEditableNode()
-            ?: return false to "Copied \"$cleanText\" — tap any text box and say 'paste' to type it."
-
-        if (isSensitiveNode(target)) {
-            return false to "Paused safely — Goldy won't auto-type into password, PIN, or OTP fields. Text copied to clipboard."
+            ?: return false to if (copyToClipboard(cleanText)) "Copied. Tap a text box and say 'paste'." else "Select a text box first."
+        if (!safeEditor(target)) {
+            return false to "Please enter private details yourself."
         }
 
         val existingRaw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && target.isShowingHintText) {
@@ -221,30 +247,40 @@ class SankalpAccessibilityService : AccessibilityService() {
             cleanText
         }
 
-        if (!target.isFocused) {
-            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        if (!target.isFocused && (!target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) || !safeEditor(target))) {
+            return false to "Select a text box first."
         }
 
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, finalText)
         }
         var ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        if (!ok) {
-            copyToClipboard(finalText)
+        if (!ok && safeEditor(target) && copyToClipboard(finalText)) {
             ok = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         }
-        if (!ok) {
-            return false to "Copied \"$cleanText\" — tap inside the box and say 'paste'."
-        }
+        if (!ok) return false to "Could not type here."
 
         if (submitAfter) {
             val submitted = triggerImeEnterOrSubmit(target)
-            return true to if (submitted) "Typed \"$cleanText\" and pressed Enter." else "Typed \"$cleanText\"."
+            return true to if (submitted) "Typed and pressed Enter." else "Typed your text."
         }
-        return true to "Typed \"$cleanText\"."
+        return true to "Typed your text."
+    }
+
+    private fun safeEditor(target: AccessibilityNodeInfo): Boolean {
+        if (!target.refresh() || !target.isEditable || unsafeTarget(target)) return false
+        if (CommandSafety.redactOtp(target.text?.toString().orEmpty()).second) return false
+        // Segmented PIN/OTP fields commonly put the only label beside the first digit.
+        val container = target.parent ?: return true
+        for (i in 0 until container.childCount) {
+            val sibling = container.getChild(i) ?: continue
+            if (sibling.isVisibleToUser && !sibling.isEditable && isSensitiveNode(sibling)) return false
+        }
+        return true
     }
 
     private fun triggerImeEnterOrSubmit(target: AccessibilityNodeInfo): Boolean {
+        if (!safeEditor(target) || !target.isFocused || !safeActionWindow(target.windowId)) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val ok = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             if (ok) return true
@@ -262,7 +298,7 @@ class SankalpAccessibilityService : AccessibilityService() {
         }
         val target = findBestEditableNode()
             ?: return "No active text box found on screen."
-        val isSens = isSensitiveNode(target)
+        if (!safeEditor(target)) return "Please edit private fields yourself."
 
         return when (op) {
             "enter" -> {
@@ -270,13 +306,11 @@ class SankalpAccessibilityService : AccessibilityService() {
                 else "No Enter/Search action available here."
             }
             "clear" -> {
-                if (isSens) return "Paused safely on sensitive field."
                 val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") }
                 if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Cleared text."
                 else "Could not clear this box."
             }
             "delete_word" -> {
-                if (isSens) return "Paused safely on sensitive field."
                 val cur = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && target.isShowingHintText) ""
                 else target.text?.toString().orEmpty()
                 val updated = cur.trimEnd().replace(Regex("\\S+$"), "").trimEnd()
@@ -294,20 +328,24 @@ class SankalpAccessibilityService : AccessibilityService() {
                 else "Could not select text here."
             }
             "copy" -> {
-                if (isSens) return "Paused safely on sensitive field."
                 if (target.performAction(AccessibilityNodeInfo.ACTION_COPY)) "Copied text."
                 else {
                     val cur = target.text?.toString().orEmpty()
-                    if (cur.isNotBlank()) { copyToClipboard(cur); "Copied text." } else "Nothing selected to copy."
+                    if (cur.isNotBlank() && copyToClipboard(cur)) "Copied text." else "Nothing selected to copy."
                 }
             }
             "cut" -> {
-                if (isSens) return "Paused safely on sensitive field."
                 if (target.performAction(AccessibilityNodeInfo.ACTION_CUT)) "Cut text."
                 else "Could not cut text here."
             }
             "paste" -> {
-                if (isSens) return "Paused safely — won't paste into password or OTP fields."
+                val payload = runCatching {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.primaryClip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text?.toString()
+                }.getOrNull() ?: return "Paste directly in the app."
+                if (CommandSafety.isSensitiveField(payload) || CommandSafety.redactOtp(payload).second || !safeEditor(target)) {
+                    return "Please paste private details yourself."
+                }
                 if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) "Pasted text."
                 else "Nothing on clipboard to paste."
             }
@@ -315,12 +353,41 @@ class SankalpAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun safeActionWindow(windowId: Int): Boolean {
+        val root = rootInActiveWindow ?: return false
+        if (root.windowId != windowId) return false
+        var remaining = 512
+        fun safe(node: AccessibilityNodeInfo, depth: Int): Boolean {
+            if (--remaining < 0 || depth > 24 || unsafe(node)) return false
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: return false
+                if (child.isVisibleToUser && !safe(child, depth + 1)) return false
+            }
+            return true
+        }
+        return safe(root, 0)
+    }
+
     fun performGuardedTap(normX: Float, normY: Float, prismNoulProb: Double): Boolean {
-        if (prismNoulProb < 0.90) return false
+        if (prismNoulProb !in 0.90..1.0 || normX !in 0f..1f || normY !in 0f..1f) return false
         val dm = resources.displayMetrics
-        val path = Path().apply { moveTo(normX * dm.widthPixels, normY * dm.heightPixels) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
-        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        val x = (normX * dm.widthPixels).toInt()
+        val y = (normY * dm.heightPixels).toInt()
+        // Never dispatch a blind gesture into a changed or obscured payment screen.
+        val bounds = Rect()
+        fun targetAt(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+            if (depth > 24 || !node.isVisibleToUser) return null
+            node.getBoundsInScreen(bounds)
+            if (!bounds.contains(x, y)) return null
+            for (i in node.childCount - 1 downTo 0) {
+                val child = node.getChild(i) ?: continue
+                targetAt(child, depth + 1)?.let { return it }
+            }
+            return node.takeIf { it.isClickable }
+        }
+        val target = targetAt(rootInActiveWindow ?: return false, 0) ?: return false
+        if (isUnsafeActionTarget(target)) return false
+        return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     override fun onDestroy() {
