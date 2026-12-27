@@ -25,11 +25,12 @@ For a headless rendering check run `GOLDY_SCREENSHOTS="$PWD/build/rust-frames" c
 | Crate | Behavior | Boundaries |
 | --- | --- | --- |
 | `goldy-voice` | PCM16/WAV, segmenter, wake1–3, enrollment, short wake and stop, command windows, overlap checks, private rehearsal and queue | Calls a supplied 192-dimensional encoder. No provider or enrollment side effects in rehearsal. See [model comparison](../rust/crates/voice/README.md). |
+| `goldy-inference` | On-device ReDimNet2 B2 CPU inference from the original verified model | Loads the pinned ONNX Runtime locally. No hosted inference or provider key. |
 | `goldy-cursor` | Local grammar, account options, screen selection, directions, numbered choices, grid, safety, action evidence, drafts and sample exercises | The public replay uses synthetic targets. The native adapter must re-read the real target and obtain fresh permission before an effect. |
 | `goldy-assistant` | Local safety, clocks, arithmetic and offline calculators, account state, seven goals, week planning, drafts, practice, language and catalog search | Actions are proposals. Only a platform with permission can operate the phone. Catalog rows and preset combinations are data, not unique capabilities. |
 | `goldy-core` | Account snapshots, commands, protocol, local draft edits and short-lived voice receipts | Refuses cross-account restore, unknown fields and untrusted flags claiming voice authorization. |
 | `goldy-ffi` | C ABI, Java Native Interface and WebAssembly bytes | Caller-owned buffers with explicit lengths. No long-lived raw audio handles. |
-| `goldy-app` | Native Rust graphics client on Linux and Android NativeActivity | Local Home, Goals, Voice settings, practice, drafts and study. The standalone APK requests no permissions. Use the integrated app for sign-in, live voice and external control. |
+| `goldy-app` | Native Rust graphics client on Linux and Android NativeActivity | Local Home, Goals, Voice settings, practice, drafts and study. The standalone APK offers an optional foreground-only microphone for private voice checks. Use the integrated host for sign-in, hands-free actions and external control. |
 | `goldy-cli` | Offline commands, practice replay, catalogs and JSON stdin | No external effect executor. |
 | `goldy-server` | Installer, association and callback routes, local API, request validation and optional authenticated Supabase relay | Listens only on loopback. Never accepts test recordings for forwarding. Existing hosted auth, quota, SQL and provider integrations remain in place. |
 
@@ -46,6 +47,18 @@ bash tools/rust-verify.sh
 - `rustApp` is the independently installable Rust preview. It uses Android's built-in NativeActivity and a Rust renderer, with ARM64 and x86-64 support. It has its own package, no release variant and no access to the signed app's account or recordings.
 - `androidApp` retains the production package, existing Compose screens and Android permission, accessibility, microphone, camera, notification and ONNX owners. Its packaged Rust library is built for ARM64, ARMv7, x86 and x86-64. The Android host supplies filtered state to the Rust cursor policy and vetoes mismatches. It passes voice samples directly to Rust and embeddings back through a scoped local callback. The short wake and stop results do not authorize command audio. Local command preflight and supported stateless answers go through Rust.
 - The release verifier and protected signing process remain independent of the preview app. `tools/check_rust_apks.py` inspects packaged ELF architecture, exported entry points and 16 KiB alignment for the Rust libraries. Run the [existing release steps](GOLDY_RELEASE.md) only after all review and environment gates pass.
+
+## Private checks in the Rust preview
+
+Open **Voice → My voice**. Use **Allow microphone** yourself, then choose **Record my reading** for a 12-second reading. The local profile is kept only for the current process. It is never included in the serialized settings. Use **Test voice** to check a command. **Teach wake** requires two separate accepted takes before **Test wake** becomes available. The preview cannot activate a control from a rehearsal. It has no Internet permission or microphone service. Stop, moving away from Voice or losing focus cancels an active trial. Choose **Forget this voice match** to remove the temporary profile.
+
+The preview packages the native ONNX Runtime CPU library from Microsoft's checksum-pinned Android 1.23.2 archive. The Android app uses the trusted package library namespace. On supported desktops, set `ORT_DYLIB_PATH` to an absolute path to the corresponding 1.23.2 CPU library extracted from the desktop JAR referenced in `tools/replay-speakers.sh`. The encoder verifies the library against a pinned architecture-specific digest before loading. Use only your own previously recorded 16 kHz mono PCM16 WAVs for the following optional command. This creates a temporary local match, displays one verdict and exits.
+
+```bash
+cargo run --locked -p goldy-cli -- check-voice --temporary-enrollment READING.wav CHECK.wav
+```
+
+The reading must last 8–15 seconds. Use a different test clip of at most nine seconds. No recording, voice profile or transcript is saved by this command. Desktop graphics, real Android audio input and the full screen-control integration are separate checks.
 
 ## Apple platforms
 

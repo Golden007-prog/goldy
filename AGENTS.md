@@ -4,7 +4,7 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 
 ## Rust migration
 
-The root Cargo workspace builds eight crates under `rust/crates`. Start with [Rust setup](docs/RUST.md). Run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --workspace --locked`. Use the [Cloud commands](docs/GOLDY_CLOUD.md) for Android including the NDK and real APK checks. Run `tools/check_rust_bindings.py` after building the host library and WebAssembly. Do not accept arbitrary JSON as proof of a verified utterance, a payment, a permission or an app effect.
+The root Cargo workspace builds nine crates under `rust/crates`. Start with [Rust setup](docs/RUST.md). Run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --workspace --locked`. Use the [Cloud commands](docs/GOLDY_CLOUD.md) for Android including the NDK and real APK checks. Run `tools/check_rust_bindings.py` after building the host library and WebAssembly. Do not accept arbitrary JSON as proof of a verified utterance, a payment, a permission or an app effect.
 
 Retain the KMP/native hosts for platform integration and equivalence checks while porting. A Rust NativeActivity debug preview is a separate package. Never stage that APK as Goldy. Keep the verified original signing identity and current public channel until the protected release gates pass. The Rust service defaults to offline loopback. No public provider calls are required for tests.
 

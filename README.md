@@ -2,7 +2,7 @@
 
 [Download the current signed Android app and check its file integrity](https://goldenskaraoke.in/#install) · [Website](https://goldenskaraoke.in)
 
-This branch contains the Rust migration of Goldy 5.5.0. Run the native Rust app, CLI or server from the repository root. See the [Rust setup and architecture](docs/RUST.md) and [Rust service contracts](docs/RUST_SERVICES.md).
+This branch contains the Rust migration of Goldy 5.5.0. Run the native Rust app, CLI or server from the repository root. See the [Rust setup and architecture](docs/RUST.md), [review checkpoint](docs/RUST_PROGRESS.md) and [Rust service contracts](docs/RUST_SERVICES.md).
 
 ```bash
 cargo test --workspace --locked
@@ -11,7 +11,7 @@ cargo run --locked -p goldy-cli -- practice
 cargo run --locked -p goldy-server
 ```
 
-The Rust app supports Linux and a separate Android NativeActivity preview. The full Android target uses the Rust library for local voice processing, speaker checks, command preflight, stateless answers and cursor decisions. The iOS target has a Rust static library bridge. Existing Kotlin/Compose and Swift platform surfaces, Supabase provider functions, database migrations and the hosted installer remain in this repository. Conversion of every screen, system integration and deployed function to Rust is incomplete. The public installer still serves the last signed release.
+The Rust app supports Linux and a separate Android NativeActivity preview with an optional local microphone check. The full Android target uses the Rust library for local voice processing, speaker checks, command preflight, stateless answers and cursor decisions. The iOS target has a Rust static library bridge. Existing Kotlin/Compose and Swift platform surfaces, Supabase provider functions, database migrations and the hosted installer remain in this repository. Conversion of every screen, system integration and deployed function to Rust is incomplete. The public installer still serves the last signed release.
 
 ## Existing mobile host
 
