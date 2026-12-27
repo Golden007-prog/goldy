@@ -25,7 +25,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +71,7 @@ internal fun EverydayVoiceTools(bridge: PlatformBridge, locale: String, onFeedba
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun VoiceToolEditor(
     bridge: PlatformBridge, owner: String, locale: String, tool: VoiceTool, onFeedback: (String) -> Unit
@@ -77,6 +80,7 @@ private fun VoiceToolEditor(
     val scope = rememberCoroutineScope()
     val worker = remember { lazy { VoiceToolWorker() } }
     val dictation = tool == VoiceTool.Dictate
+    val window = LocalWindowInfo.current
     val languages = remember {
         val first = if (tool == VoiceTool.Translate && locale == "en-IN") "hi-IN" else locale
         (listOf(first) + VoiceToolContract.locales).distinct()
@@ -88,6 +92,7 @@ private fun VoiceToolEditor(
     var overLimit by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var elapsed by remember { mutableIntStateOf(0) }
+    var command by remember { mutableStateOf<ManualCommand?>(null) }
     var clip by remember { mutableStateOf<ByteArray?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<ToolDraft?>(null) }
@@ -101,6 +106,7 @@ private fun VoiceToolEditor(
             recording = false
             bridge.stopMicRecordingWav()?.fill(0)
         }
+        command = null
         clip?.fill(0)
         clip = null
         overLimit = false
@@ -115,10 +121,18 @@ private fun VoiceToolEditor(
         }
     }
 
+    LaunchedEffect(window.isWindowFocused) {
+        if (dictation && !window.isWindowFocused && (recording || clip != null || busy)) {
+            discard()
+            error = "Recording interrupted. Try again with this window open."
+        }
+    }
+
     fun finishRecording() {
         if (!recording) return
         recording = false
         val audio = bridge.stopMicRecordingWav()
+        command?.finish()
         if (audio != null && audio.size in 16_044..640_044) clip = audio
         else {
             audio?.fill(0)
@@ -147,11 +161,18 @@ private fun VoiceToolEditor(
             return
         }
         val audio = clip
+        val ticket = command
+        fun allowed(dispatch: Boolean = false) = audio == null ||
+            (window.isWindowFocused && command === ticket && ticket?.current(dispatch) == true)
         clip = null
         error = null
         draft = null
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                if (!allowed()) {
+                    error = "That clip expired. Record a new sentence."
+                    return@launch
+                }
                 val body = withContext(Dispatchers.Default) {
                     if (audio != null && dictation) VoiceToolContract.audioBody(target, audio, bridge::verifyCommandVoice)
                     else VoiceToolContract.textBody(tool, target, source)
@@ -170,9 +191,16 @@ private fun VoiceToolEditor(
                     return@launch
                 }
                 if (owner != bridge.getLocalPref("auth_user_id") || token != bridge.getLocalPref("auth_access_token")) return@launch
-                val raw = worker.value.submit(token, body)
+                if (!allowed()) {
+                    error = "That clip expired. Record a new sentence."
+                    return@launch
+                }
+                val raw = worker.value.submit(token, body) {
+                    allowed() && owner == bridge.getLocalPref("auth_user_id") && token == bridge.getLocalPref("auth_access_token")
+                }
                 ensureActive()
                 if (owner != bridge.getLocalPref("auth_user_id")) return@launch
+                if (!allowed(dispatch = true)) return@launch
                 draft = raw?.let { VoiceToolContract.parse(tool, target, source, it) }
                 if (draft == null) error = when (tool) {
                     VoiceTool.Translate -> "No translation available. Try another language or a shorter phrase."
@@ -256,7 +284,10 @@ private fun VoiceToolEditor(
                 else -> {
                     error = null
                     draft = null
-                    if (bridge.startMicRecording()) recording = true
+                    if (window.isWindowFocused && bridge.startMicRecording()) {
+                        command = ManualCommand(bridge)
+                        recording = true
+                    }
                     else {
                         if (bridge.getPermissionChecklist().any { it.first.equals("Microphone", true) && !it.second })
                             bridge.requestFeaturePermission("microphone")

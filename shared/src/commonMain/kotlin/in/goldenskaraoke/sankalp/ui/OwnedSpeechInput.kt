@@ -31,6 +31,7 @@ internal fun OwnedSpeechInput(
     val window = LocalWindowInfo.current
     val scope = rememberCoroutineScope()
     val owner = remember { bridge.getLocalPref("auth_user_id") }
+    var command by remember { mutableStateOf<ManualCommand?>(null) }
     var recording by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     var note by remember { mutableStateOf("") }
@@ -51,8 +52,10 @@ internal fun OwnedSpeechInput(
     fun finish() {
         if (!recording) return
         recording = false
+        val ticket = command
         val wav = bridge.stopMicRecordingWav()
-        if (wav == null || wav.size !in 8_044..700_044 || !current()) {
+        ticket?.finish()
+        if (wav == null || wav.size !in 8_044..700_044 || ticket == null || !ticket.current() || !current()) {
             wav?.fill(0)
             note = "I didn’t catch that. Try again when you’re ready."
             busy(false)
@@ -61,13 +64,13 @@ internal fun OwnedSpeechInput(
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val verified = withContext(Dispatchers.Default) { bridge.verifyCommandVoice(wav) }
-                if (!verified || !current()) {
+                if (!verified || !ticket.current() || !current()) {
                     note = "I couldn’t match your voice. Try again a little closer."
                     return@launch
                 }
-                val text = repo.transcribeVoiceWav(wav, locale, bridge.getLocalPref("voice_strict_lang") == "true").trim()
+                val text = repo.transcribeVoiceWav(wav, locale, bridge.getLocalPref("voice_strict_lang") == "true") { current() && ticket.current() }.trim()
                 ensureActive()
-                if (!current()) return@launch
+                if (!current() || !ticket.current(dispatch = true)) return@launch
                 when {
                     text.isBlank() -> note = "No words came through. Try speaking again."
                     CommandSafety.isSensitiveField(text) || CommandSafety.redactOtp(text).second ||
@@ -98,7 +101,11 @@ internal fun OwnedSpeechInput(
                         bridge.getPermissionChecklist().any { it.first == "Microphone" && !it.second } ->
                             bridge.requestFeaturePermission("microphone")
                         !current() -> note = "Set up My voice in Voice before recording."
-                        bridge.startMicRecording() -> { recording = true; busy(true) }
+                        bridge.startMicRecording() -> {
+                            command = ManualCommand(bridge)
+                            recording = true
+                            busy(true)
+                        }
                         else -> note = "Microphone unavailable. Try again when it’s free."
                     }
                 }

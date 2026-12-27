@@ -486,15 +486,18 @@ class ConsumerRepository {
     }
 
     suspend fun createSarvamVoiceClone(
+        token: String,
+        current: () -> Boolean,
         wavBytes: ByteArray,
         voiceName: String,
         language: String,
         previewText: String = ""
     ): VoiceCloneCreateResult {
         return runCatching {
+            check(token.isNotBlank() && current())
             val b64 = bytesToBase64(wavBytes)
             val raw = client.post("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker") {
-                header(HttpHeaders.Authorization, authHeaderValue())
+                header(HttpHeaders.Authorization, "Bearer $token")
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject {
                     put("action", "create_voice_clone")
@@ -503,6 +506,7 @@ class ConsumerRepository {
                     put("language", language)
                     if (previewText.isNotBlank()) put("previewText", previewText)
                 }.toString())
+                check(current())
             }.bodyAsText()
             val obj = json.parseToJsonElement(raw).jsonObject
             VoiceCloneCreateResult(
@@ -514,6 +518,7 @@ class ConsumerRepository {
                 note = obj["note"]?.jsonPrimitive?.content.orEmpty()
             )
         }.getOrElse {
+            if (it is CancellationException) throw it
             VoiceCloneCreateResult(ok = false, note = "Network issue while cloning voice — please try again.")
         }
     }
@@ -559,9 +564,10 @@ class ConsumerRepository {
     suspend fun transcribeVoiceWav(
         wavBytes: ByteArray,
         locale: String,
-        strictLanguage: Boolean = true
+        strictLanguage: Boolean = true,
+        current: () -> Boolean
     ): String {
-        if (wavBytes.size < 1600) return ""
+        if (wavBytes.size < 1600 || !current()) return ""
         return runCatching {
             val raw = client.post("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker") {
                 header(HttpHeaders.Authorization, authHeaderValue())
@@ -572,6 +578,8 @@ class ConsumerRepository {
                     put("locale", locale)
                     put("strictLanguage", strictLanguage)
                 }.toString())
+                // Recheck after encoding, immediately before Ktor submits the request.
+                check(current())
             }.bodyAsText()
             val obj = json.parseToJsonElement(raw).jsonObject
             obj["transcript"]?.jsonPrimitive?.content?.trim().orEmpty()
