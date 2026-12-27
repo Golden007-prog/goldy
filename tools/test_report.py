@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import xml.etree.ElementTree as ET
 
 
@@ -32,40 +33,62 @@ def summarize(files):
     return suites
 
 
+def capture(root, modules, project=Path(".")):
+    """Freeze reports immediately after the requested Gradle run, even if a sibling task failed."""
+    started = (root / "gradle.started").stat().st_mtime_ns
+    for mod in modules:
+        destination = root / mod
+        destination.mkdir()
+        for path in (project / mod / "build/test-results/testDebugUnitTest").glob("TEST-*.xml"):
+            if not path.is_symlink() and path.stat().st_mtime_ns > started:
+                shutil.copy2(path, destination / path.name)
+
+
+def report(root, modules):
+    results = {}
+    bad = False
+    for mod in [*modules, "edge"]:
+        try:
+            if mod == "edge":
+                summary = re.search(r"(\d+) passed \| (\d+) failed", (root / "edge.log").read_text())
+                if not summary:
+                    raise ValueError("Deno did not finish")
+                state = "executed"
+                suites = summarize([root / "edge.xml"])
+            else:
+                gradle = (root / "gradle.log").read_text()
+                tasks = re.findall(rf"^> Task :{mod}:testDebugUnitTest([^\n]*)$", gradle, re.M)
+                if not tasks or tasks[-1].strip() not in ("", "UP-TO-DATE", "FROM-CACHE", "FAILED"):
+                    raise ValueError(f"{mod} test task did not complete")
+                state = tasks[-1].strip() or "executed"
+                # Only the per-run snapshot is authoritative. Never fall back to a mutable build directory.
+                suites = summarize(sorted((root / mod).glob("TEST-*.xml")))
+            totals = {k: sum(t[k] for t in suites) for k in suites[0] if k != "suite"}
+            if mod == "edge" and (totals["passed"] != int(summary[1]) or
+                                  sum(totals[k] for k in ("failed", "errored", "timed_out")) != int(summary[2])):
+                raise ValueError("Deno console and XML totals disagree")
+            results[mod] = dict(run=state, suites=suites, totals=totals)
+            print(mod, state, totals)
+            bad |= state == "FAILED" or any(totals[k] for k in ("failed", "errored", "timed_out"))
+        except (ValueError, KeyError, OSError, ET.ParseError) as exc:
+            bad = True
+            results[mod] = dict(run="unverified", reason=str(exc), suites=[], totals=None)
+            print(mod, "unverified", exc)
+    (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    return int(bad)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
     parser.add_argument("--fixture", action="store_true")
+    parser.add_argument("--capture", action="store_true")
     args = parser.parse_args()
-    root = args.directory
-    gradle = (root / "gradle.log").read_text()
-    results = {}
     modules = ["shared", "androidApp"] + (["cursorFixture"] if args.fixture else [])
-    for mod in modules:
-        task = re.search(rf"^> Task :{mod}:testDebugUnitTest([^\n]*)$", gradle, re.M)
-        if not task or task[1].strip() not in ("", "UP-TO-DATE", "FROM-CACHE", "FAILED"):
-            raise ValueError(f"{mod} test task unverified")
-        reports = root / mod
-        if not reports.exists():
-            reports = Path(mod, "build/test-results/testDebugUnitTest")
-        results[mod] = dict(run=task[1].strip() or "executed", suites=summarize(reports.glob("TEST-*.xml")))
-    edge = (root / "edge.log").read_text()
-    summary = re.search(r"(\d+) passed \| (\d+) failed", edge)
-    if not summary:
-        raise ValueError("Deno did not finish")
-    results["edge"] = dict(run="executed", suites=summarize([root / "edge.xml"]))
-    bad = False
-    for mod, entry in results.items():
-        tests = entry["suites"]
-        totals = {k: sum(t[k] for t in tests) for k in tests[0] if k != "suite"}
-        if mod == "edge" and (totals["passed"] != int(summary[1]) or
-                              sum(totals[k] for k in ("failed", "errored", "timed_out")) != int(summary[2])):
-            raise ValueError("Deno console and XML totals disagree")
-        entry["totals"] = totals
-        print(mod, entry["run"], totals)
-        bad |= any(totals[k] for k in ("failed", "errored", "timed_out"))
-    (root / "results.json").write_text(json.dumps(results, indent=2) + "\n")
-    raise SystemExit(int(bad))
+    if args.capture:
+        capture(args.directory, modules)
+    else:
+        raise SystemExit(report(args.directory, modules))
 
 
 if __name__ == "__main__":

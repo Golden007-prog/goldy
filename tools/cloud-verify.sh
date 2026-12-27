@@ -20,8 +20,11 @@ run_check version gradle --version
 run_check deno deno --version
 run_check audit python3 -B tools/verify_goldy_audits.py
 flags=(--offline --no-daemon --max-workers=2 --continue)
+# Never let reports from the setup build or an earlier test run count as current results.
+touch "$out/gradle.started"
 run_check gradle gradle :shared:testDebugUnitTest --rerun :androidApp:testDebugUnitTest --rerun \
     :cursorFixture:testDebugUnitTest --rerun :androidApp:assembleDebug :cursorFixture:assembleDebug "${flags[@]}"
+run_check capture python3 -B tools/test_report.py "$out" --fixture --capture
 edge=(supabase/functions/{skydive-router,media-doc-worker,book-page-reader,voice-practice,goal-starter,goal-practice,goal-companion})
 export NO_COLOR=1
 run_check edge deno test --cached-only --frozen --node-modules-dir=none --junit-path="$out/edge.xml" "${edge[@]}"

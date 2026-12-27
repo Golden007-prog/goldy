@@ -36,6 +36,8 @@ jobs:
               sed -i '' 's@bin/iosArm64/@bin/iosSimulatorArm64/@g' project.yml
             fi
             ../xcodegen/bin/xcodegen generate
+            git diff --exit-code -- '*/Info.plist'
             xcodebuild -project GoldenSankalp.xcodeproj -scheme GoldenSankalp -configuration Release \
               -sdk "$sdk" -derivedDataPath "build/$sdk" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+            python3 -B ../tools/goldy_release.py verify-ios "build/$sdk/Build/Products/Release-$sdk/GoldenSankalp.app"
           done

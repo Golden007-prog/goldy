@@ -17,6 +17,9 @@ PORTAL = ROOT / "vercel-portal"
 PUBLIC = PORTAL / "public"
 SITE = "https://goldenskaraoke.in"
 PACKAGE = "in.goldenskaraoke.sankalp"
+APK_MIME = "application/vnd.android.package-archive"
+EXTENSIONS = {"BroadcastExtension": "com.apple.broadcast-services-upload",
+              "LiveActivityExtension": "com.apple.widgetkit-extension"}
 MODEL = "assets/speaker/redimnet2_b2.onnx"
 MODEL_HASH = "a499fc718847e33ac03fba276110362695fbdb2d98b9caf4d555e7da05fb75d0"
 VERSION = r"(?:0|[1-9][0-9]*)(?:[.](?:0|[1-9][0-9]*)){2}"
@@ -105,12 +108,34 @@ def check():
     project = (ROOT / "iosApp/project.yml").read_text()
     for config in ("Debug", "Release"):
         require(f"{config}: ../release.xcconfig" in project, "XcodeGen must use release.xcconfig")
-    for path in (ROOT / "iosApp").glob("*/Info.plist"):
+    for target in ("GoldenSankalp", *EXTENSIONS):
+        require(f"INFOPLIST_FILE: {target}/Info.plist" in project, f"Unexpected plist for {target}")
+        path = ROOT / "iosApp" / target / "Info.plist"
         info = plistlib.loads(path.read_bytes())
         require(info["CFBundleShortVersionString"] == "$(MARKETING_VERSION)"
                 and info["CFBundleVersion"] == "$(CURRENT_PROJECT_VERSION)", f"Stale {path}")
     print(f"Goldy {name} build {code}. Installer source {previous}.")
     return html
+
+
+def verify_ios(app):
+    """Check the actual built products after each Xcode build, including both embedded extensions."""
+    name, code = version()
+    for target in ("GoldenSankalp", *EXTENSIONS):
+        directory = app / "PlugIns" / f"{target}.appex" if target in EXTENSIONS else app
+        info = plistlib.loads((directory / "Info.plist").read_bytes())
+        bundle = PACKAGE + ".ios" + ("." + target if target in EXTENSIONS else "")
+        require(info["CFBundleIdentifier"] == bundle and info["CFBundleShortVersionString"] == name
+                and info["CFBundleVersion"] == str(code), f"Unexpected iOS product metadata for {target}")
+        require(info["CFBundleExecutable"] == target, f"Unexpected iOS executable for {target}")
+        if target in EXTENSIONS:
+            require(info["NSExtension"]["NSExtensionPointIdentifier"] == EXTENSIONS[target],
+                    f"Broken extension metadata for {target}")
+        else:
+            require(info["NSMicrophoneUsageDescription"] and info["NSCameraUsageDescription"]
+                    and any("goldensankalp" in group["CFBundleURLSchemes"] for group in info["CFBundleURLTypes"]),
+                    "Missing iOS consent descriptions or callback")
+    print(f"Verified iOS app and extensions {name} build {code}")
 
 
 def binary(tools, name):
@@ -124,19 +149,34 @@ def inspect_manifest(path, tools, expected):
     actual = match[3], int(match[2])
     require(expected is None or expected == actual, "Unexpected version name or version code")
     require("application-debuggable" not in badging, "Debuggable application")
+    require(not re.search(r"^testOnly=", badging, re.M), "Test-only application")
     require("sdkVersion:'26'" in badging and "targetSdkVersion:'35'" in badging, "Unexpected Android SDKs")
     return actual
+
+
+def inspect_filenames(files):
+    require(len(files) == len(set(files)) and "classes.dex" in files, "Invalid APK contents")
+    for name in files:
+        path = name.lower().replace(chr(92), "/")
+        parts = path.split("/")
+        require(not path.endswith((".wav", ".pcm", ".jks", ".keystore", ".p12", ".pem", ".pfx", ".key", ".apk", ".aab"))
+                and not any(part.startswith(".env") or part == "keystore.properties" for part in parts)
+                and "speaker-fixtures" not in path, "Private files or test fixtures in APK")
+
+
+def inspect_dex(data):
+    require(b"Lcom/goldy/cursorfixture/" not in data
+            and b"Lin/goldenskaraoke/sankalp/SpeakerCheck;" not in data, "Test classes in APK")
 
 
 def inspect_payload(path, tools, expected):
     actual = inspect_manifest(path, tools, expected)
     subprocess.run([binary(tools, "zipalign"), "-c", "4", path], check=True)
     with zipfile.ZipFile(path) as archive:
-        files = archive.namelist()
-        require(len(files) == len(set(files)) and "classes.dex" in files, "Invalid APK contents")
-        require(not any(f.lower().endswith((".wav", ".pcm", ".jks", ".keystore", ".p12", ".pem"))
-                        or "speaker-fixtures" in f or Path(f).name.startswith(".env") for f in files),
-                "Private files or test fixtures in APK")
+        inspect_filenames(archive.namelist())
+        for filename in archive.namelist():
+            if filename.endswith(".dex"):
+                inspect_dex(archive.read(filename))
         require(hashlib.sha256(archive.read(MODEL)).hexdigest() == MODEL_HASH, "Unexpected speaker model")
     return actual
 
@@ -171,26 +211,34 @@ def verify(path, tools, pin, expected, digest=None):
     verify_signature(path, tools, pin)
     actual = inspect_payload(path, tools, expected)
     require(sha256(path) == before, "APK changed during verification")
-    print(f"Verified signed Android {actual[0]} build {actual[1]}, SHA-256 {before}")
+    print(f"Verified signed Android {actual[0]} build {actual[1]}, {path.stat().st_size} bytes, SHA-256 {before}")
     return actual, before
 
 
-def live(directory, tools, pin, digest):
-    digest = fingerprint(digest)
-    # Only the fixed production origin. Do not follow a redirect to another channel.
-    def fetch(relative, output):
-        subprocess.run(["curl", "--disable", "--fail", "--silent", "--show-error",
-                        "--max-time", "120", "--max-filesize", "120000000", "--output", output,
-                        f"{SITE}/{relative}"], check=True)
-        return output
+def fetch(relative, output, mime=None, expected_size=None):
+    # Fixed production origin only. Refuse redirects, error pages and truncated downloads.
+    result = subprocess.run(["curl", "--disable", "--fail", "--silent", "--show-error",
+                             "--max-time", "120", "--max-filesize", "120000000", "--output", output,
+                             "--write-out", "%{http_code}\\n%{content_type}\\n%{size_download}",
+                             f"{SITE}/{relative}"], check=True, stdout=subprocess.PIPE, text=True)
+    status, content_type, downloaded = result.stdout.splitlines()
+    require(status == "200", f"Unexpected HTTP status for {relative}")
+    require(mime is None or content_type.split(";")[0].strip().lower() == mime, f"Wrong MIME type for {relative}")
+    size = output.stat().st_size
+    require(size > 0 and int(downloaded) == size and (expected_size is None or expected_size == size),
+            f"Unexpected download size for {relative}")
+    return output
 
-    name = installer_version(fetch("", directory / "index.html").read_text(encoding="utf-8"))
-    require(app_links_pin(fetch(".well-known/assetlinks.json", directory / "assetlinks.json")) == pin,
+
+def live(directory, tools, pin, digest, expected_size=None):
+    digest = fingerprint(digest)
+    name = installer_version(fetch("", directory / "index.html", "text/html").read_text(encoding="utf-8"))
+    require(app_links_pin(fetch(".well-known/assetlinks.json", directory / "assetlinks.json", "application/json")) == pin,
             "Live App Links differ from the trusted pin")
     filename = f"goldy-{name}.apk"
-    record = fetch(f"downloads/goldy-{name}.sha256", directory / "checksum").read_text().split()
+    record = fetch(f"downloads/goldy-{name}.sha256", directory / "checksum", "text/plain").read_text().split()
     require(record == [digest, filename], "Published checksum differs from the approved digest")
-    apk = fetch("downloads/" + filename, directory / filename)
+    apk = fetch("downloads/" + filename, directory / filename, APK_MIME, expected_size)
     actual, _ = verify(apk, tools, pin, None, digest)
     require(actual[0] == name, "Live installer and APK disagree")
     return apk, actual
@@ -204,9 +252,12 @@ def require_upgrade(previous, candidate):
             "Refusing to reuse or roll back an Android build or installer URL")
 
 
-def history(directory, tools, pin, exclude=()):
+def history(directory, tools, pin, exclude=(), candidate=None, check_mime=False, cache=None):
     """Restore only published, pinned historical APKs. Early releases predate the speaker model."""
     source = PUBLIC / "downloads"
+    if candidate is not None:
+        # A temporary channel rollback cannot release an already used URL or build number.
+        require(not (source / f"goldy-{candidate[0]}.sha256").exists(), "Installer URL already published")
     restored = []
     for record in sorted(source.glob("goldy-*.sha256")):
         name = record.with_suffix(".apk").name
@@ -216,20 +267,26 @@ def history(directory, tools, pin, exclude=()):
             continue
         digest, apk = record.read_text(encoding="ascii").split()
         require(name == apk, "Checksum filename mismatch")
+        if check_mime:
+            published = fetch(f"downloads/{record.name}", directory / record.name, "text/plain")
+            require(published.read_text(encoding="ascii").split() == [digest, name], "Historical digest drift")
         target = directory / name
-        subprocess.run(["curl", "--disable", "--fail", "--silent", "--show-error",
-                        "--max-time", "120", "--max-filesize", "120000000",
-                        "--output", target, f"{SITE}/downloads/{name}"], check=True)
+        if cache is not None and (cache / name).is_file():
+            shutil.copyfile(cache / name, target)
+        else:
+            fetch(f"downloads/{name}", target, APK_MIME if check_mime else None)
         require(sha256(target) == fingerprint(digest), "Historical APK checksum mismatch")
         verify_signature(target, tools, pin)
         actual = inspect_manifest(target, tools, None)
         require(actual[0] == match[1], "Historical APK filename and version disagree")
+        if candidate is not None:
+            require_upgrade(actual, candidate)
         restored.append(target)
         print(f"Verified {name} build {actual[1]}")
     return restored
 
 
-def stage(path, tools, pin, html, digest):
+def stage(path, tools, pin, html, digest, cache=None):
     candidate = version()
     name, _ = candidate
     updated = render(html, name)
@@ -244,7 +301,7 @@ def stage(path, tools, pin, html, digest):
         target.with_suffix(".sha256").write_text(f"{signed}  {target.name}\n", encoding="ascii")
         (directory / "checksum").replace(previous.with_suffix(".sha256"))
         (directory / "index.html").write_text(updated, encoding="utf-8")
-        archives = history(directory, tools, pin, exclude=(previous.name, target.name))
+        archives = history(directory, tools, pin, exclude=(previous.name,), candidate=candidate, cache=cache)
         published = {apk.name for apk in archives} | {previous.name, target.name}
         require(all(apk.name in published for apk in (PUBLIC / "downloads").glob("*.apk")),
                 "Unknown APK in installer staging directory")
@@ -259,16 +316,36 @@ def stage(path, tools, pin, html, digest):
     print("Installer staged in vercel-portal. No deployment performed.")
 
 
+def record_release(path, manifest, commit, digest, pin):
+    require(re.fullmatch("[0-9a-f]{40}", commit or ""), "Full approved commit required")
+    name, code = version()
+    apk = PUBLIC / f"downloads/goldy-{name}.apk"
+    require(sha256(apk) == sha256(path) == fingerprint(digest), "Staged APK changed")
+    record = dict(commit=commit, package=PACKAGE, version=name, code=code, apk=apk.name,
+                  size=apk.stat().st_size, sha256=digest, certificate_sha256=pin)
+    with manifest.open("x", encoding="utf-8") as stream:
+        json.dump(record, stream, indent=2)
+        stream.write("\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["check", "preview", "verify", "previous", "stage", "verify-live", "history"])
+    parser.add_argument("command", choices=["check", "preview", "verify", "previous", "stage", "verify-live", "history", "verify-ios"])
     parser.add_argument("apk", nargs="?", type=Path)
     parser.add_argument("--build-tools", type=Path, default=TOOLS)
     parser.add_argument("--sha256")
+    parser.add_argument("--size", type=int)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--commit")
+    parser.add_argument("--archive-dir", type=Path)
     args = parser.parse_args()
     tools, path = args.build_tools, args.apk
     html = check()
     if args.command == "check":
+        return
+    if args.command == "verify-ios":
+        require(path and path.is_dir(), "Specify a built iOS application")
+        verify_ios(path)
         return
     if args.command == "history":
         with tempfile.TemporaryDirectory() as temp:
@@ -279,11 +356,19 @@ def main():
             previous = args.command == "previous"
             digest = os.environ.get("GOLDY_LIVE_APK_SHA256") if previous else args.sha256
             require(digest, "Approved APK digest required")
-            _, actual = live(Path(temp), tools, production_pin(), digest)
+            require(previous or (args.size and args.size > 0), "Approved APK byte size required")
+            pin = production_pin()
+            apk, actual = live(Path(temp), tools, pin, digest, args.size)
             if previous:
                 require_upgrade(actual, version())
             else:
                 require(actual == version(), "Unexpected live APK")
+            directory = Path(temp)
+            if previous and args.archive_dir:
+                directory = args.archive_dir
+                directory.mkdir()
+            history(directory, tools, pin, exclude=(apk.name,), candidate=version() if previous else None,
+                    check_mime=not previous)
         return
     require(path and path.is_file(), "Specify an APK")
     if args.command == "preview":
@@ -293,7 +378,12 @@ def main():
     elif args.command == "verify":
         verify(path, tools, production_pin(), version(), args.sha256)
     else:
-        stage(path, tools, production_pin(), html, args.sha256)
+        pin = production_pin()
+        if args.manifest:
+            require(args.sha256 and args.commit, "Source commit and digest required for release record")
+        stage(path, tools, pin, html, args.sha256, args.archive_dir)
+        if args.manifest:
+            record_release(path, args.manifest, args.commit, args.sha256, pin)
 
 
 if __name__ == "__main__":

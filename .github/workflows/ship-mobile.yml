@@ -131,7 +131,8 @@ jobs:
           [[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
           echo "$DIGEST  input/androidApp-preview-unsigned.apk" | sha256sum -c -
           python3 -B tools/goldy_release.py preview input/androidApp-preview-unsigned.apk
-          python3 -B tools/goldy_release.py previous
+          python3 -B tools/goldy_release.py previous --archive-dir "$RUNNER_TEMP/approved-history"
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           head=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
           [[ "$head" == "$GITHUB_SHA" ]]
       - name: Sign only the approved input using the existing Android identity
@@ -156,14 +157,16 @@ jobs:
         run: |
           set -euo pipefail
           digest=$(sha256sum signed.apk | cut -d ' ' -f 1)
-          python3 -B tools/goldy_release.py stage signed.apk --sha256 "$digest"
+          python3 -B tools/goldy_release.py stage signed.apk --sha256 "$digest" \
+            --archive-dir "$RUNNER_TEMP/approved-history" --commit "$GITHUB_SHA" --manifest goldy-release.json
           (
             cd vercel-portal
             tar -czf ../goldy-portal.tar.gz vercel.json api/og.js public/.well-known/{assetlinks.json,apple-app-site-association} \
               public/assets/{font-license.txt,g.svg,grotesk.woff2,reach.webp} public/{auth/callback/,get/,}index.html \
               public/goldy.{css,js} public/downloads/goldy-*.{apk,sha256}
           )
-          sha256sum goldy-portal.tar.gz | tee goldy-portal.sha256 >> "$GITHUB_STEP_SUMMARY"
+          sha256sum goldy-portal.tar.gz goldy-release.json | tee goldy-portal.sha256 >> "$GITHUB_STEP_SUMMARY"
+          echo "Signed APK size $(stat -c '%s' signed.apk) bytes" >> "$GITHUB_STEP_SUMMARY"
           echo "Signed APK SHA-256 $digest" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -171,6 +174,8 @@ jobs:
           path: |
             goldy-portal.tar.gz
             goldy-portal.sha256
+            goldy-release.json
           if-no-files-found: error
           compression-level: 0
-          retention-days: 3
+          # Use repository retention for the immutable release bundle.
+          retention-days: 0
