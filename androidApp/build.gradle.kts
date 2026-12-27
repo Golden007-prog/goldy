@@ -10,10 +10,14 @@ plugins {
 
 // Public OAuth audience only. The client secret belongs in Supabase Auth.
 val googleWebClientId = providers.environmentVariable("GCP_WEB_CLIENT_ID")
-    .orElse("364332895487-c49hj2i7mmfitkdm4at3tgcpd4jv2kia.apps.googleusercontent.com")
-    .get().trim()
-require(googleWebClientId.isEmpty() || googleWebClientId.matches(Regex("""[0-9]+-[a-zA-Z0-9_-]+[.]apps[.]googleusercontent[.]com"""))) {
+    .map { it.trim() }.orNull?.takeIf { it.isNotEmpty() }
+    ?: "364332895487-c49hj2i7mmfitkdm4at3tgcpd4jv2kia.apps.googleusercontent.com"
+require(googleWebClientId.matches(Regex("""[0-9]+-[a-zA-Z0-9_-]+[.]apps[.]googleusercontent[.]com"""))) {
     "GCP_WEB_CLIENT_ID must be a public Google web application ID."
+}
+
+val releaseVersion = Properties().apply {
+    rootProject.file("release.xcconfig").inputStream().use { load(it) }
 }
 
 val keystorePropsFile = rootProject.file("keystore.properties")
@@ -35,8 +39,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "in.goldenskaraoke.sankalp.SpeakerCheck"
         targetSdk = 35
-        versionCode = 16
-        versionName = "5.4.1"
+        versionCode = releaseVersion.getProperty("CURRENT_PROJECT_VERSION").toInt()
+        versionName = releaseVersion.getProperty("MARKETING_VERSION")
 
         buildConfigField(
             "String",
@@ -63,11 +67,14 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = if (signingConfigs.getByName("release").storeFile != null) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // AGP rejects incomplete signing configurations. Never substitute a debug key.
+            signingConfig = signingConfigs.getByName("release")
+        }
+        create("preview") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            // Only the protected job may sign this reviewed, unsigned input.
+            signingConfig = null
         }
     }
 
@@ -92,6 +99,19 @@ android {
         }
     }
 }
+
+val requireReleaseSigning = tasks.register("requireReleaseSigning") {
+    doLast {
+        val path = keystoreProps.getProperty("storeFile")
+        check(!path.isNullOrBlank() && rootProject.file(path).isFile &&
+                listOf("storePassword", "keyAlias", "keyPassword").all { !keystoreProps.getProperty(it).isNullOrBlank() }) {
+            "Production signing is unavailable. Use :androidApp:assemblePreview for unsigned validation."
+        }
+    }
+}
+
+tasks.matching { it.name in setOf("assembleRelease", "packageRelease", "bundleRelease", "signReleaseBundle") }
+    .configureEach { dependsOn(requireReleaseSigning) }
 
 dependencies {
     implementation(project(":shared"))
