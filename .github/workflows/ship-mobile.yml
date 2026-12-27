@@ -17,7 +17,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 85
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       digest: ${{ steps.review.outputs.digest }}
@@ -53,7 +53,9 @@ jobs:
           path: |
             ~/.gradle/caches/modules-2
             ~/.cache/goldy
-          key: ubuntu24-jdk17-node24-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'deno.json', 'deno.lock', 'tools/cloud-setup.sh') }}
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: ubuntu24-jdk17-node24-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'deno.json', 'deno.lock', 'tools/cloud-setup.sh', 'tools/rust-setup.sh', 'Cargo.lock', 'rust-toolchain.toml') }}
       - run: bash tools/cloud-setup.sh
       - run: bash tools/cloud-verify.sh
       - name: Require release signing to fail closed without credentials

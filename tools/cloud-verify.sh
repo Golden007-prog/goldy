@@ -13,6 +13,7 @@ run_check() {
     printf '%s %s\n' "$name" "$code" | tee -a "$out/exits"
     if (( code )); then result=1; fi
 }
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 run_check status git status --short
 run_check head git rev-parse HEAD
 run_check java java -version
@@ -37,6 +38,7 @@ run_check portal node --input-type=module --check < vercel-portal/api/og.js
 run_check config python3 -B tools/goldy_release.py check
 run_check negative python3 -B tools/test_goldy_release.py
 run_check preview python3 -B tools/goldy_release.py preview androidApp/build/outputs/apk/preview/androidApp-preview-unsigned.apk
+run_check rust bash tools/rust-verify.sh
 run_check diff git diff --check
 cat "$out/exits"
 exit "$result"
