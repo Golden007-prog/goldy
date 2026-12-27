@@ -133,6 +133,12 @@ object CursorControls {
 
     fun recognizes(text: String) = parse(text) != null
 
+    /** Only the entire visual instruction can have this meaning. A code,
+     * quoted phrase, second step or inactive session never qualifies. */
+    fun exactPinHint(text: String, active: Boolean) = active && text.length <= 2048 &&
+        WakeWordMatcher.commandPayload(text).equals("pin this hint", ignoreCase = true) &&
+        parse(text, true) == CursorCommand.Annotate(CursorMark.Note)
+
     fun parse(text: String, inSession: Boolean = false): CursorCommand? {
         if (text.length > 2048) return null
         val raw = WakeWordMatcher.commandPayload(text)

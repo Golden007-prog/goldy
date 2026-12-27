@@ -122,6 +122,7 @@ impl Adapter for Lab {
         Some(Frame {
             screen: self.screen(),
             scroll_id: (self.scene == Scene::Results).then_some(LIST),
+            covered: Vec::new(),
         })
     }
     fn draw(&mut self, selection: &Selection, _prefs: Appearance, _message: &str) -> bool {

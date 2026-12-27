@@ -1,5 +1,6 @@
 package `in`.goldenskaraoke.sankalp
 
+import java.text.Normalizer
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.text.InputType
@@ -22,6 +23,37 @@ internal object CursorNodePolicy {
     fun fullRow(listTop: Int, listBottom: Int, top: Int, bottom: Int) =
         top >= listTop && bottom <= listBottom && top < bottom
 
+    // A supported navigation label cannot override a conflicting hint, a
+    // related label, an irreversible action, or a private field.
+    private val wordBoundary = Regex("""([a-z])([A-Z])""")
+    private val separators = Regex("""[^\p{L}\p{M}]+""")
+    private val invisible = Regex("""\p{Cf}""")
+    private val finalStep = Regex(
+        """ (?:send|submit|post|publish|share|delete|remove|erase|approve|allow|authorize|confirm|""" +
+            """buy|purchase|order|booking|shutter|capture|record|go live|save|grant|unlock|""" +
+            """भेजो|भेजें|मिटाएं|শেয়ার|পাঠান|அனுப்பு|పంపండి|അയയ്ക്കുക|ਭੇਜੋ|મોકલો|ಕಳುಹಿಸಿ|ପଠାନ୍ତୁ|بھیجیں) """
+    )
+
+    fun finalAction(value: String): Boolean {
+        if (value.length > 2048) return true
+        val normal = Normalizer.normalize(value, Normalizer.Form.NFKC).replace(invisible, "")
+        val separated = wordBoundary.replace(normal, "$1 $2").lowercase().replace(separators, " ")
+        return finalStep.containsMatchIn(" $separated ")
+    }
+
+    // Never turn two equal names into a unique direct action by hiding one.
+    // Explicit result ordinals count fully visible rows, with the row identity
+    // checked again immediately before the single action.
+    class Visibility {
+        private val covered = mutableSetOf<CursorLabel>()
+        fun include(label: CursorLabel, obscured: Boolean): Boolean {
+            if (obscured) covered += label
+            return !obscured
+        }
+        fun permits(label: CursorLabel, explicitResult: Boolean) =
+            label !in covered || (label == CursorLabel.Result && explicitResult)
+    }
+
     private val result = Regex("""Result (?:[1-9]|[1-3][0-9]|40)""")
     private val youtube = mapOf(
         "menu_item_1" to CursorLabel.Search,
@@ -41,7 +73,20 @@ internal object CursorNodePolicy {
         "saved_tab" to CursorLabel.Saved
     )
 
-    fun label(app: CursorApp, id: String?, type: String?, description: String?, text: String?): CursorLabel? {
+    fun label(
+        app: CursorApp, id: String?, type: String?, description: String?, text: String?,
+        hint: String? = null, related: List<String> = emptyList()
+    ): CursorLabel? {
+        val primary = primaryLabel(app, id, type, description, text) ?: return null
+        val extras = (related + listOfNotNull(hint)).filter { it.isNotBlank() }
+        return primary.takeIf { extras.all { name ->
+            !finalAction(name) && (CursorLabel.named(name) == primary ||
+                (app == CursorApp.Maps && primary == CursorLabel.Search && name.trim().equals("Search here", true)) ||
+                (primary == CursorLabel.Result && name == text))
+        } }
+    }
+
+    private fun primaryLabel(app: CursorApp, id: String?, type: String?, description: String?, text: String?): CursorLabel? {
         if (id == null || !id.startsWith("${app.packageId}:id/") ||
             type !in setOf("android.widget.Button", "android.widget.ImageButton", "android.widget.ImageView",
                 "android.widget.TextView", "android.view.View")) return null
@@ -74,18 +119,38 @@ internal object CursorNodePolicy {
 internal class CursorNodes private constructor(
     val screen: CursorScreen,
     private val nodes: Map<String, AccessibilityNodeInfo>,
+    private val visibility: CursorNodePolicy.Visibility,
     val list: AccessibilityNodeInfo?
 ) {
     fun node(target: CursorTarget) = nodes[target.identity]
+    fun permits(label: CursorLabel, explicitResult: Boolean = false) = visibility.permits(label, explicitResult)
 
     companion object {
+        private fun related(node: AccessibilityNodeInfo) = node.labeledBy?.let {
+            listOfNotNull(it.text?.toString(), it.contentDescription?.toString(), it.hintText?.toString())
+        }.orEmpty()
+
+        fun actionLabel(app: CursorApp, node: AccessibilityNodeInfo) = CursorNodePolicy.label(
+            app, node.viewIdResourceName, node.className?.toString(), node.contentDescription?.toString(),
+            node.text?.toString(), node.hintText?.toString(), related(node)
+        )
+
+        private fun finalAction(node: AccessibilityNodeInfo): Boolean {
+            // Draft contents are data. Descriptions, hints and related labels still veto.
+            val labels = listOfNotNull(node.viewIdResourceName?.substringAfterLast('/'),
+                node.hintText, node.contentDescription, node.text.takeUnless { node.isEditable })
+            val surface = (labels + related(node)).joinToString(" ")
+            return NativeActionPolicy.restrictedSurface(surface) || CursorNodePolicy.finalAction(surface)
+        }
+
         fun ordinaryEditor(node: AccessibilityNodeInfo): Boolean =
             node.viewIdResourceName == "${CursorApp.Fixture.packageId}:id/query" &&
                 node.className == "android.widget.EditText" && node.hintText?.toString() == "Topic" &&
                 node.isVisibleToUser && node.isFocused && node.isEnabled && node.isEditable && !node.isPassword &&
                 node.childCount == 0 && node.inputType == (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) &&
                 node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT } &&
-                !SankalpAccessibilityService.privateForCursor(node)
+                !SankalpAccessibilityService.privateForCursor(node) && !finalAction(node) &&
+                related(node).all { it.isBlank() || it == "Topic" }
 
         fun read(service: SankalpAccessibilityService, owner: String, options: CursorOptions, pointerWindow: Int?): CursorNodes? {
             if (service !== SankalpAccessibilityService.instance) return null
@@ -129,18 +194,23 @@ internal class CursorNodes private constructor(
             val viewport = CursorBox(appBounds.left, appBounds.top, appBounds.right, appBounds.bottom)
             var list: AccessibilityNodeInfo? = null
             var resultNumber: Int? = null
+            val visibility = CursorNodePolicy.Visibility()
             val targets = mutableListOf<CursorTarget>()
             val nodes = mutableMapOf<String, AccessibilityNodeInfo>()
             var remaining = 384
-            fun visit(node: AccessibilityNodeInfo, depth: Int): Boolean {
+            fun visit(node: AccessibilityNodeInfo, depth: Int, eligible: Boolean = true): Boolean {
                 if (--remaining < 0 || depth > 20 || node.windowId != window.id || node.packageName?.toString() != app.packageId) return false
                 val resource = node.viewIdResourceName
                 // Reject private metadata even on invisible children or siblings before selecting anything.
-                if (!node.isVisibleToUser) return !SankalpAccessibilityService.privateForCursor(node)
+                if (SankalpAccessibilityService.privateForCursor(node) || finalAction(node) ||
+                    (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)) return false
+                if (!eligible || !node.isVisibleToUser) {
+                    for (i in 0 until node.childCount)
+                        if (!visit(node.getChild(i) ?: return false, depth + 1, false)) return false
+                    return true
+                }
                 val editor = app == CursorApp.Fixture && ordinaryEditor(node)
-                if (node.isPassword || (node.isEditable && !editor) || node.className == "android.webkit.WebView" ||
-                    (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive) ||
-                    SankalpAccessibilityService.privateForCursor(node)) return false
+                if (node.isPassword || (node.isEditable && !editor) || node.className == "android.webkit.WebView") return false
                 if (app == CursorApp.Fixture) {
                     if (resource == "${app.packageId}:id/results" && node.className == "android.widget.ListView") {
                         if (list != null || !node.isEnabled) return false
@@ -154,8 +224,7 @@ internal class CursorNodes private constructor(
                 }
                 if (editor || (node.isClickable && node.isEnabled && !node.isCheckable && node.childCount == 0 &&
                     node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK && it.label.isNullOrBlank() })) {
-                    val label = if (editor) CursorLabel.Query else CursorNodePolicy.label(app, node.viewIdResourceName, node.className?.toString(),
-                        node.contentDescription?.toString(), node.text?.toString())
+                    val label = if (editor) CursorLabel.Query else actionLabel(app, node)
                     if (label != null) {
                         val rect = Rect().also(node::getBoundsInScreen)
                         if (label == CursorLabel.Result) {
@@ -167,12 +236,15 @@ internal class CursorNodes private constructor(
                         }
                         val row = if (label == CursorLabel.Result) node.text.toString().substringAfter("Result ") else ""
                         val id = "${node.viewIdResourceName}:${node.hashCode()}:$row"
-                        if (rect.isEmpty || !appBounds.contains(rect) || occlusions.any { Rect.intersects(it, rect) } ||
-                            nodes.put(id, node) != null || targets.size >= 32) return false
+                        if (rect.isEmpty) return false
+                        val obscured = !appBounds.contains(rect) || occlusions.any { Rect.intersects(it, rect) }
+                        if (!visibility.include(label, obscured)) return true
+                        if (nodes.put(id, node) != null || targets.size >= 32) return false
                         targets += CursorTarget(label, id, rect.left, rect.top, rect.right, rect.bottom)
                     }
                 }
-                for (i in 0 until node.childCount) if (!visit(node.getChild(i) ?: return false, depth + 1)) return false
+                for (i in 0 until node.childCount)
+                    if (!visit(node.getChild(i) ?: return false, depth + 1, node.isEnabled && (!node.isClickable || node === list))) return false
                 return true
             }
             if (!visit(root, 0)) {
@@ -181,7 +253,7 @@ internal class CursorNodes private constructor(
             return CursorNodes(CursorScreen(owner, app, options.mode(app), window.id, targets,
                 viewport, service.resources.displayMetrics.density, display.rotation, display.displayId,
                 service.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL,
-                resultNumber = resultNumber), nodes, list)
+                resultNumber = resultNumber), nodes, visibility, list)
         }
     }
 }

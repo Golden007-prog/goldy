@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
 import `in`.goldenskaraoke.sankalp.brain.CursorControls
+import `in`.goldenskaraoke.sankalp.brain.CursorAppearance
 import `in`.goldenskaraoke.sankalp.brain.GoalStarter
 import `in`.goldenskaraoke.sankalp.brain.ActivityWeek
 import `in`.goldenskaraoke.sankalp.platform.AuthSessions
@@ -353,7 +354,10 @@ private fun GoldySession(
             val feedback = local.removePrefix(CursorControls.FEEDBACK)
             Conversation.clear()
             if (!spoken || activeTab == "goldy") statusNote = feedback
-            if (spoken && feedback.isNotBlank()) bridge.speakLocalAnswer(feedback)
+            if (spoken && feedback.isNotBlank() &&
+                CursorAppearance.allowSpeech(bridge.getLocalPref("auth_user_id")) { bridge.getLocalPref(it) }) {
+                bridge.speakLocalAnswer(feedback)
+            }
             return
         }
         if (local != null && local != "__KINDLE__") {

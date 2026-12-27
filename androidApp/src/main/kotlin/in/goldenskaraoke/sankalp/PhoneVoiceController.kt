@@ -1,6 +1,7 @@
 package `in`.goldenskaraoke.sankalp
 
 import `in`.goldenskaraoke.sankalp.brain.CommandSafety
+import `in`.goldenskaraoke.sankalp.brain.CursorControls
 import `in`.goldenskaraoke.sankalp.brain.DialTargets
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands.Step
@@ -72,7 +73,11 @@ object PhoneVoiceController {
             GoldyCursor.clear()
             return if (reason == "__STOP__") CommandOutcome.EmergencyStop else CommandOutcome.HandledLocally(reason)
         }
-        when (GoldyRust.preflight(rawTranscript)) {
+        // Resolve this one exact visual idiom before the general PIN filter.
+        // Preflight a fixed synonym, never a substring replacement. Both cursor
+        // parsers and the native action guard still inspect the full original.
+        val pinHint = CursorControls.exactPinHint(rawTranscript, GoldyCursor.active)
+        when (GoldyRust.preflight(if (pinHint) "keep this hint" else rawTranscript)) {
             "stop" -> return CommandOutcome.EmergencyStop
             "allow" -> Unit
             else -> {
@@ -81,7 +86,8 @@ object PhoneVoiceController {
                 return CommandOutcome.HandledLocally(LocalCommands.BLOCKED)
             }
         }
-        if (GoldyCursor.recognizes(rawTranscript)) {
+        if (pinHint || GoldyCursor.recognizes(rawTranscript)) {
+            if (pinHint && !GoldyCursor.active) return CommandOutcome.CursorFeedback("Point again first.")
             SnapchatSupport.clearPreview()
             val result = LocalCommands.handleChecked(rawTranscript, cursorActive = GoldyCursor.active) { Step.Halt(LocalCommands.UNSUPPORTED) }
             if (result == "__STOP__") {

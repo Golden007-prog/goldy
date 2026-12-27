@@ -428,6 +428,11 @@ impl CursorSession {
             return self.refuse(policy::STALE, host);
         }
         let target = &selection.target;
+        if (!matches!(cmd, Scroll { .. } | OpenResult) && frame.covered.contains(&target.label))
+            || (matches!(cmd, SearchNow) && frame.covered.contains(&Label::Find))
+        {
+            return self.refuse(policy::MANUAL, host);
+        }
         let expected = self.fixture_draft.as_deref();
         let mut draft = None;
         let action = match cmd {

@@ -541,3 +541,50 @@ fn capsule_and_account_consent_cannot_escalate_to_a_direct_click() {
         assert_eq!(host.clicks, 0);
     }
 }
+
+#[test]
+fn the_capsule_may_hide_an_unrelated_button_but_not_resolve_a_duplicate() {
+    let cover = Rect::new(120, 1900, 980, 2150);
+    for is_duplicate in [false, true] {
+        let lower = Element {
+            resource: if is_duplicate {
+                "com.google.android.youtube:id/action_search"
+            } else {
+                "com.google.android.youtube:id/home"
+            },
+            description: if is_duplicate { "Search" } else { "Home" },
+            stable_id: 18,
+            bounds: Rect::new(400, 1920, 620, 2100),
+            ..search()
+        };
+        let frame =
+            Frame::android(header(App::YouTube), access(), &[search(), lower], &[cover]).unwrap();
+        assert_eq!(frame.screen().targets.len(), 1);
+        assert_eq!(frame.screen().targets[0].label, Label::Search);
+        let mut host = ChangingWindow {
+            reads: VecDeque::from([Some(frame.clone()), Some(frame.clone()), Some(frame)]),
+            drawn: None,
+            clicks: 0,
+        };
+        let mut session = CursorSession::new("reader");
+        let prefs = Options::default()
+            .with(App::Goldy, Mode::Guide)
+            .with(App::YouTube, Mode::Direct);
+        session.configure("reader", prefs, Appearance::default(), &mut host);
+        for (i, text) in ["point to search", "tap it"].iter().enumerate() {
+            let req = Request {
+                owner: "reader",
+                id: i as u64 + 1,
+                text,
+                captured_ms: 1000,
+                revision: session.revision(),
+                source: Source::Voice(&|_, _| true),
+            };
+            let outcome = session.execute(req, &mut host);
+            if i == 0 {
+                assert_eq!(outcome.status, Status::Highlight);
+            }
+        }
+        assert_eq!(host.clicks, usize::from(!is_duplicate));
+    }
+}

@@ -31,6 +31,7 @@ import `in`.goldenskaraoke.sankalp.brain.CursorApp
 import `in`.goldenskaraoke.sankalp.brain.CursorCommand
 import `in`.goldenskaraoke.sankalp.brain.CursorControls
 import `in`.goldenskaraoke.sankalp.brain.CursorMode
+import `in`.goldenskaraoke.sankalp.brain.CursorMark
 import `in`.goldenskaraoke.sankalp.brain.CursorOptions
 import `in`.goldenskaraoke.sankalp.brain.CursorPolicy
 import `in`.goldenskaraoke.sankalp.brain.CursorScreen
@@ -43,7 +44,10 @@ import `in`.goldenskaraoke.sankalp.ui.CursorAnchors
 
 /** One short-lived selection. All UI changes and clicks are serialized on the main thread. */
 internal object GoldyCursor {
-    private data class Session(val selection: CursorSelection, val revision: Long, val pointer: CursorPointer, val draft: String?)
+    private data class Session(
+        val selection: CursorSelection, val revision: Long, val pointer: CursorPointer,
+        val draft: String?, val hint: String
+    )
     private data class Pending(val evidence: CursorEvidence, val screen: CursorScreen, val draft: String?, var expected: CursorScreen? = null)
     @Volatile private var pending: Pending? = null
     private val dispatch = CursorDispatch()
@@ -71,7 +75,9 @@ internal object GoldyCursor {
         context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
             .getString(CursorAppearance.key(ReminderReceiver.currentOwner(context).orEmpty()), null).orEmpty()
     )
-    fun speak(context: Context) = appearance(context).feedback != CursorFeedbackMode.Text
+    fun speak(context: Context) = CursorAppearance.allowSpeech(ReminderReceiver.currentOwner(context).orEmpty()) { key ->
+        context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE).getString(key, null).orEmpty()
+    }
     fun caption(context: Context) = appearance(context).feedback != CursorFeedbackMode.Spoken
 
     fun enabled(context: Context) = ReminderReceiver.currentOwner(context)?.let { options(context, it).enabled } == true
@@ -233,7 +239,7 @@ internal object GoldyCursor {
                 is CursorStep.Highlight -> highlight(step.selection, step.message)
                 is CursorStep.Activate -> {
                     val selected = step.selection
-                    val ok = activate(context, selected, first, stamp)
+                    val ok = activate(context, selected, first, stamp, command == CursorCommand.OpenResult)
                     if (ok && selected.screen.app == CursorApp.Goldy && selected.target.label == CursorLabel.Search) {
                         clear()
                         // Only the Home search field supplies a focused editor callback.
@@ -250,17 +256,21 @@ internal object GoldyCursor {
     }
 
     private fun highlight(selection: CursorSelection, message: String = "", draft: String? = session?.draft): String {
-        val start = session?.takeIf { it.selection.screen == selection.screen }?.pointer?.tip()
+        val previous = session?.takeIf { it.revision == revision && it.selection.screen == selection.screen }
+        val start = previous?.pointer?.tip()
+        val pinned = previous?.takeIf {
+            selection.mark == CursorMark.Note && it.selection.target == selection.target
+        }?.hint
         clear()
         val inside = selection.screen.app == CursorApp.Goldy
         val context = if (inside) AndroidBridgeHolder.host as? MainActivity else SankalpAccessibilityService.instance
         if (context == null) return CursorPolicy.UNAVAILABLE
-        val hint = message.ifBlank {
+        val hint = pinned ?: message.ifBlank {
             if (selection.target.label == CursorLabel.Pointer) "Cursor ready."
             else "Pointing to ${selection.target.label.title}."
         }
         val pointer = CursorPointer(context, selection, appearance(context), hint, start)
-        session = Session(selection, revision, pointer, draft)
+        session = Session(selection, revision, pointer, draft, hint)
         ContextCompat.registerReceiver(context, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (inside) {
             val parent = (context as MainActivity).window.decorView as? ViewGroup ?: return finish(CursorPolicy.UNAVAILABLE)
@@ -274,21 +284,23 @@ internal object GoldyCursor {
         return hint
     }
 
-    private fun activate(context: Context, selected: CursorSelection, first: Frame, stamp: Long): Boolean {
+    private fun activate(context: Context, selected: CursorSelection, first: Frame, stamp: Long,
+                         explicitResult: Boolean = false): Boolean {
         val screen = selected.screen
         if (screen.mode != CursorMode.Direct || screen != first.screen) return false
         val target = selected.target
+        if (first.nodes?.permits(target.label, explicitResult) == false) return false
         val node = first.nodes?.node(target)
         if (screen.app != CursorApp.Goldy && (node == null || SankalpAccessibilityService.isUnsafeActionTarget(node))) return false
         val latest = frame(context, screen.owner) ?: return false
         if (!selected.current(SystemClock.elapsedRealtime(), latest.screen) || stamp != revision) return false
         if (screen.app == CursorApp.Goldy) return CursorAnchors.activate(screen.owner, target)
-        val fresh = latest.nodes?.node(target) ?: return false
+        if (latest.nodes?.permits(target.label, explicitResult) != true) return false
+        val fresh = latest.nodes.node(target) ?: return false
         if (fresh != node || SankalpAccessibilityService.isUnsafeActionTarget(fresh) || !fresh.refresh() || !fresh.isVisibleToUser || !fresh.isEnabled || !fresh.isClickable ||
             fresh.isPassword || fresh.isEditable || fresh.isCheckable || fresh.childCount != 0 ||
             fresh.windowId != screen.windowId || fresh.packageName?.toString() != screen.app.packageId ||
-            CursorNodePolicy.label(screen.app, fresh.viewIdResourceName, fresh.className?.toString(),
-                fresh.contentDescription?.toString(), fresh.text?.toString()) != target.label ||
+            CursorNodes.actionLabel(screen.app, fresh) != target.label ||
             (target.label == CursorLabel.Result && fresh.text?.toString() != "Result ${target.identity.substringAfterLast(':')}") ||
             (android.os.Build.VERSION.SDK_INT >= 34 && fresh.isAccessibilityDataSensitive) ||
             SankalpAccessibilityService.privateForCursor(fresh) ||
@@ -310,6 +322,8 @@ internal object GoldyCursor {
             options(context, screen.owner).mode(screen.app) == CursorMode.Direct &&
             step.selection.current(SystemClock.elapsedRealtime(), latest.screen)
         if (!current()) return finish(CursorPolicy.STALE)
+        if (step.command !is CursorCommand.Scroll &&
+            (!before.permits(CursorLabel.Query) || !latest.permits(CursorLabel.Query))) return finish(CursorPolicy.MANUAL)
         if (step.command == CursorCommand.SearchNow) {
             val find = screen.targets.singleOrNull { it.label == CursorLabel.Find } ?: return finish(CursorPolicy.STALE)
             if (draft.isNullOrBlank() || !CursorFixtureActions.matches(latest, draft) ||

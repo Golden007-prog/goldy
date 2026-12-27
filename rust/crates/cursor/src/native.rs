@@ -153,6 +153,7 @@ pub fn native_label(
 pub struct Frame {
     pub(crate) screen: Screen,
     pub(crate) scroll_id: Option<u64>,
+    pub(crate) covered: Vec<Label>,
 }
 impl Frame {
     pub fn screen(&self) -> &Screen {
@@ -166,6 +167,7 @@ impl Frame {
         Some(Self {
             screen,
             scroll_id: None,
+            covered: Vec::new(),
         })
     }
 
@@ -198,6 +200,7 @@ impl Frame {
             _ => return None,
         }
         let mut scroll_id = None;
+        let mut covered = Vec::new();
         let mut list_bounds = None;
         // Depth-first traversal of the roots supplied by Android. Incomplete
         // branches cannot be treated as safe just because a leaf was omitted.
@@ -340,7 +343,20 @@ impl Frame {
             } else {
                 format!("{}:{}", node.resource, node.stable_id)
             };
-            if screen.targets.len() >= 32 || occluded.iter().any(|r| r.intersects(node.bounds)) {
+            if !node.bounds.valid() {
+                return None;
+            }
+            if !screen.viewport.contains(node.bounds)
+                || occluded.iter().any(|r| r.intersects(node.bounds))
+            {
+                // Do not expose a covered target or mistake its visible duplicate
+                // for an unambiguous control. Keep resolving unrelated names.
+                if !covered.contains(&label) {
+                    covered.push(label);
+                }
+                continue;
+            }
+            if screen.targets.len() >= 32 {
                 return None;
             }
             screen
@@ -350,6 +366,10 @@ impl Frame {
         if branch.iter().any(|entry| entry.0 != 0) || !screen.valid() {
             return None;
         }
-        Some(Self { screen, scroll_id })
+        Some(Self {
+            screen,
+            scroll_id,
+            covered,
+        })
     }
 }
