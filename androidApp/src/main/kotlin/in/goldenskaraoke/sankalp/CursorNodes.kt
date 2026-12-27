@@ -19,6 +19,9 @@ import `in`.goldenskaraoke.sankalp.brain.CursorTarget
 
 /** Exact application resources plus matching accessible names. Unknown layouts fail closed. */
 internal object CursorNodePolicy {
+    fun fullRow(listTop: Int, listBottom: Int, top: Int, bottom: Int) =
+        top >= listTop && bottom <= listBottom && top < bottom
+
     private val result = Regex("""Result (?:[1-9]|[1-3][0-9]|40)""")
     private val youtube = mapOf(
         "menu_item_1" to CursorLabel.Search,
@@ -155,6 +158,13 @@ internal class CursorNodes private constructor(
                         node.contentDescription?.toString(), node.text?.toString())
                     if (label != null) {
                         val rect = Rect().also(node::getBoundsInScreen)
+                        if (label == CursorLabel.Result) {
+                            val parent = list ?: return false
+                            val bounds = Rect().also(parent::getBoundsInScreen)
+                            // A partly scrolled-off first child must not consume a spoken ordinal.
+                            if (!CursorNodePolicy.fullRow(bounds.top, bounds.bottom, rect.top, rect.bottom) ||
+                                rect.left < bounds.left || rect.right > bounds.right) return true
+                        }
                         val row = if (label == CursorLabel.Result) node.text.toString().substringAfter("Result ") else ""
                         val id = "${node.viewIdResourceName}:${node.hashCode()}:$row"
                         if (rect.isEmpty || !appBounds.contains(rect) || occlusions.any { Rect.intersects(it, rect) } ||

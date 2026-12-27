@@ -31,7 +31,10 @@ android {
     namespace = "in.goldenskaraoke.sankalp"
     compileSdk = 35
     // The optional hardware check uses synthetic fixtures supplied only to the instrumented test APK.
-    testBuildType = "release"
+    // Android instrumentation inherits the signing identity of its subject. Keep the
+    // workstation's release tests, but never ask an unprivileged runner for that identity.
+    testBuildType = if (keystorePropsFile.isFile && !providers.gradleProperty("goldyCloud").isPresent)
+        "release" else "debug"
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.layout.buildDirectory.dir("speaker-fixtures"))
 
     defaultConfig {

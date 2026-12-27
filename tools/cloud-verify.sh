@@ -19,7 +19,7 @@ run_check java java -version
 run_check version gradle --version
 run_check deno deno --version
 run_check audit python3 -B tools/verify_goldy_audits.py
-flags=(--offline --no-daemon --max-workers=2 --continue)
+flags=(-PgoldyCloud --offline --no-daemon --max-workers=2 --continue)
 # Never let reports from the setup build or an earlier test run count as current results.
 touch "$out/gradle.started"
 run_check gradle gradle :shared:testDebugUnitTest --rerun :androidApp:testDebugUnitTest --rerun \
@@ -31,7 +31,7 @@ run_check edge deno test --cached-only --frozen --node-modules-dir=none --junit-
 run_check report python3 -B tools/test_report.py "$out" --fixture
 run_check types deno check --cached-only --frozen --node-modules-dir=none supabase/functions/*/index.ts
 run_check android gradle :androidApp:lintDebug :shared:lintDebug :androidApp:assemblePreview \
-    :androidApp:assembleReleaseAndroidTest :cursorFixture:lintDebug :cursorFixture:assembleDebugAndroidTest "${flags[@]}"
+    :androidApp:assembleDebugAndroidTest :cursorFixture:lintDebug :cursorFixture:assembleDebugAndroidTest "${flags[@]}"
 run_check contracts python3 -B tools/check_offline_contracts.py --postgres
 run_check portal node --input-type=module --check < vercel-portal/api/og.js
 run_check config python3 -B tools/goldy_release.py check

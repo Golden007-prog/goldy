@@ -7,6 +7,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CursorNodePolicyTest {
+    @Test fun ordinalSkipsPartiallyVisibleListRows() {
+        val rows = listOf(10 to -165, 11 to 3, 12 to 171, 13 to 339)
+        val visible = rows.filter { CursorNodePolicy.fullRow(0, 400, it.second, it.second + 168) }
+        assertEquals(listOf(11, 12), visible.map { it.first })
+    }
+
     private val app = CursorApp.YouTube
     private val button = "android.widget.ImageButton"
     private val id = "${app.packageId}:id/menu_item_1"

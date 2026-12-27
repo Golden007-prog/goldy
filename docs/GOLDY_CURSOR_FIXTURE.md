@@ -46,3 +46,9 @@ adb -s "$JOB_EMULATOR_SERIAL" shell am instrument -w \
 ```
 
 No emulator, Android focus or gesture delivery, visual layout, or cross-app interaction was verified by the host tests. The next independent check is to repeat the corrected Search flow with the keyboard opening during the request and verify that no stale target activates after the window changes.
+
+## Native view replay without a device
+
+Run `bash tools/check-cursor-views.sh` after Cloud setup. This standalone project copies only the fixture's main source set into a fresh ignored build directory, checks a pinned API 35 runtime, runs Robolectric 4.14.1 and verifies the copy against the checkout. Pass `--offline` after dependencies are cached. Screens and the source hash inventory appear in the printed output path. These tests cover the Android fixture views, not delivery of Goldy accessibility commands to a second running app.
+
+Eight API 35 tests passed on the Cloud host. The first attempted scroll did not move because the host shadow intercepted scrolling. The rerun delegated to the framework implementation and asserted actual movement. It showed that after scrolling the first attached child could be clipped. In that synthetic layout the second attached item was result 11, but the second fully visible row was result 12. The cursor adapter excludes rows outside the list bounds before numbering them.

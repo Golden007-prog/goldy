@@ -54,7 +54,7 @@ deno test --no-run --frozen --node-modules-dir=none "${edge[@]}"
 deno check --frozen --node-modules-dir=none supabase/functions/*/index.ts
 python3 -B tools/check_offline_contracts.py --prepare-postgres
 # Resolve compiler, test, packaging and lint dependencies during authorized setup.
-gradle :shared:testDebugUnitTest :androidApp:testDebugUnitTest \
-    :androidApp:assembleDebug :androidApp:assemblePreview :androidApp:assembleReleaseAndroidTest \
+gradle -PgoldyCloud :shared:testDebugUnitTest :androidApp:testDebugUnitTest \
+    :androidApp:assembleDebug :androidApp:assemblePreview :androidApp:assembleDebugAndroidTest \
     :cursorFixture:assembleDebug :cursorFixture:assembleDebugAndroidTest :cursorFixture:testDebugUnitTest :cursorFixture:lintDebug \
     :androidApp:lintDebug :shared:lintDebug --continue --no-daemon --max-workers=2

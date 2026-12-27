@@ -34,3 +34,9 @@ At inspection, GitHub reported unprotected main and no environments. Signing req
 ## Next action
 
 Run the two Linux scripts and inspect the fresh reports from the exact review commit. Then use an approved isolated Android environment to exercise the two-Search fixture with an intervening keyboard or package change, an owner-checked follow-up and Stop. Verify zero late actions and capture evidence of target alignment. Keep external controls off by default. Protect main and configure required reviews and the signing environment before considering any release.
+
+## Candidate validation
+
+[Build 17 voice replay](GOLDY_5_5_VOICE.md) records the measured tradeoffs. On `e4c2ae4`, 941 shared and 79 Android JVM tests passed. A separate eight-test Robolectric run exercised the native fixture activity and revealed a clipped-row ordinal issue. The correction includes a regression test. See [the test guide](GOLDY_CURSOR_FIXTURE.md).
+
+[The first PR run](https://github.com/Golden007-prog/goldy/actions/runs/52102451607) failed while packaging the instrumentation APK because the selected release subject requires its original keystore. Cloud now explicitly selects the debug subject. The release task still refuses missing credentials. Check the latest PR status and per-run evidence before any promotion. No instrumentation tests were executed.
