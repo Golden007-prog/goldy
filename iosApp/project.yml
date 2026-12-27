@@ -22,8 +22,17 @@ targets:
     sources:
       - path: GoldenSankalp
         excludes: [Info.plist]
+    preBuildScripts:
+      - name: Build Goldy Rust
+        script: |
+          bash "$SRCROOT/../tools/build-rust-ios.sh"
+        basedOnDependencyAnalysis: false
     settings:
       base:
+        SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/../rust/goldy.h"
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(BUILT_PRODUCTS_DIR)/goldy-rust"
         INFOPLIST_FILE: GoldenSankalp/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: in.goldenskaraoke.sankalp.ios
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -36,6 +45,7 @@ targets:
           - "-framework"
           - "SankalpShared"
           - "-ObjC"
+          - "-lgoldy_ffi"
     dependencies:
       - framework: ../shared/build/bin/iosArm64/releaseFramework/SankalpShared.framework
         embed: false

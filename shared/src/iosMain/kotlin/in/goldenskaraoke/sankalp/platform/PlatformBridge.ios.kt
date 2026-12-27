@@ -374,7 +374,8 @@ actual class PlatformBridge actual constructor() {
 
     actual fun executeLocalVoiceCommand(transcript: String, locale: String): String? {
         `in`.goldenskaraoke.sankalp.brain.GoalStarter.route(transcript, getLocalPref("auth_user_id", ""))?.let { return it }
-        `in`.goldenskaraoke.sankalp.brain.ClockQuestions.answer(transcript)?.let { return it }
+        val rust = `in`.goldenskaraoke.sankalp.rustLocal ?: return "Restart Goldy to restore local controls."
+        rust(transcript, locale)?.let { return it }
         val spoken = `in`.goldenskaraoke.sankalp.brain.EverydaySpeech.canonical(transcript)
         val result = LocalCommands.handleChecked(spoken, unavailable = { intent ->
             manualControl(intent)?.let { "Nothing changed. $it" }
