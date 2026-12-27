@@ -10,9 +10,34 @@ class CommandCaptureTest {
                       call: Long? = null, wake: VoiceTurn? = turn, dictation: VoiceTurn? = null,
                       camera: VoiceTurn? = null, cursor: Boolean = false, revision: Long = 0L,
                       privateMode: Boolean = true, filter: Boolean = true, profile: String = "enrolled",
-                      phrase: String = "wake3", stop: String = "stop") =
+                      phrase: String = "wake3", stop: String = "stop", practice: Boolean = false) =
         CommandCapture(owner, generation, epoch, call, wake, dictation, camera, cursor, revision,
-            privateMode, filter, profile, phrase, stop)
+            privateMode, filter, profile, phrase, stop, practice)
+
+    @Test fun preRollIsBoundToTheOriginalAccountInterruptionAndTurn() {
+        val initial = state()
+        assertTrue(initial.sameAudioContext(state()))
+        for (other in listOf(
+            state(owner = "guest"), state(epoch = 2), state(generation = 8), state(call = 9),
+            state(wake = null), state(wake = VoiceTurn("owner", 10, 10010)), state(dictation = turn),
+            state(camera = turn), state(cursor = true), state(profile = "new"), state(filter = false),
+            state(phrase = "changed"), state(stop = "changed"), state(practice = true)
+        )) {
+            assertFalse(initial.sameAudioContext(other))
+            assertFalse(other.sameAudioContext(initial))
+        }
+        assertFalse(state(cursor = true).sameAudioContext(state(cursor = true, revision = 2)))
+    }
+
+    @Test fun aReplacementCandidateIsRestrictedToAnOrdinaryFollowUp() {
+        assertTrue(state().canReplaceWake(11))
+        assertFalse(state().canReplaceWake(9))
+        assertFalse(state().canReplaceWake(10010))
+        for (other in listOf(
+            state(wake = null), state(owner = "guest"), state(call = 9), state(dictation = turn),
+            state(camera = turn), state(cursor = true), state(practice = true)
+        )) assertFalse(other.canReplaceWake(11))
+    }
 
     private fun CommandCapture.permits(other: CommandCapture = this, start: Long = 30, end: Long = 500,
                 now: Long = 501, dispatch: Boolean = false, available: Boolean = true,

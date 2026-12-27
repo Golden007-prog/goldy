@@ -328,22 +328,33 @@ class GoldyTouchlessVoiceEngine(
                 val startedReading = SystemClock.elapsedRealtime()
                 val wallStart = System.currentTimeMillis()
                 val wasPlaying = AndroidAudioCoordinator.isPlayingAudio
-                val owner = activeOwner ?: break
-                val wake = prefs.getString("wake_template_v1_$owner", "").orEmpty()
-                val stop = prefs.getString("stop_template_v1_$owner", "").orEmpty()
+                val state = snapshot(startedReading)
+                if (state.owner.isBlank()) break
+                val wake = state.pattern.orEmpty()
+                val stop = state.stopPattern.orEmpty()
                 if (registeredWake != wake || registeredStop != stop) {
-                    check(GoldyRust.patterns(wake, stop))
+                    val pairedWake = wake.takeIf(WakeTemplate::isUsablePair).orEmpty()
+                    val pairedStop = stop.takeIf(WakeTemplate::isUsablePair).orEmpty()
+                    // Legacy wake1 stays on the complete-clip path. Damaged
+                    // optional pairs cannot prevent ordinary listening.
+                    if (state.privateMode && (pairedWake.isEmpty() || pairedStop.isEmpty())) break
+                    check(GoldyRust.patterns(pairedWake, pairedStop))
                     registeredWake = wake
                     registeredStop = stop
                     remaining = FRAME_SAMPLES
                     onsetState = null
                     lastOnset = -1L
                 }
-                if (remaining == FRAME_SAMPLES) frameState = snapshot(startedReading)
-                val state = frameState ?: break
+                val changed = frameState?.sameAudioContext(state) == false
+                if (changed) {
+                    remaining = FRAME_SAMPLES
+                    onsetState = null
+                    lastOnset = -1L
+                }
                 val read = runCatching { rec.read(block, 0, remaining) }.getOrDefault(-1)
                 if (read < 0 || !loopRunning || !desiredActive || pausedTemporarily) break
                 if (read == 0) continue
+                frameState = state
                 val manual = AndroidAudioCoordinator.isManualRecording
                 val muted = manual || wallStart < AndroidAudioCoordinator.muteVadUntilMs
                 val playing = wasPlaying || AndroidAudioCoordinator.isPlayingAudio
@@ -356,7 +367,12 @@ class GoldyTouchlessVoiceEngine(
                 if (state.wake != null || otherTurn) flags = flags or 16
                 if (state.privateMode && state.wake == null) flags = flags or 32
                 if (state.call != null || otherTurn || playing) flags = flags or 64
-                if (inFlight != null) flags = flags or 128
+                val outstanding = inFlight
+                if (outstanding != null) {
+                    flags = flags or 128
+                    if (state.canReplaceWake(startedReading)) flags = flags or 512
+                }
+                if (changed) flags = flags or 256
                 metadata[0] = 0
                 val wav = try { GoldyRust.readFrame(block, read, startedReading, flags, metadata) }
                     finally { block.fill(0, 0, read) }
@@ -378,9 +394,11 @@ class GoldyTouchlessVoiceEngine(
                         continue
                     }
                     val restrictions = metadata[4].toInt()
-                    dispatchUtterance(Capture(wav, original, lastOnset, restrictions and 1 != 0,
+                    val clip = Capture(wav, original, lastOnset, restrictions and 1 != 0,
                         SystemClock.elapsedRealtime(), restrictions and 2 != 0, metadata[5].toInt(),
-                        restrictions and 4 != 0))
+                        restrictions and 4 != 0)
+                    if (restrictions and 8 != 0) checkReplacementWake(clip, outstanding)
+                    else dispatchUtterance(clip)
                 }
             }
         } catch (t: Throwable) {
@@ -445,6 +463,32 @@ class GoldyTouchlessVoiceEngine(
         current(clip) && clip.state.canProceed(snapshot(clip.capturedAt), clip.capturedAt, clip.endedAt,
             SystemClock.elapsedRealtime(), dispatch, available(clip),
             clip.camera == null || UniversalCameraHudController.previewActive(), GoldyCursor.active || PracticeHost.waiting(clip.owner))
+
+    // A paired local candidate emitted after a complete follow-up pause.
+    // Never enqueue this as speech or consume the old turn on a failed match.
+    @Synchronized
+    private fun checkReplacementWake(clip: Capture, outstanding: HttpURLConnection?) {
+        if (outstanding == null || outstanding !== inFlight || localWakeBusy || !transcribing ||
+            clip.stopOnly || clip.earlyWake || !clip.state.canReplaceWake(clip.capturedAt)) {
+            clip.wav.fill(0)
+            return
+        }
+        localWakeBusy = true
+        scope.launch {
+            try {
+                if (outstanding !== inFlight || !permits(clip) ||
+                    !VoiceIdentityVerifier.verifyWakeOnly(context, clip.wav)) return@launch
+                withContext(Dispatchers.Main.immediate) {
+                    if (outstanding === inFlight && !superseded(clip) && permits(clip)) acknowledgeWake(clip)
+                }
+            } catch (_: Exception) {
+                Log.w(TAG, "Local wake check unavailable.")
+            } finally {
+                clip.wav.fill(0)
+                synchronized(this@GoldyTouchlessVoiceEngine) { localWakeBusy = false }
+            }
+        }
+    }
 
     @Synchronized
     private fun dispatchUtterance(first: Capture) {

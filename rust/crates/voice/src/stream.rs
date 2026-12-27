@@ -109,6 +109,20 @@ impl SpeechSegmenter {
         FRAME - self.offset
     }
 
+    /// A new turn must never inherit even quiet samples from a previous
+    /// authorization context. A cut-off utterance remains stop-only until
+    /// a full silence interval separates it from a new request.
+    pub fn change_context(&mut self) {
+        let start = self.next * FRAME;
+        let partial_speech = self.offset > 0
+            && power(&self.ring[start..start + self.offset]) > 105.0 * 105.0 * self.offset as f64;
+        let continuing =
+            self.continuation || self.speaking || self.consecutive > 0 || partial_speech;
+        self.reset();
+        self.last_speech = 0;
+        self.continuation = continuing;
+    }
+
     /// Clear pre-roll and any partial frame when microphone ownership changes.
     pub fn reset(&mut self) {
         let start = self.next * FRAME;

@@ -95,6 +95,20 @@ class WakeTemplate private constructor(
             first = null
             second = null
         }
+        /** A cancelled or interrupted comparison cannot contribute a take to the next pair. */
+        internal fun addWhileCurrent(
+            wav: ByteArray, current: () -> Boolean, owner: (ByteArray) -> Boolean
+        ): Setup {
+            if (!current()) {
+                clear()
+                return Setup.Retry.INVALID
+            }
+            val result = add(wav) { current() && owner(it) && current() }
+            if (current()) return result
+            clear()
+            return Setup.Retry.INVALID
+        }
+
         fun add(wav: ByteArray, owner: (ByteArray) -> Boolean): Setup {
             val next = sample(wav)
             if (next !is Setup.First) return next
@@ -164,6 +178,9 @@ class WakeTemplate private constructor(
 
         /** Fast version check only. parse() checks the actual shapes, checksums and pair distance. */
         fun isPaired(value: String): Boolean = value.startsWith(PAIR_PREFIX) || value.startsWith(CONTOUR_PREFIX)
+
+        /** A format prefix alone says nothing about either saved take's integrity. */
+        fun isUsablePair(value: String): Boolean = isPaired(value) && parse(value) != null
 
         fun parse(value: String): WakeTemplate? {
             val pair = isPaired(value)

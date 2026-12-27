@@ -149,6 +149,25 @@ struct Stream {
     stop: Option<voice::WakeTemplate>,
 }
 
+impl Stream {
+    fn from_patterns(wake: &str, stop: &str) -> Option<Self> {
+        // Only paired patterns may end a recording early. Legacy wake1
+        // stays eligible for a complete local match after the command gate.
+        let paired = |text: &str| {
+            if text.is_empty() {
+                return Some(None);
+            }
+            let parsed = voice::WakeTemplate::parse(text)?;
+            Some(parsed.is_paired().then_some(parsed))
+        };
+        Some(Self {
+            wake: paired(wake)?,
+            stop: paired(stop)?,
+            ..Default::default()
+        })
+    }
+}
+
 thread_local! {
     // One Android recorder thread, one owned ring. No raw pointers cross JNI.
     static STREAM: std::cell::RefCell<Option<Stream>> = const { std::cell::RefCell::new(None) };
@@ -172,18 +191,12 @@ pub extern "system" fn Java_in_goldenskaraoke_sankalp_GoldyRust_patterns(
     catch_unwind(AssertUnwindSafe(|| {
         let mut wake_text: String = env.get_string(&wake).ok()?.into();
         let mut stop_text: String = env.get_string(&stop).ok()?.into();
-        let wake = voice::WakeTemplate::parse(&wake_text).filter(|p| p.is_paired());
-        let stop = voice::WakeTemplate::parse(&stop_text).filter(|p| p.is_paired());
+        let next = Stream::from_patterns(&wake_text, &stop_text);
         wake_text.zeroize();
         stop_text.zeroize();
-        STREAM.with(|stream| {
-            stream.replace(Some(Stream {
-                wake,
-                stop,
-                ..Default::default()
-            }))
-        });
-        Some(1)
+        let valid = next.is_some();
+        STREAM.with(|stream| stream.replace(next));
+        Some(u8::from(valid))
     }))
     .ok()
     .flatten()
@@ -212,6 +225,19 @@ pub extern "system" fn Java_in_goldenskaraoke_sankalp_GoldyRust_matches(
     .unwrap_or(0)
 }
 
+fn replacement_candidate(flags: jint, clip: &voice::Clip, local_stop: bool) -> bool {
+    // The host must see an ordinary active turn (16), outstanding STT
+    // (128) and a replaceable wake (512). Playback, muted audio, excluded
+    // turns and context changes cannot become replacement candidates.
+    let required = 16 | 128 | 512;
+    flags & required == required
+        && flags & (1 | 2 | 4 | 64 | 256) == 0
+        && !clip.stop_only
+        && !local_stop
+        && !clip.early_wake
+        && clip.pcm.len() <= 80000
+}
+
 // A successful read always fills metadata even when the clip isn't complete.
 // metadata: next read size, last onset, RMS bits, emitted onset, restrictions, quiet frames.
 #[unsafe(no_mangle)]
@@ -228,6 +254,11 @@ pub extern "system" fn Java_in_goldenskaraoke_sankalp_GoldyRust_readFrame(
         STREAM.with(|state| {
             let mut state = state.borrow_mut();
             let Stream { vad, wake, stop } = state.as_mut()?;
+            // Android marks a turn, account or interruption boundary before
+            // the first read in the new context, including partial frames.
+            if flags & 256 != 0 {
+                vad.change_context();
+            }
             if now < 0
                 || count < 1
                 || count as usize > vad.remaining()
@@ -267,10 +298,16 @@ pub extern "system" fn Java_in_goldenskaraoke_sankalp_GoldyRust_readFrame(
                 let local_stop = flags & 128 != 0
                     && clip.pcm.len() <= 80000
                     && stop.as_ref().is_some_and(|s| s.matches(&clip.pcm));
+                // During an in-flight follow-up only a complete, separately
+                // matched phrase can request a new local speaker check.
+                // Never shorten a follow-up or make it eligible for upload.
+                let replacement = replacement_candidate(flags, &clip, local_stop)
+                    && wake.as_ref().is_some_and(|w| w.matches(&clip.pcm));
                 values[3] = clip.onset_ms as i64;
                 values[4] = i64::from(clip.stop_only || local_stop)
                     | (i64::from(clip.early_wake) << 1)
-                    | (i64::from(clip.early_wake && matched_wake) << 2);
+                    | (i64::from(clip.early_wake && matched_wake) << 2)
+                    | (i64::from(replacement) << 3);
                 values[5] = clip.silent_frames as i64;
                 let wav = Zeroizing::new(voice::encode_wav(&clip.pcm));
                 env.byte_array_from_slice(&wav).ok()?.into_raw()
@@ -284,4 +321,43 @@ pub extern "system" fn Java_in_goldenskaraoke_sankalp_GoldyRust_readFrame(
     .ok()
     .flatten()
     .unwrap_or(ptr::null_mut())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stream, replacement_candidate, voice};
+
+    #[test]
+    fn replacement_must_be_a_complete_ordinary_follow_up() {
+        let mut clip = voice::Clip {
+            pcm: vec![0; 16000],
+            onset_ms: 600,
+            stop_only: false,
+            early_wake: false,
+            silent_frames: 9,
+        };
+        let ordinary = 16 | 128 | 512;
+        assert!(replacement_candidate(ordinary, &clip, false));
+        for bit in [1, 2, 4, 16, 64, 128, 256, 512] {
+            assert!(!replacement_candidate(ordinary ^ bit, &clip, false));
+        }
+        assert!(!replacement_candidate(ordinary, &clip, true));
+        clip.stop_only = true;
+        assert!(!replacement_candidate(ordinary, &clip, false));
+        clip.stop_only = false;
+        clip.early_wake = true;
+        assert!(!replacement_candidate(ordinary, &clip, false));
+        clip.early_wake = false;
+        clip.pcm.resize(80001, 0);
+        assert!(!replacement_candidate(ordinary, &clip, false));
+    }
+
+    #[test]
+    fn an_absent_optional_pattern_is_distinct_from_a_damaged_pair() {
+        assert!(Stream::from_patterns("", "").is_some());
+        for broken in ["wake2.", "wake3.invalid", "wake1.bad", "wake4.unsupported"] {
+            assert!(Stream::from_patterns(broken, "").is_none());
+            assert!(Stream::from_patterns("", broken).is_none());
+        }
+    }
 }

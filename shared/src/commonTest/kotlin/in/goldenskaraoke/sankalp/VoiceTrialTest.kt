@@ -44,10 +44,27 @@ class VoiceTrialTest {
 
     @Test fun missingOrInvalidWakeNeverUsesTheCommandPath() {
         for (invalid in listOf("", "wake1.fake", "wake2.bad", "wake3.bad", paired.dropLast(1))) {
+            assertFalse(WakeTemplate.isUsablePair(invalid))
             val wave = phrase()
             assertEquals(Result.SET_UP_WAKE, VoiceTrial.check(wave, true, invalid, { true }, forbidden, noCommand))
             assertTrue(wave.all { it == 0.toByte() })
         }
+    }
+
+    @Test fun interruptionDuringSetupInvalidatesBothTakes() {
+        val session = WakeTemplate.Calibration()
+        var epoch = 1
+        val current = { epoch == 1 }
+        assertIs<WakeTemplate.Setup.First>(session.addWhileCurrent(phrase(), current) { true })
+        val result = session.addWhileCurrent(phrase(duration = 2750), current) {
+            epoch++
+            true
+        }
+        assertEquals(WakeTemplate.Setup.Retry.INVALID, result)
+        assertFalse(session.hasFirst)
+        assertEquals(WakeTemplate.Setup.Retry.INVALID, session.addWhileCurrent(phrase(), current, forbidden))
+        assertIs<WakeTemplate.Setup.First>(session.addWhileCurrent(phrase(), { true }) { true })
+        assertIs<WakeTemplate.Setup.Ready>(session.addWhileCurrent(phrase(duration = 2750), { true }) { true })
     }
 
     @Test fun failedCheckErasesAudio() {
@@ -83,6 +100,7 @@ class VoiceTrialTest {
 
     @Test fun onlyAPairedPhraseAndTheLocalWakeGateCanMatch() {
         for (saved in listOf(paired, paired.replaceFirst("wake3.", "wake2."))) {
+            assertTrue(WakeTemplate.isUsablePair(saved))
             for (pass in listOf(false, true)) {
                 val wav = phrase()
                 var calls = 0

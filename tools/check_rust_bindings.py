@@ -81,6 +81,15 @@ public class GoldyRust {
         java.util.Arrays.fill(recording.array(),(byte)0);
         if(rust.resolveCursor("{}")==null)throw new AssertionError("Missing cursor JNI");
         if(rust.matches("wake3.bad",new byte[44]))throw new AssertionError("Malformed template");
+        if(rust.patterns("wake3.bad","") || rust.patterns("","wake2.invalid"))
+            throw new AssertionError("Malformed trigger armed a listening session");
+        if(!rust.patterns("",""))throw new AssertionError("Empty stream unavailable");
+        long[] boundary=new long[6];
+        short[] silence=new short[1600];
+        rust.readFrame(silence,373,100,0,boundary);
+        if(boundary[0]!=1227)throw new AssertionError("Expected partial input");
+        rust.readFrame(silence,21,124,256,boundary);
+        if(boundary[0]!=1579)throw new AssertionError("Context change retained pre-roll");
         for(int playback=0;playback<2;playback++) {
             rust.resetStream();
             if(!rust.patterns("",""))throw new AssertionError("Cannot create local ring");

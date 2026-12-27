@@ -46,6 +46,58 @@ fn pre_roll_and_short_reads_are_chunk_independent() {
 }
 
 #[test]
+fn new_turn_drops_waiting_history_and_partial_samples() {
+    let state = CaptureState {
+        in_turn: true,
+        ..paired()
+    };
+    for partial in [0, 1, 501, FRAME - 1] {
+        let mut vad = SpeechSegmenter::default();
+        let waiting = vec![59; FRAME * 7 + partial];
+        assert!(vad.push(&waiting, 0, paired(), &mut |_| false).is_empty());
+        vad.change_context();
+        assert_eq!(vad.remaining(), FRAME);
+        let request = [word(8, 1700), silence(9)].concat();
+        let clips = vad.push(&request, 950, state, &mut |_| false);
+        assert_eq!(clips.len(), 1);
+        assert!(clips[0].pcm == request);
+        assert_eq!(clips[0].onset_ms, 950);
+        assert!(!clips[0].stop_only);
+    }
+}
+
+#[test]
+fn voiced_partial_frame_at_a_boundary_cannot_seed_a_command() {
+    let mut vad = SpeechSegmenter::default();
+    assert!(
+        vad.push(&[1700; 385], 0, paired(), &mut |_| false)
+            .is_empty()
+    );
+    vad.change_context();
+    let tail = [word(7, 1800), silence(10)].concat();
+    let clips = vad.push(&tail, 25, paired(), &mut |_| false);
+    assert_eq!(clips.len(), 1);
+    assert!(clips[0].stop_only);
+    assert!(clips[0].pcm.iter().all(|x| *x != 1700));
+}
+
+#[test]
+fn a_turn_change_cannot_convert_the_tail_of_active_speech_to_a_new_request() {
+    let mut vad = SpeechSegmenter::default();
+    assert!(
+        vad.push(&word(5, 1300), 0, paired(), &mut |_| false)
+            .is_empty()
+    );
+    vad.change_context();
+    let rest = [word(6, 1300), silence(10), word(7, 1700), silence(10)].concat();
+    let clips = vad.push(&rest, 500, paired(), &mut |_| false);
+    assert_eq!(clips.len(), 2);
+    assert!(clips[0].stop_only);
+    assert!(!clips[1].stop_only);
+    assert!(clips[1].pcm.iter().all(|s| *s == 0 || *s >= 1700));
+}
+
+#[test]
 fn early_check_uses_only_an_isolated_match_and_full_pause_after_a_miss() {
     for (state, quiet) in [
         (paired(), 4),

@@ -48,13 +48,21 @@ object VoiceIdentityVerifier {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_LOCK + slot, enabled).apply()
     }
 
+    // A listener rechecks readiness for each upload block. Keep only a weak
+    // reference to the exact preference value, never a decoded recording.
+    private val checkedPairs = java.util.WeakHashMap<String, Boolean>()
+
+    private fun usablePair(value: String): Boolean = synchronized(checkedPairs) {
+        checkedPairs.getOrPut(value) { WakeTemplate.isUsablePair(value) }
+    }
+
     fun isReadyForHandsFree(context: Context): Boolean {
         if (!isOwnerLockEnabled(context) || !isEnrolled(context)) return false
         val owner = ReminderReceiver.currentOwner(context) ?: return false
         val preferences = context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
         if (preferences.getString("wake_first_$owner", "") != "yes") return true
         return listOf("wake_template_v1_", "stop_template_v1_").all {
-            WakeTemplate.isPaired(preferences.getString(it + owner, null).orEmpty())
+            usablePair(preferences.getString(it + owner, null).orEmpty())
         }
     }
 
