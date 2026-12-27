@@ -1,6 +1,7 @@
 package `in`.goldenskaraoke.sankalp
 
 import android.Manifest
+import `in`.goldenskaraoke.sankalp.brain.CursorDraft
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -53,7 +54,9 @@ internal object GoldyCursor {
     }
     @Volatile private var session: Session? = null
     val revision get() = CursorControls.revision
-    val active: Boolean get() = pending?.evidence?.valid(SystemClock.elapsedRealtime(), revision) == true || session?.let {
+    @Volatile private var homeDraft: CursorDraft? = null
+    val active: Boolean get() = homeDraft?.active(SystemClock.elapsedRealtime(), revision) == true ||
+        pending?.evidence?.valid(SystemClock.elapsedRealtime(), revision) == true || session?.let {
         it.revision == revision && it.selection.current(SystemClock.elapsedRealtime(), it.selection.screen)
     } == true
 
@@ -75,6 +78,7 @@ internal object GoldyCursor {
 
     fun clear() {
         CursorControls.invalidate()
+        homeDraft = null
         pending = null
         val stale = session ?: return
         if (Looper.myLooper() == Looper.getMainLooper()) remove(stale) else main.post { remove(stale) }
@@ -183,6 +187,16 @@ internal object GoldyCursor {
             if ((command is CursorCommand.Move || command == CursorCommand.Activate) && previous == null)
                 return finish(CursorPolicy.STALE)
             val first = frame(context, owner) ?: return finish("Use Goldy or an allowed app on an unlocked screen.")
+            if (first.screen.app == CursorApp.Goldy && homeDraft != null &&
+                (command is CursorCommand.Edit || command == CursorCommand.Undo || command == CursorCommand.Redo)) {
+                val changed = homeDraft?.apply(first.screen, command, stamp, SystemClock.elapsedRealtime(), requestId) {
+                    identity, before, after ->
+                    stamp == revision && safe(context, owner) && options(context, owner).goldy == CursorMode.Direct &&
+                        (after.isEmpty() || NativeActionPolicy.canPreview(after)) &&
+                        CursorAnchors.replace(owner, identity, before, after)
+                } == true
+                return if (changed) "Draft updated. Nothing sent." else finish(CursorPolicy.STALE)
+            }
             if (command is CursorCommand.Scroll && first.screen.app in setOf(CursorApp.YouTube, CursorApp.Maps) &&
                 previous?.selection?.current(SystemClock.elapsedRealtime(), first.screen) == true &&
                 first.screen.mode == CursorMode.Direct && revision == stamp) {
@@ -208,7 +222,14 @@ internal object GoldyCursor {
                     val selected = if (command == CursorCommand.Activate) previous?.selection ?: return finish(CursorPolicy.STALE)
                         else step.selection
                     val ok = activate(context, selected, first, stamp)
-                    if (ok && selected.screen.app == CursorApp.Fixture)
+                    if (ok && selected.screen.app == CursorApp.Goldy && selected.target.label == CursorLabel.Search) {
+                        clear()
+                        // Only the Home search field supplies a focused editor callback.
+                        val lease = CursorDraft(selected, revision, SystemClock.elapsedRealtime())
+                        homeDraft = lease
+                        main.postDelayed({ if (homeDraft === lease) clear() }, CursorSelection.LIFETIME_MS)
+                        "Search selected. Review before sending."
+                    } else if (ok && selected.screen.app == CursorApp.Fixture)
                         observe(selected, command, if (selected.target.label == CursorLabel.Search) "" else null)
                     else finish(if (ok) "Requested ${selected.target.label.title}. Check the screen." else CursorPolicy.STALE)
                 }

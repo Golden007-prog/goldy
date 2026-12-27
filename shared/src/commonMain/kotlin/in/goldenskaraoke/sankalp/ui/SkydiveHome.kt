@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import `in`.goldenskaraoke.sankalp.brain.CursorLabel
@@ -148,6 +149,7 @@ internal fun SkydiveHome(
     val p = LocalGoldyPalette.current
     val focus = LocalFocusManager.current
     val search = remember { FocusRequester() }
+    var searchFocused by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var ready by remember { mutableStateOf(bridge.isOwnerVoiceEnrolled() && bridge.isOwnerVoiceLockEnabled()) }
     var handsFree by remember { mutableStateOf(bridge.isTouchlessAlwaysListening()) }
@@ -230,12 +232,21 @@ internal fun SkydiveHome(
                 Icon(Icons.Rounded.CameraAlt, "Camera", tint = p.text)
             }
             androidx.compose.foundation.text.BasicTextField(
-                value = input, onValueChange = { input = it.take(2048) }, singleLine = true,
-                modifier = Modifier.weight(1f).heightIn(min = 56.dp)
-                    .cursorTarget(CursorLabel.Search) {
+                value = input, onValueChange = {
+                    `in`.goldenskaraoke.sankalp.brain.CursorControls.invalidate()
+                    input = it.take(2048)
+                }, singleLine = true,
+                modifier = CursorAnchors.attach(Modifier.weight(1f).heightIn(min = 56.dp),
+                    CursorLabel.Search, !isRecording, editor = { before, after ->
+                        if (!searchFocused || input != before || isRecording) false
+                        else { input = after; input == after }
+                    }) {
                         if (input.isNotEmpty() || isRecording) false
-                        else { search.requestFocus(); true }
-                    }.focusRequester(search),
+                        else { search.requestFocus(); searchFocused }
+                    }.focusRequester(search).onFocusChanged {
+                        if (searchFocused && !it.isFocused) `in`.goldenskaraoke.sankalp.brain.CursorControls.invalidate()
+                        searchFocused = it.isFocused
+                    },
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(p.ink),
                 textStyle = androidx.compose.ui.text.TextStyle(color = p.text, fontSize = 16.sp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
