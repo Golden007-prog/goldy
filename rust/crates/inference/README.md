@@ -24,3 +24,14 @@ GOLDY_ORT_JAR=/absolute/path/to/onnxruntime-1.23.2.jar bash rust/crates/inferenc
 ```
 
 The Linux replay accepts an existing `ORT_DYLIB_PATH` instead of the archive. Otherwise it checks the local archive, extracts just the native library in a temporary directory and removes it on exit. It needs FFmpeg with Flite, unzip and sha256sum. It generates synthetic speech in memory, enrolls three development settings, round-trips the profiles, calibrates wake and stop with separate takes, checks that rehearsal clears its WAV buffer, then exercises partial reads and mixed-speaker input. The expectations mirror the [Kotlin reference probes](../voice/tests/compare_android.sh), including a missed stop for `awb` at 1,440 samples (90 ms) within the frame. These probes measure software behavior on synthetic settings. They do not establish accuracy for human speakers, room acoustics, ages or hardware microphone paths.
+
+### Compare the larger Android regression set
+
+Use the same CPU library, FFmpeg build and Flite voices as the original JVM run. With the library selected as above, run both fixed groups independently.
+
+```bash
+GOLDY_REPLAY_SET=development bash rust/crates/inference/tests/replay.sh corpus
+GOLDY_REPLAY_SET=held-out bash rust/crates/inference/tests/replay.sh corpus
+```
+
+This Rust harness uses the production encoder, enrollment, command, wake, Stop and segmentation code. It measures 20 clean commands per cohort, fixed variations, speaker changes and mixtures, ten frame offsets, setup completion and overall trigger rates. The output includes a digest of the ordered synthesized inputs. A mismatch fails the command. Compare only identical fixture digests. The Rust run also measures streaming Stop with both patterns loaded. These correlated synthetic settings have already been used for evaluation. Keep new tuning and independent human evaluation separate.

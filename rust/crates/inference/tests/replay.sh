@@ -19,4 +19,8 @@ if [[ -z ${ORT_DYLIB_PATH:-} ]]; then
     unzip -p "$archive" "ai/onnxruntime/native/$platform/libonnxruntime.so" > "$ORT_DYLIB_PATH"
 fi
 ffmpeg -hide_banner -filters 2>/dev/null | grep -w flite
-cargo run --offline --locked -p goldy-inference --profile mobile --example offline
+case "${1:-offline}" in
+    offline|corpus) example=${1:-offline} ;;
+    *) echo 'Choose offline or corpus.' >&2; exit 2 ;;
+esac
+cargo run --offline --locked -p goldy-inference --profile mobile --example "$example"
