@@ -1,8 +1,20 @@
-# Goldy 5.4.1
+# Goldy
 
-[Download the signed Android app](https://goldenskaraoke.in/downloads/goldy-5.4.1.apk) · [Website](https://goldenskaraoke.in) · [File checksum](https://goldenskaraoke.in/downloads/goldy-5.4.1.sha256)
+[Download the current signed Android app and check its file integrity](https://goldenskaraoke.in/#install) · [Website](https://goldenskaraoke.in)
 
-Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Android build 16 runs on Android 8 or later. The iOS target has not been verified.
+Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Goldy runs on Android 8 or later. The iOS target has not been verified.
+
+## In review · 5.5.0 build 17
+
+The download above serves the last signed release. These changes are in the candidate.
+
+- **Voice → Cursor → Start practice** opens a local exercise. Try “Point to Search”, “The second one”, “No, the one above” and “Tap it”. You can use the buttons or type. No microphone or permission to read other apps is needed for practice.
+- Turn on Cursor for your account to point inside Goldy. Guide is the default. Enable Direct for each supported app only when you want to activate a verified control. “I’ll take over” clears the pointer. “Goldy stop” also pauses listening. See [supported commands and Android restrictions](docs/GOLDY_ANDROID_CURSOR.md).
+- **Voice → My voice → Test my voice** or **Test “Hey Goldy”** explains how to retry. The [private check](docs/GOLDY_COACH.md) pauses listening, runs entirely on the phone and discards its sample. Start hands-free listening again yourself when ready.
+- Command verification checks each speech window and rejects interrupted or stale requests. Try “Explain gravity in Bengali” followed by “Another example”. The language of a short follow-up can now use the previous eligible answer.
+- [Cloud verification and current limitations](docs/CODEX_CLOUD_PROGRESS.md) · [Release process](docs/GOLDY_RELEASE.md)
+
+## Getting started
 
 1. Sign in and open **Voice → My voice**. Read the sample yourself. If **Use my saved reading** appears after an upgrade, you may ask Goldy to check your existing enrollment locally. If that fails, record a new passage. Online cloning is a separate option.
 2. After enrollment, try **Test my voice**. This local check sends no audio and runs no commands. In **Hands-free**, leave **Overlapping voices** on to skip suspected mixed speech. Reflections and noise can make Goldy ask again. Choose **Start listening** when ready. Allow the microphone and overlay for background listening. Screen control, contacts, notifications, camera and call access are separate choices.
@@ -23,6 +35,7 @@ The [5.4.1 verification record](docs/GOLDY_5_4_1_RELEASE.md) covers the installe
 | “What time it is?” | Uses the clock and time zone on the phone. Try “Time batao” or “এখন কটা বাজে?” too. |
 | “Explain inertia”, then “Give me an example” | Uses the last eligible answer for a short follow-up. Done clears that context. |
 | “Log 1 glass of water” | Adds one glass to today's local count. “How much water today” reads it back. |
+| “Compare online 500 plus delivery 40 versus local 520” | Compares supplied amounts offline. The shop saves ₹20. |
 | “Skipped coffee 250” | Adds ₹250 to this month's savings. |
 | “Read 15 pages” | Advances the current book or starts a reading log. |
 | “Add task buy groceries” | Adds a Focus task. “Mark task done” completes the first open item. |
@@ -54,6 +67,15 @@ Manual email sign-in requires the code in the [Supabase email template](https://
 See [the morning log](docs/CODEX_MORNING_ITERATION_LOG.md) for the build history, [the audit report](docs/SUBAGENT_1000_AUDIT_REPORT.md) for failed attempts and limitations, and [the JSONL export](docs/subagent_shards_v5.jsonl) for the findings.
 
 ## Build and test
+
+On Linux follow the [Cloud guide](docs/GOLDY_CLOUD.md). Start with these commands from a clean checkout.
+
+```bash
+bash tools/cloud-setup.sh
+bash tools/cloud-verify.sh
+```
+
+For an unsigned candidate use `:androidApp:assemblePreview`. A missing production key fails the release build. There is no debug signing fallback.
 
 Use the cached Gradle 8.12 executable on the Windows workstation. Supply signing configuration locally and never stage signing keys or environment files.
 

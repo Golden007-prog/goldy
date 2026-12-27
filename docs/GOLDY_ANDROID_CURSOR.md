@@ -42,6 +42,14 @@ No emulator or phone was used for these cursor checks. No version of YouTube or 
 | Existing app navigation, “Open YouTube”, “Go back” | Existing native app and global actions remain separate from cursor targeting | Existing permission and foreground guards. A navigation request grants no click | Confirm the destination yourself | No live package-transition evidence |
 | Platform restrictions, “Long press”, “Double tap it”, “Zoom in”, “Drag” | Android adapter declines unverified gestures. Existing camera and Snapchat code remains separate | No coordinate fallback, synthetic taps, shutter, payment, permission, send or publish actions | Operate the control personally. iPhone gives manual guidance | Direct policy tests. Broad gesture support remains incomplete |
 
+## Local drafts and entry points
+
+When Goldy Direct is enabled, point to **Search** on Home and say **Tap that**. Only an empty, focused Ask box can start a 15-second draft. Try **Type photosynthesis**, **Replace it with plant respiration** and **Undo my last edit**. A change of account, layout identity, permission, focus, or manual input invalidates the draft controls. The physical Send button remains yours. The draft guard tests use fake fields and compare the exact prior text, including a manual-edit race. Actual Android keyboard behavior still needs a device check.
+
+The notification, launcher shortcut and optional Quick Settings tile open the visible Cursor settings page. They cannot grant access or start a recording. On the floating control, **Goldy** opens the menu, **Type** accepts a pointing request, **Finish** dismisses the keyboard and **Point** resolves fresh controls. This typed path cannot activate them. Drag the handle to move it. **Mute** turns off listening until an explicit restart. **Minimize** collapses the controls and leaves **Stop** available. Cancel task removes the selection and pending reply. The separate drawing layer never accepts touches. The overlay is positioned away from the selected item when possible. Check actual OEM insets and gesture behavior before enabling broader support.
+
+Inside **Start practice**, try the seven optional exercises for messages, prices, travel, study, work, gestures and large text. These use fictional examples and no online accounts. For real supplied prices, try “Compare online 500 plus delivery 40 versus local 520” in Home. The answer uses the Money screen arithmetic and has no shopping or payment capability.
+
 ## Safety and limitations
 
 - A highlight expires in 15 seconds. Generation changes drop delayed commands and receipt callbacks. The Android event listener is already shared with other app features. Cursor does not read trees or animate when idle. During a highlight it checks liveness, layout and permission state. It does not retain nodes. After a test action it briefly compares fresh visible snapshots without repeating the action.

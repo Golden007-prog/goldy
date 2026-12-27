@@ -1,4 +1,4 @@
-# AGENTS.md — Goldy v5.4.1 Monochrome Motion AI Companion (`Golden007-prog/goldy`)
+# AGENTS.md — Goldy v5.5.0 candidate · Monochrome Motion AI Companion (`Golden007-prog/goldy`)
 
 Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 
@@ -17,13 +17,13 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
     - `model/LanguageAndVoiceCatalog.kt`: **`232` particular languages, regional dialects & global accents** + **`260` selectable voices** (`My Cloned Voice` + `222` `bulbul:v4-flash` personas + `37` `bulbul:v3` studio voices) + native 12s reading scripts & preview sentences for all 12 clone languages.
   - **Consumer screens** use `GoldenSankalpApp.kt`, the onboarding and profile flows, Voice studio, five Life sections, Family and Post. `LifeCommands.kt` owns account-scoped persistence and the eight progress values. The emergency card and 12-language phrasebook are in `OfflineAccessSheet.kt`.
   - **Platform bridges** call `LocalCommands.handleChecked` before platform-specific actions. Validate every step before a macro mutates state. Preserve unsupported-action guidance on iOS. Android uses a single background recorder with a 420 ms echo guard and an explicit handoff to the manual microphone.
-- **Native Android App (`androidApp/`)** uses package `in.goldenskaraoke.sankalp`, label **Goldy**, **`versionCode = 16`** and **`versionName = "5.4.1"`**.
+- **Native Android App (`androidApp/`)** uses package `in.goldenskaraoke.sankalp`, label **Goldy**, candidate build **17** and version **5.5.0** from `release.xcconfig`.
   - `MainActivity.kt` syncs Android status/nav bar icon luminance via `WindowCompat.getInsetsController` + `OnSharedPreferenceChangeListener` (unregistered in `onDestroy`).
   - `PhoneVoiceController.kt` handles `InstantMathOrConvert`, `InAppControl` (`__NAV__:`), ringer modes, `StatFs` storage, `ActivityManager` RAM, OTP-redacted clipboard, QR/Lens, safe `ACTION_DIAL` for emergency shortcodes (`112`/`100`/`108`/`911`).
   - `SystemCamera.kt` opens the phone camera. `UniversalCameraHudController.kt` may process one live preview per question from the opted-in, unlocked, focused Samsung Camera window on Android 14+. The alternative `TouchlessCameraVisionActivity.kt` uses CameraX Preview and ImageAnalysis. Keep the shutter untouched. Never save preview frames, read the full display or bypass protected windows.
   - `SkydiveOverlayService.kt` uses only `specialUse | microphone`. Optional paired patterns and the short voice check may acknowledge a wake or pause listening. They cannot authorize transcription or actions. In Wake first, keep audio local while waiting. Keep call, playback, dictation, stop and account checks before all commands.
   - `WakeSpeaker` evaluates paired wake and stop samples only. Preserve earlier `wake1` and `wake2` comparisons. Newly enrolled `wake3` pairs require both contour and full-band checks. The command path requires the normal owner gate even after a chime. `ConcurrentSpeech` is an additional local veto, enabled by default. `VoiceTrial` must have no network, command dispatch or enrollment capability.
-- **Native iOS App (`iosApp/`)** uses bundle `in.goldenskaraoke.sankalp.ios`, display name **Goldy**, version **5.4.1** and build **16**.
+- **Native iOS App (`iosApp/`)** uses bundle `in.goldenskaraoke.sankalp.ios`, display name **Goldy**, candidate version **5.5.0** and build **17**.
 - **Supabase** project `rxtwlaxkkmbhjfrldchi` in `eu-central-1`. Migration 008 defines the original phrase catalog. A read-only check on 26 December 2026 found 512 rows and a total of 524,288 phrase variants. The on-device planner index has separate semantics. Do not add these totals together.
 - **Vercel Portal (`vercel-portal/`)**: Deployed to `https://goldenskaraoke.in` (installer card, App Links, Universal Links, OAuth bounce, `/api/og`).
 
@@ -33,6 +33,15 @@ Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 3. **Sarvam Guardrails**: Prism `/v2/systemone` text-only (`state <= 14000` chars); Sarvam 105B `max_tokens >= 1024`; `saaras:v4`, `bulbul:v4-flash` (`bulbul:v3` fallback), `/v2/dictate` `or-IN` for Odia, `sarvam-translate:v1` outside Mayura's 11 langs.
 4. **Android 14/15 Safety**: `SkydiveOverlayService` uses `microphone|specialUse` only.
 5. **Hard Financial & OTP Firewall**: Always enforce `PAYMENT_GUARD_STOP`, refuse `isPassword`/OTP/PIN/CVV auto-typing, redact 4–8 digit banking OTPs, and never place unconfirmed `ACTION_CALL` to emergency shortcodes (`ACTION_DIAL` only).
+
+## Linux and CI verification
+
+Start with [Cloud setup](docs/GOLDY_CLOUD.md) and the [current checkpoint](docs/CODEX_CLOUD_PROGRESS.md). Run `bash tools/cloud-setup.sh` followed by `bash tools/cloud-verify.sh`. The setup script verifies Gradle 8.12 and Deno 2.9.10 and uses the frozen lock. Read fresh XML and console results for each run. Historical audit records are separate from the current review.
+
+- The Android Cursor is off by default. Use the [capability table](docs/GOLDY_ANDROID_CURSOR.md) and run the debug-only [independent fixture](docs/GOLDY_CURSOR_FIXTURE.md) checks. Never use a grid cell, unverified label, model response or remote coordinate to authorize an effect.
+- Keep the [private voice check](docs/GOLDY_COACH.md) separate from online practice. A test cannot upload, trigger an action or create a profile. Preserve [capture and cancellation boundaries](docs/GOLDY_VOICE_BOUNDARIES.md).
+- Release builds must fail closed without the existing signing identity. `:androidApp:assemblePreview` is unsigned. Use the [protected release procedure](docs/GOLDY_RELEASE.md) and verify every historical download before staging.
+- Change `release.xcconfig` for future Android and iOS version bumps. Update release records only from the specific reviewed build.
 
 ## Exact Windows Verification Commands (Use Cached Gradle 8.12!)
 - Do **NOT** use `./gradlew` when `services.gradle.org` times out on `8.10.2-bin.zip`; use cached Gradle 8.12 directly:
