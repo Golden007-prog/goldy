@@ -35,11 +35,13 @@ def summarize(files):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--fixture", action="store_true")
     args = parser.parse_args()
     root = args.directory
     gradle = (root / "gradle.log").read_text()
     results = {}
-    for mod in ("shared", "androidApp"):
+    modules = ["shared", "androidApp"] + (["cursorFixture"] if args.fixture else [])
+    for mod in modules:
         task = re.search(rf"^> Task :{mod}:testDebugUnitTest([^\n]*)$", gradle, re.M)
         if not task or task[1].strip() not in ("", "UP-TO-DATE", "FROM-CACHE", "FAILED"):
             raise ValueError(f"{mod} test task unverified")

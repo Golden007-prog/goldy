@@ -204,6 +204,31 @@ def require_upgrade(previous, candidate):
             "Refusing to reuse or roll back an Android build or installer URL")
 
 
+def history(directory, tools, pin, exclude=()):
+    """Restore only published, pinned historical APKs. Early releases predate the speaker model."""
+    source = PUBLIC / "downloads"
+    restored = []
+    for record in sorted(source.glob("goldy-*.sha256")):
+        name = record.with_suffix(".apk").name
+        match = re.fullmatch(rf"goldy-({VERSION})[.]apk", name)
+        require(match, "Invalid historical filename")
+        if name in exclude:
+            continue
+        digest, apk = record.read_text(encoding="ascii").split()
+        require(name == apk, "Checksum filename mismatch")
+        target = directory / name
+        subprocess.run(["curl", "--disable", "--fail", "--silent", "--show-error",
+                        "--max-time", "120", "--max-filesize", "120000000",
+                        "--output", target, f"{SITE}/downloads/{name}"], check=True)
+        require(sha256(target) == fingerprint(digest), "Historical APK checksum mismatch")
+        verify_signature(target, tools, pin)
+        actual = inspect_manifest(target, tools, None)
+        require(actual[0] == match[1], "Historical APK filename and version disagree")
+        restored.append(target)
+        print(f"Verified {name} build {actual[1]}")
+    return restored
+
+
 def stage(path, tools, pin, html, digest):
     candidate = version()
     name, _ = candidate
@@ -219,6 +244,12 @@ def stage(path, tools, pin, html, digest):
         target.with_suffix(".sha256").write_text(f"{signed}  {target.name}\n", encoding="ascii")
         (directory / "checksum").replace(previous.with_suffix(".sha256"))
         (directory / "index.html").write_text(updated, encoding="utf-8")
+        archives = history(directory, tools, pin, exclude=(previous.name, target.name))
+        published = {apk.name for apk in archives} | {previous.name, target.name}
+        require(all(apk.name in published for apk in (PUBLIC / "downloads").glob("*.apk")),
+                "Unknown APK in installer staging directory")
+        for apk in archives:
+            apk.replace(PUBLIC / "downloads" / apk.name)
         # Keep the previous verified download available. Switch links only after both files exist.
         for apk in (previous, target):
             for item in (apk, apk.with_suffix(".sha256")):
@@ -230,7 +261,7 @@ def stage(path, tools, pin, html, digest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["check", "preview", "verify", "previous", "stage", "verify-live"])
+    parser.add_argument("command", choices=["check", "preview", "verify", "previous", "stage", "verify-live", "history"])
     parser.add_argument("apk", nargs="?", type=Path)
     parser.add_argument("--build-tools", type=Path, default=TOOLS)
     parser.add_argument("--sha256")
@@ -238,6 +269,10 @@ def main():
     tools, path = args.build_tools, args.apk
     html = check()
     if args.command == "check":
+        return
+    if args.command == "history":
+        with tempfile.TemporaryDirectory() as temp:
+            history(Path(temp), tools, production_pin())
         return
     if args.command in ("previous", "verify-live"):
         with tempfile.TemporaryDirectory() as temp:

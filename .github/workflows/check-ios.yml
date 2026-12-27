@@ -1,0 +1,41 @@
+name: Check native iOS builds without publishing
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify tools and build Kotlin frameworks
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 https://services.gradle.org/distributions/gradle-8.12-bin.zip -o gradle.zip
+          echo '7a00d51fb93147819aab76024feece20b6b84e420694101f276be952e08bef03  gradle.zip' | shasum -a 256 -c -
+          unzip -q gradle.zip
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          gradle-8.12/bin/gradle :shared:linkReleaseFrameworkIosArm64 :shared:linkReleaseFrameworkIosSimulatorArm64 :shared:iosSimulatorArm64Test --no-daemon --max-workers=2
+      - name: Compile the app and extensions for device and simulator
+        run: |
+          set -euo pipefail
+          cd iosApp
+          for sdk in iphoneos iphonesimulator; do
+            if [[ "$sdk" == iphonesimulator ]]; then
+              sed -i '' 's@bin/iosArm64/@bin/iosSimulatorArm64/@g' project.yml
+            fi
+            ../xcodegen/bin/xcodegen generate
+            xcodebuild -project GoldenSankalp.xcodeproj -scheme GoldenSankalp -configuration Release \
+              -sdk "$sdk" -derivedDataPath "build/$sdk" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+          done

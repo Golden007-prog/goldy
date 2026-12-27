@@ -21,14 +21,15 @@ run_check deno deno --version
 run_check audit python3 -B tools/verify_goldy_audits.py
 flags=(--offline --no-daemon --max-workers=2 --continue)
 run_check gradle gradle :shared:testDebugUnitTest --rerun :androidApp:testDebugUnitTest --rerun \
-    :androidApp:assembleDebug "${flags[@]}"
+    :cursorFixture:testDebugUnitTest --rerun :androidApp:assembleDebug :cursorFixture:assembleDebug "${flags[@]}"
 edge=(supabase/functions/{skydive-router,media-doc-worker,book-page-reader,voice-practice,goal-starter,goal-practice,goal-companion})
 export NO_COLOR=1
 run_check edge deno test --cached-only --frozen --node-modules-dir=none --junit-path="$out/edge.xml" "${edge[@]}"
-run_check report python3 -B tools/test_report.py "$out"
+run_check report python3 -B tools/test_report.py "$out" --fixture
 run_check types deno check --cached-only --frozen --node-modules-dir=none supabase/functions/*/index.ts
 run_check android gradle :androidApp:lintDebug :shared:lintDebug :androidApp:assemblePreview \
-    :androidApp:assembleReleaseAndroidTest "${flags[@]}"
+    :androidApp:assembleReleaseAndroidTest :cursorFixture:lintDebug :cursorFixture:assembleDebugAndroidTest "${flags[@]}"
+run_check contracts python3 -B tools/check_offline_contracts.py --postgres
 run_check portal node --input-type=module --check < vercel-portal/api/og.js
 run_check config python3 -B tools/goldy_release.py check
 run_check negative python3 -B tools/test_goldy_release.py
