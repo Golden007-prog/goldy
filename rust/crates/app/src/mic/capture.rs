@@ -1,7 +1,7 @@
 //! Platform-independent, bounded state for one private microphone attempt.
 use std::{
     sync::{
-        Mutex,
+        Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -186,10 +186,23 @@ pub type Outcome = Result<Clip, Failure>;
 #[derive(Default)]
 pub struct Ticket {
     cancelled: AtomicBool,
+    started: OnceLock<Instant>,
     result: Mutex<Option<(Instant, Outcome)>>,
 }
 
 impl Ticket {
+    /// Only the worker may publish a start, after the recorder is running.
+    pub fn mark_started(&self, start: Instant) -> Result<(), Failure> {
+        self.current()?;
+        self.started.set(start).map_err(|_| Failure::Interrupted)?;
+        self.current()
+    }
+
+    pub fn started_at(&self) -> Option<Instant> {
+        self.current().ok()?;
+        self.started.get().copied()
+    }
+
     pub fn current(&self) -> Result<(), Failure> {
         if self.cancelled.load(Ordering::Acquire) {
             Err(Failure::Interrupted)
@@ -440,6 +453,27 @@ mod tests {
             });
             assert!(ticket.take(Instant::now()).is_none());
         }
+    }
+
+    #[test]
+    fn opening_is_not_recording_and_a_late_start_cannot_revive_a_cancelled_attempt() {
+        let ticket = Ticket::default();
+        let start = Instant::now();
+        assert!(ticket.started_at().is_none());
+        ticket.mark_started(start).unwrap();
+        assert_eq!(ticket.started_at(), Some(start));
+        assert_eq!(
+            ticket.mark_started(start + Duration::from_secs(1)),
+            Err(Failure::Interrupted)
+        );
+        assert_eq!(ticket.started_at(), Some(start));
+        ticket.cancel();
+        assert!(ticket.started_at().is_none());
+
+        let cancelled = Ticket::default();
+        cancelled.cancel();
+        assert_eq!(cancelled.mark_started(start), Err(Failure::Interrupted));
+        assert!(cancelled.started_at().is_none());
     }
 
     #[test]

@@ -7,7 +7,7 @@ mod capture;
 
 use android_activity::AndroidApp;
 use capture::{
-    AudioState, Capture, DELIVERY_LIMIT, FRAME, Failure, Lease, Outcome, Phase, SAMPLE_RATE, Ticket,
+    AudioState, Capture, DELIVERY_LIMIT, FRAME, Lease, Outcome, Phase, SAMPLE_RATE, Ticket,
 };
 use jni::{
     JNIEnv, JavaVM,
@@ -32,7 +32,8 @@ const READ_NON_BLOCKING: i32 = 1;
 const RECORDING: i32 = 3;
 static BUSY: AtomicBool = AtomicBool::new(false);
 
-type Check<T> = Result<T, Failure>;
+pub(super) use capture::Failure;
+pub(super) type Check<T> = Result<T, Failure>;
 impl From<jni::errors::Error> for Failure {
     fn from(_: jni::errors::Error) -> Self {
         Self::Unavailable
@@ -57,6 +58,28 @@ impl Mic {
             permission_epoch: Arc::new(AtomicU64::new(0)),
             job: None,
         }
+    }
+
+    /// Re-evaluate the default zone and daylight-saving time for this request.
+    pub fn device_offset(&self, now_ms: i64) -> Option<i32> {
+        attached(&self.app, |env, _| {
+            let zone = env
+                .call_static_method(
+                    "java/util/TimeZone",
+                    "getDefault",
+                    "()Ljava/util/TimeZone;",
+                    &[],
+                )?
+                .l()?;
+            let offset = env
+                .call_method(&zone, "getOffset", "(J)I", &[JValue::Long(now_ms)])?
+                .i()?;
+            if offset % 60_000 != 0 {
+                return Err(Failure::Unavailable);
+            }
+            Ok(offset / 60_000)
+        })
+        .ok()
     }
 
     /// Call only from the Allow microphone button. The Android choice is observed
@@ -136,6 +159,10 @@ impl Mic {
         Ok(())
     }
 
+    pub fn started_at(&self) -> Option<Instant> {
+        self.job.as_ref()?.ticket.started_at()
+    }
+
     /// Does not wait for the worker. On success the caller owns the only PCM
     /// buffer and must zeroize it immediately after completing local analysis.
     pub fn poll(&mut self) -> Option<Result<Vec<i16>, String>> {
@@ -186,7 +213,7 @@ fn clear_exception(env: &JNIEnv<'_>) {
 
 /// Borrow AndroidApp's global reference without taking ownership or ever
 /// deleting it. The only object handed to the callback is a new local reference.
-fn attached<T>(
+pub(super) fn attached<T>(
     app: &AndroidApp,
     work: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Check<T>,
 ) -> Check<T> {
@@ -495,6 +522,7 @@ fn record(
         ticket.current()?;
         recorder.start()?;
         let start = Instant::now();
+        ticket.mark_started(start)?;
         let mut checked = start;
         loop {
             ticket.current()?;

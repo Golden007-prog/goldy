@@ -62,3 +62,26 @@ fn guide_never_taps_and_stop_invalidates() {
         },
     );
 }
+
+#[test]
+fn closing_the_system_editor_only_updates_the_active_draft() {
+    let mut app = Client::new(None);
+    app.change_page(PRACTICE);
+    let lesson = app.lesson.feedback.clone();
+    let original = app.session.snapshot().unwrap();
+    app.accept_edit(Field::Query, Some("Tap that".into()));
+    assert_eq!(app.query, "Tap that");
+    assert_eq!(app.lesson.feedback, lesson);
+    assert_eq!(app.session.snapshot().unwrap(), original);
+    app.accept_edit(Field::Query, Some("Goldy stop\nTap it".into()));
+    assert_eq!(app.query, "Tap that");
+    app.accept_edit(Field::Draft, Some("नमस्ते\nবাংলা 🎤".into()));
+    app.accept_edit(Field::Draft, Some("x".repeat(1025)));
+    app.accept_edit(Field::Draft, None);
+    app.accept_edit(Field::Filter, Some("সঙ্গীত".into()));
+    assert_eq!(app.draft, "नमस्ते\nবাংলা 🎤");
+    assert_eq!(app.filter, "সঙ্গীত");
+    assert_eq!(app.session.snapshot().unwrap(), original);
+    app.stop();
+    assert!(app.query.is_empty());
+}

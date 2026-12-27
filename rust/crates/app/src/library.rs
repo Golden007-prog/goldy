@@ -6,12 +6,7 @@ impl Client {
     pub(super) fn library(&mut self, ui: &mut egui::Ui) {
         ui.heading("Study library");
         ui.label("Choose a subject to see a question and make an editable note.");
-        ui.add_sized(
-            [ui.available_width(), 50.],
-            egui::TextEdit::singleline(&mut self.filter)
-                .margin(egui::Margin::symmetric(12, 14))
-                .hint_text("Search topics"),
-        );
+        self.input_field(ui, Field::Filter, "Search topics", ui.available_width());
         let matches: Vec<_> = if self.filter.trim().is_empty() {
             catalog::topics().iter().take(24).collect()
         } else {

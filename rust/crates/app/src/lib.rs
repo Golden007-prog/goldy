@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(target_os = "android")]
+mod editor;
 mod fonts;
 mod library;
 #[cfg(target_os = "android")]
@@ -17,6 +19,7 @@ mod mic;
 #[cfg(all(test, not(target_os = "android")))]
 #[path = "test_mic.rs"]
 mod mic;
+mod storage;
 #[cfg(any(test, target_os = "android"))]
 mod studio;
 const PHRASES: usize = 9;
@@ -62,13 +65,31 @@ pub fn android_main(app: android_activity::AndroidApp) {
         Box::new(move |cc| {
             fonts::load(&cc.egui_ctx);
             let mut client = Client::new(directory);
+            client.editor = Some(editor::Editor::new(app.clone()));
             client.studio = Some(studio::Studio::new(mic::Mic::new(app)));
             Ok(Box::new(client))
         }),
     );
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Query,
+    Filter,
+    Draft,
+}
+impl Field {
+    fn limit(self) -> usize {
+        match self {
+            Self::Query => 2048,
+            Self::Filter => 256,
+            Self::Draft => 1024,
+        }
+    }
+}
 struct Client {
+    #[cfg(target_os = "android")]
+    editor: Option<editor::Editor>,
     #[cfg(any(test, target_os = "android"))]
     studio: Option<studio::Studio>,
     session: Goldy,
@@ -86,16 +107,22 @@ struct Client {
     targets: Vec<cursor::Target>,
     draft: String,
     directory: Option<PathBuf>,
-    clock_offset: i32,
+    clock_override: Option<i32>,
+}
+
+fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
 }
 
 impl Client {
     fn new(directory: Option<PathBuf>) -> Self {
-        let mut session = directory
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p.join("goldy.json")).ok())
-            .and_then(|data| Goldy::restore(OWNER, &data).ok())
-            .unwrap_or_else(|| Goldy::new(OWNER).expect("stable local identity"));
+        let (mut session, clock_override) = directory
+            .as_deref()
+            .and_then(storage::load)
+            .unwrap_or_else(|| (Goldy::new(OWNER).expect("stable local identity"), None));
         let mode = if session.account.cursor.enabled {
             Mode::Guide
         } else {
@@ -106,6 +133,8 @@ impl Client {
         Self {
             #[cfg(any(test, target_os = "android"))]
             studio: None,
+            #[cfg(target_os = "android")]
+            editor: None,
             session,
             page: HOME,
             since: Instant::now(),
@@ -121,13 +150,17 @@ impl Client {
             targets: Vec::new(),
             draft,
             directory,
-            clock_offset: 0,
+            clock_override,
         }
     }
     fn now(&self) -> u64 {
         self.since.elapsed().as_millis() as u64
     }
     fn change_page(&mut self, page: usize) {
+        #[cfg(target_os = "android")]
+        if let Some(editor) = self.editor.as_mut() {
+            editor.cancel();
+        }
         #[cfg(any(test, target_os = "android"))]
         if let Some(studio) = self.studio.as_mut() {
             studio.cancel();
@@ -152,23 +185,95 @@ impl Client {
             .directory
             .as_ref()
             .ok_or("Storage is off. Choose a private data directory at launch.")?;
-        let text = self.session.snapshot()?;
-        std::fs::create_dir_all(dir).map_err(|_| "Storage unavailable.")?;
-        let temp = dir.join("goldy.json.tmp");
-        let mut file = std::fs::OpenOptions::new();
-        file.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            file.mode(0o600);
+        storage::save(dir, &self.session, self.clock_override)
+    }
+    fn offset_at(&self, now_ms: i64) -> Option<i32> {
+        storage::resolve_offset(self.clock_override, now_ms, |time| {
+            #[cfg(target_os = "android")]
+            {
+                self.studio.as_ref()?.device_offset(time)
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                let _ = time;
+                Some(0)
+            }
+        })
+    }
+    fn field_text(&mut self, field: Field) -> &mut String {
+        match field {
+            Field::Query => &mut self.query,
+            Field::Filter => &mut self.filter,
+            Field::Draft => &mut self.draft,
         }
-        let mut stream = file.open(&temp).map_err(|_| "Storage is busy.")?;
-        use std::io::Write;
-        stream
-            .write_all(text.as_bytes())
-            .and_then(|_| stream.sync_all())
-            .and_then(|_| std::fs::rename(&temp, dir.join("goldy.json")))
-            .map_err(|_| "Settings could not be saved.")
+    }
+    #[cfg(any(target_os = "android", test))]
+    fn accept_edit(&mut self, field: Field, value: Option<String>) {
+        self.selection = None;
+        if let Some(text) = value.filter(|s| {
+            s.chars().count() <= field.limit()
+                && !s.contains('\0')
+                && (field == Field::Draft || !s.contains(['\n', '\r']))
+        }) {
+            *self.field_text(field) = text;
+        } else {
+            self.message = "Couldn’t edit this field. Try again.".to_string();
+        }
+    }
+    #[cfg(target_os = "android")]
+    fn open_editor(&mut self, field: Field, ctx: &egui::Context) {
+        self.selection = None;
+        if let Some(studio) = self.studio.as_mut() {
+            studio.cancel();
+        }
+        let draft = self.field_text(field).clone();
+        if let Some(editor) = self.editor.as_mut() {
+            editor.open(field, draft, ctx);
+        }
+    }
+    fn input_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        field: Field,
+        hint: &str,
+        width: f32,
+    ) -> egui::Response {
+        #[cfg(target_os = "android")]
+        {
+            let value = self.field_text(field);
+            let label = if value.is_empty() {
+                hint
+            } else {
+                value.as_str()
+            };
+            let height = if field == Field::Draft { 144. } else { 50. };
+            let button = egui::Button::new(label).truncate();
+            let response = ui.add_sized([width, height], button);
+            if response.clicked() {
+                self.open_editor(field, ui.ctx());
+            }
+            response
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let value = self.field_text(field);
+            if field == Field::Draft {
+                return ui.add(
+                    egui::TextEdit::multiline(value)
+                        .char_limit(field.limit())
+                        .desired_rows(6)
+                        .desired_width(width),
+                );
+            }
+            let mut edit = egui::TextEdit::singleline(value)
+                .margin(egui::Margin::symmetric(12, 14))
+                .char_limit(field.limit())
+                .hint_text(hint);
+            if field == Field::Query {
+                edit = edit.vertical_align(Align::Center).id(egui::Id::new("ask"));
+            }
+            ui.add_sized([width, 50.], edit)
+        }
     }
     fn register(&mut self, label: Label, response: &egui::Response) {
         let rect = response.rect;
@@ -266,6 +371,9 @@ impl Client {
                         Label::Goals => self.change_page(GOALS),
                         Label::Voice => self.change_page(VOICE),
                         Label::Search => {
+                            #[cfg(target_os = "android")]
+                            self.open_editor(Field::Query, ctx);
+                            #[cfg(not(target_os = "android"))]
                             ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("ask")))
                         }
                         _ => self.message = "Please finish that step yourself.".into(),
@@ -276,11 +384,13 @@ impl Client {
             return;
         }
         self.selection = None;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as i64;
-        let result = self.session.typed(text, now, self.clock_offset);
+        let now = unix_ms();
+        let Some(offset) = self.offset_at(now) else {
+            self.message =
+                "I couldn’t read the device time zone. Choose an offset in Settings.".into();
+            return;
+        };
+        let result = self.session.typed(text, now, offset);
         if result.kind == "intent"
             && let Some(action) = result.proposals.as_array().and_then(|items| items.first())
         {
@@ -399,12 +509,7 @@ impl Client {
         });
         ui.label("Choose a routine for a small next step.");
         ui.add_space(10.);
-        ui.add_sized(
-            [ui.available_width(), 50.],
-            egui::TextEdit::singleline(&mut self.filter)
-                .margin(egui::Margin::symmetric(12, 14))
-                .hint_text("Search routines"),
-        );
+        self.input_field(ui, Field::Filter, "Search routines", ui.available_width());
         ui.add_space(10.);
         let needle = self.filter.to_lowercase();
         let all = catalog::routines();
@@ -588,11 +693,22 @@ impl Client {
         ui.heading("Display and language");
         let settings = &mut self.session.account.assistant.settings;
         ui.checkbox(&mut settings.dark_mode, "Dark theme");
-        ui.add(
-            egui::Slider::new(&mut self.clock_offset, -720..=840)
-                .step_by(15.)
-                .text("minutes from UTC"),
-        );
+        let mut automatic = self.clock_override.is_none();
+        let label = if cfg!(target_os = "android") {
+            "Use device time zone"
+        } else {
+            "Use UTC"
+        };
+        if ui.checkbox(&mut automatic, label).changed() {
+            self.clock_override = (!automatic).then(|| self.offset_at(unix_ms()).unwrap_or(0));
+        }
+        if let Some(minutes) = self.clock_override.as_mut() {
+            ui.add(
+                egui::Slider::new(minutes, storage::OFFSET_RANGE)
+                    .step_by(15.)
+                    .text("minutes from UTC"),
+            );
+        }
         if row(ui, "Save on this device").clicked() {
             self.message = match self.save() {
                 Ok(()) => "Saved on this device.".into(),
@@ -601,10 +717,7 @@ impl Client {
         }
         ui.add_space(12.);
         ui.label("Search languages");
-        ui.add_sized(
-            [ui.available_width(), 50.],
-            egui::TextEdit::singleline(&mut self.filter).margin(egui::Margin::symmetric(12, 14)),
-        );
+        self.input_field(ui, Field::Filter, "Search languages", ui.available_width());
         let query = self.filter.to_lowercase();
         for lang in catalog::languages() {
             if !lang.name.to_lowercase().contains(&query) && !lang.native.contains(&query) {
@@ -627,12 +740,7 @@ impl Client {
     fn drafts(&mut self, ui: &mut egui::Ui) {
         ui.heading("Your draft");
         ui.label("Review and edit locally. Nothing is posted.");
-        ui.add(
-            egui::TextEdit::multiline(&mut self.draft)
-                .char_limit(1024)
-                .desired_rows(6)
-                .desired_width(f32::INFINITY),
-        );
+        self.input_field(ui, Field::Draft, "Edit draft", ui.available_width());
         if self.session.account.assistant.life.preview.is_some()
             && row(ui, "Save the original plan to My goals").clicked()
         {
@@ -659,6 +767,10 @@ impl Client {
     }
 
     fn render(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "android")]
+        if let Some((field, result)) = self.editor.as_mut().and_then(|e| e.poll(ctx)) {
+            self.accept_edit(field, result);
+        }
         #[cfg(any(test, target_os = "android"))]
         if let Some(studio) = self.studio.as_mut() {
             studio.tick(ctx);
@@ -735,22 +847,17 @@ impl Client {
                 ui.add_space(8.);
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 80.).max(64.);
-                    let ask = ui.add_sized(
-                        [width, 50.],
-                        egui::TextEdit::singleline(&mut self.query)
-                            .margin(egui::Margin::symmetric(12, 14))
-                            .vertical_align(Align::Center)
-                            .id(egui::Id::new("ask"))
-                            .char_limit(2048)
-                            .hint_text(if self.page == PRACTICE {
-                                "Practice command"
-                            } else {
-                                "Ask Goldy"
-                            }),
-                    );
+                    let hint = if self.page == PRACTICE {
+                        "Practice command"
+                    } else {
+                        "Ask Goldy"
+                    };
+                    let ask = self.input_field(ui, Field::Query, hint, width);
                     self.register(Label::Search, &ask);
                     send = ui.add_sized([68., 50.], Button::new("Ask")).clicked()
-                        || (ask.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                        || (!cfg!(target_os = "android")
+                            && ask.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 });
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 16.) / 3.;

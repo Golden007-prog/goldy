@@ -50,7 +50,7 @@ impl Drop for Worker {
 
 pub(super) struct Studio {
     mic: Mic,
-    recording: Option<(Mode, Instant)>,
+    recording: Option<Mode>,
     worker: Option<Worker>,
     profile: Option<Arc<VoiceProfile>>,
     first: Option<Calibration>,
@@ -71,6 +71,14 @@ impl Studio {
             feedback: String::new(),
             mode: Mode::Reading,
         }
+    }
+    #[cfg(target_os = "android")]
+    pub(super) fn device_offset(&self, now_ms: i64) -> Option<i32> {
+        self.mic.device_offset(now_ms)
+    }
+    fn remaining(&self, mode: Mode, now: Instant) -> Option<u64> {
+        let elapsed = now.saturating_duration_since(self.mic.started_at()?);
+        Some(u64::from(mode.seconds()).saturating_sub(elapsed.as_secs()))
     }
     pub(super) fn cancel(&mut self) {
         if self.recording.take().is_some() || self.worker.is_some() {
@@ -157,7 +165,7 @@ impl Studio {
         }
         ctx.request_repaint_after(Duration::from_millis(90));
         if let Some(result) = self.mic.poll() {
-            if let Some((mode, _)) = self.recording.take() {
+            if let Some(mode) = self.recording.take() {
                 match result {
                     Ok(pcm) => self.evaluate(mode, pcm),
                     Err(e) => self.feedback = e,
@@ -198,12 +206,14 @@ impl Studio {
     }
     pub(super) fn ui(&mut self, ui: &mut egui::Ui) {
         ui.label("Private checks only. Recordings stay in memory and are discarded. Your voice match lasts until you close this app or choose Forget.");
-        if let Some((mode, started)) = self.recording {
-            ui.heading(format!(
-                "Listening · {} s",
-                u64::from(mode.seconds()).saturating_sub(started.elapsed().as_secs())
-            ));
-            ui.label(mode.instruction());
+        if let Some(mode) = self.recording {
+            if let Some(seconds) = self.remaining(mode, Instant::now()) {
+                ui.heading(format!("Listening · {seconds} s"));
+                ui.label(mode.instruction());
+            } else {
+                ui.heading("Preparing microphone…");
+                ui.label("Wait for Listening before you speak.");
+            }
             if row(ui, "Stop and cancel").clicked() {
                 self.cancel();
             }
@@ -254,7 +264,7 @@ impl Studio {
         if row(ui, button).clicked() {
             match self.mic.start(self.mode.seconds()) {
                 Ok(()) => {
-                    self.recording = Some((self.mode, Instant::now()));
+                    self.recording = Some(self.mode);
                     self.feedback.clear();
                     ui.ctx().request_repaint();
                 }
@@ -279,6 +289,28 @@ impl Drop for Studio {
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
+    #[test]
+    fn preparation_is_cancellable_and_does_not_shorten_the_prompt() {
+        let mut studio = Studio::new(Mic::default());
+        studio.recording = Some(Mode::Wake);
+        let opened = Instant::now() + Duration::from_millis(1450);
+        assert_eq!(studio.remaining(Mode::Wake, opened), None);
+        studio.cancel();
+        assert!(studio.mic.cancelled);
+        assert!(studio.recording.is_none());
+
+        let mut active = Studio::new(Mic::default());
+        active.recording = Some(Mode::Wake);
+        active.mic.started_at = Some(opened);
+        assert_eq!(active.remaining(Mode::Wake, opened), Some(5));
+        assert_eq!(
+            active.remaining(Mode::Wake, opened + Duration::from_millis(1200)),
+            Some(4)
+        );
+        active.cancel();
+        assert_eq!(active.remaining(Mode::Wake, opened), None);
+    }
+
     #[test]
     fn rehearsal_is_explicit_and_cancel_discards_late_work() {
         let mut studio = Studio::new(Mic::default());
