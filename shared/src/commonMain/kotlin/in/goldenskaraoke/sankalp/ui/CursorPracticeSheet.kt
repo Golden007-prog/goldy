@@ -131,7 +131,10 @@ private fun LessonBoard(state: CursorPractice.Lesson, submit: (String) -> Unit) 
             val outline = if (pointed && state.mark == CursorPractice.Mark.Circle) CircleShape else shape
             val border = if (pointed) Modifier.border(2.dp, ink, outline) else Modifier
             TextButton(onClick = { submit(command) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(border)
+                modifier = Modifier.fillMaxWidth().absolutePadding(
+                    left = if (number == 2) 32.dp else 0.dp,
+                    right = if (number == 1) 32.dp else 0.dp
+                ).heightIn(min = 48.dp).then(border)
                     .semantics { selected = pointed }) {
                 if (badge) Text(number.toString(), color = background,
                     modifier = Modifier.background(ink, CircleShape).padding(horizontal = 10.dp, vertical = 4.dp))

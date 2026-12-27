@@ -256,3 +256,27 @@ fn price_comparison_includes_delivery_and_reports_tradeoffs() {
     assert!(Offer::new("A", 100_000, 0, 1).is_none());
     assert!(Offer::new("A", 1, 1, 0).is_none());
 }
+
+#[test]
+fn lateral_movement_changes_selection_without_reusing_a_stale_target() {
+    let scenes = simulate(&script(&[
+        "Hey Goldy, point to Search",
+        "A little left",
+        "Tap that",
+        "A little right",
+        "A little right",
+        "Tap that",
+        "I'll take over",
+        "Goldy stop",
+    ]));
+    assert!(scenes[0].choosing);
+    assert_eq!(scenes[1].target, Some(PracticeTarget::Library));
+    assert_eq!(scenes[1].effects, 0);
+    assert_eq!(scenes[2].field, Some(PracticeTarget::Library));
+    assert_eq!(scenes[3].target, Some(PracticeTarget::Notes));
+    assert!(scenes[3].field.is_none());
+    assert!(scenes[4].target.is_none());
+    assert_eq!(scenes[5].effects, 1);
+    assert!(scenes[6].paused);
+    assert!(scenes[7].target.is_none());
+}

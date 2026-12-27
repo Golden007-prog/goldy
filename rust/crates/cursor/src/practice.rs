@@ -222,6 +222,21 @@ impl Practice {
             }) if s.choosing || s.target == Some(Notes) => {
                 s.point(Some(Library), "Search in Library.")
             }
+            // The two boxes are staggered. Horizontal corrections disambiguate
+            // them as well as up/down, and never inherit the old edit focus.
+            Some(Move {
+                direction: Direction::Left,
+            }) if s.choosing || s.target == Some(Notes) => {
+                s.point(Some(Library), "Search in Library.")
+            }
+            Some(Move {
+                direction: Direction::Right,
+            }) if s.choosing || s.target == Some(Library) => {
+                s.point(Some(Notes), "Search in Notes.")
+            }
+            Some(Move {
+                direction: Direction::Left | Direction::Right,
+            }) => s.point(None, "No other box there. Point to Search again."),
             Some(Move {
                 direction: Direction::Up,
             }) if s.target == Some(Notes) => s.point(Some(Library), "Search in Library."),

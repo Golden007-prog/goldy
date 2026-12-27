@@ -625,7 +625,16 @@ impl Client {
             let name = if i == 0 { "Library" } else { "Notes" };
             let active = self.lesson.target.as_ref() == Some(target);
             let button = Button::new(format!("{prefix}{name}    ·    Search")).selected(active);
-            let choice = ui.add_sized([ui.available_width(), 50.], button);
+            let width = ui.available_width();
+            let inset = (width * 0.18).min(64.);
+            let choice = ui
+                .horizontal(|ui| {
+                    if i == 1 {
+                        ui.add_space(inset);
+                    }
+                    ui.add_sized([(width - inset).max(48.), 50.], button)
+                })
+                .inner;
             if active {
                 ui.painter().circle_filled(
                     choice.rect.left_center() + vec2(20., 0.),
