@@ -78,6 +78,11 @@ android {
         }
     }
 
+    // The test app editor and its ACTION_SET_TEXT adapter exist only in debug builds.
+    listOf("release", "preview").forEach { variant ->
+        sourceSets.getByName(variant).java.srcDir("src/production/kotlin")
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

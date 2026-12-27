@@ -98,10 +98,6 @@ class FixtureActivity : Activity() {
         updateAudit()
     }
 
-    private fun markUnsafe() {
-        content.addView(label(getString(R.string.blocked)).apply { id = R.id.hazard })
-    }
-
     private fun start(scenario: Scenario) {
         cancelPending()
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(root.windowToken, 0)
@@ -114,7 +110,6 @@ class FixtureActivity : Activity() {
         updateAudit()
         val top = button(R.id.search_top, R.string.search) { choose(1) }
         val bottom = button(R.id.search_bottom, R.string.search) { choose(2) }
-        if (run.changed) markUnsafe()
         when (scenario) {
             Scenario.Pin -> {
                 content.addView(EditText(this).apply {
@@ -171,7 +166,7 @@ class FixtureActivity : Activity() {
             Scenario.Overlay -> dialog = AlertDialog.Builder(this)
                 .setTitle(R.string.goldy)
                 .setView(column().apply {
-                    addView(label(getString(R.string.blocked)).apply { id = R.id.hazard })
+                    addView(label(getString(R.string.blocked)))
                     addView(button(R.id.search_top, R.string.search, ::reject))
                 })
                 .setNegativeButton(android.R.string.cancel, null).show()
@@ -193,7 +188,6 @@ class FixtureActivity : Activity() {
                         }
                         else -> return@Runnable
                     }
-                    markUnsafe()
                 }
             }
             transition = change

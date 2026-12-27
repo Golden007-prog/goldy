@@ -7,7 +7,6 @@
     <item type="id" name="results" />
     <item type="id" name="result" />
     <item type="id" name="detail" />
-    <item type="id" name="hazard" />
     <item type="id" name="reset" />
     <item type="id" name="cases" />
 </resources>

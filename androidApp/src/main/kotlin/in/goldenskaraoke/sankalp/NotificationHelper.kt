@@ -44,7 +44,7 @@ object NotificationHelper {
         }
     }
 
-    fun buildNotification(context: Context, text: String = "Goldy Hands-Free active · Double-tap edge handle to stop"): Notification {
+    fun buildNotification(context: Context, text: String = "Goldy Hands-Free active · Tap Stop to pause"): Notification {
         ensureChannel(context)
         val openIntent = PendingIntent.getActivity(
             context,
@@ -65,6 +65,7 @@ object NotificationHelper {
             .setOngoing(true)
             .setContentIntent(openIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopIntent)
+            .addAction(R.drawable.ic_cursor, "Cursor", CursorTileService.pending(context))
             .build()
     }
 

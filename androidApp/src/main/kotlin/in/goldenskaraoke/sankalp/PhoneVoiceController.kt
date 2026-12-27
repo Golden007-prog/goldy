@@ -8,16 +8,12 @@ import `in`.goldenskaraoke.sankalp.brain.ReminderPolicy
 import `in`.goldenskaraoke.sankalp.brain.SnapRequest
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.app.ActivityManager
 import android.app.NotificationManager
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.graphics.Path
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -26,41 +22,24 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import android.os.StatFs
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
-import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import `in`.goldenskaraoke.sankalp.brain.BasicActions90kEngine
 import `in`.goldenskaraoke.sankalp.brain.BasicVoiceIntent
 import `in`.goldenskaraoke.sankalp.platform.encodeUrlParam
 import `in`.goldenskaraoke.sankalp.platform.normalizeWhatsAppDigits
-import `in`.goldenskaraoke.sankalp.workflow.WorkflowEngine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Goldy v4.1.0 Zero-Lag (<50ms) Full Android Phone Voice Controller.
- * Executes all 92,160+ basic voice action intents locally via BasicActions90kEngine
- * (open any app with 3-tier fuzzy+package+web fallback, YouTube search/play/shorts,
- * live voice typing & editing, alarms/timers, calls/WhatsApp/SMS, maps, gestures,
- * volume/media keys, torch/camera/selfie, quick settings panels, status readouts),
- * while strictly enforcing PAYMENT_GUARD_STOP on sensitive buttons and password/OTP fields.
- */
+/** Android adapter for preflighted voice and typed requests. Unverified targets stay manual. */
 object PhoneVoiceController {
-
-    private val SENSITIVE_TAP_RE = Regex(
-        "\\b(pay|upi|pin|otp|place order|proceed to pay|cvv|send money|transfer|confirm payment|checkout|debit)\\b",
-        RegexOption.IGNORE_CASE
-    )
 
     fun isEmergencyStop(transcript: String): Boolean = BasicActions90kEngine.isEmergencyStop(transcript)
 
@@ -76,6 +55,7 @@ object PhoneVoiceController {
 
     sealed class CommandOutcome {
         data class HandledLocally(val message: String) : CommandOutcome()
+        data class CursorFeedback(val message: String) : CommandOutcome()
         data object ArmDictationMode : CommandOutcome()
         data class NeedsKindleExplain(val spokenSentence: String) : CommandOutcome()
         data class NeedsCameraVision(val question: String) : CommandOutcome()
@@ -83,19 +63,29 @@ object PhoneVoiceController {
         data object EmergencyStop : CommandOutcome()
     }
 
-    fun executeDictatedPayload(context: Context, spokenText: String): String {
-        val clean = spokenText.trim()
-        if (CommandSafety.redactOtp(clean).second || CommandSafety.blocksCommand(clean)) return LocalCommands.BLOCKED
-        if (clean.isEmpty()) return "Nothing heard to type."
-        val a11y = SankalpAccessibilityService.instance
-        if (a11y != null) {
-            return a11y.typeTextIntoActiveOrVisibleField(clean, append = false, submitAfter = false).second
-        }
-        copyToClipboard(context, clean)
-        return "Copied \"$clean\" — turn on Touchless Screen Control to type directly."
-    }
+    fun executeDictatedPayload(context: Context, spokenText: String): String =
+        LocalDraftPreview.show(context, spokenText)
 
     fun executeLocalOrRoute(context: Context, rawTranscript: String): CommandOutcome {
+        NativeActionPolicy.halt(rawTranscript)?.let { reason ->
+            SnapchatSupport.clearPreview()
+            GoldyCursor.clear()
+            return if (reason == "__STOP__") CommandOutcome.EmergencyStop else CommandOutcome.HandledLocally(reason)
+        }
+        if (GoldyCursor.recognizes(rawTranscript)) {
+            SnapchatSupport.clearPreview()
+            val result = LocalCommands.handleChecked(rawTranscript, cursorActive = GoldyCursor.active) { Step.Halt(LocalCommands.UNSUPPORTED) }
+            if (result == "__STOP__") {
+                GoldyCursor.clear()
+                return CommandOutcome.EmergencyStop
+            }
+            if (result != null) {
+                GoldyCursor.clear()
+                return CommandOutcome.CursorFeedback(result)
+            }
+            return CommandOutcome.CursorFeedback(GoldyCursor.handle(context, rawTranscript))
+        }
+        if (GoldyCursor.active) GoldyCursor.clear()
         `in`.goldenskaraoke.sankalp.brain.GoalStarter.route(rawTranscript, ReminderReceiver.currentOwner(context))?.let {
             return CommandOutcome.HandledLocally(it)
         }
@@ -169,7 +159,7 @@ object PhoneVoiceController {
         // Do not let a generic tap, keyboard submit or screenshot bypass the verified camera path.
         val privateAction = when (intent) {
             is BasicVoiceIntent.ClickOnScreen -> !intent.paymentBlocked
-            is BasicVoiceIntent.TypeText -> intent.submitAfter
+            is BasicVoiceIntent.TypeText, BasicVoiceIntent.StartDictationMode -> true
             is BasicVoiceIntent.EditFieldAction -> intent.op == "enter"
             is BasicVoiceIntent.SystemGlobal -> intent.action == "screenshot"
             is BasicVoiceIntent.ScreenReadOrExplain -> true
@@ -186,26 +176,18 @@ object PhoneVoiceController {
 
             is BasicVoiceIntent.InAppControl -> CommandOutcome.HandledLocally("__NAV__:${intent.routeOrOp}|${intent.confirmation}")
 
-            is BasicVoiceIntent.StartDictationMode -> CommandOutcome.ArmDictationMode
+            is BasicVoiceIntent.StartDictationMode ->
+                if (LocalDraftPreview.available(context)) CommandOutcome.ArmDictationMode
+                else CommandOutcome.HandledLocally(NativeActionPolicy.NO_FIELD)
 
-            is BasicVoiceIntent.TypeText -> {
-                if (a11y != null) {
-                    val (_, msg) = a11y.typeTextIntoActiveOrVisibleField(intent.text, intent.append, intent.submitAfter)
-                    CommandOutcome.HandledLocally(msg)
-                } else {
-                    if (CommandSafety.redactOtp(intent.text).second) return CommandOutcome.HandledLocally(LocalCommands.BLOCKED)
-                    copyToClipboard(context, intent.text)
-                    CommandOutcome.HandledLocally("Copied \"${intent.text}\" — enable Touchless Screen Control to auto-type.")
-                }
-            }
+            is BasicVoiceIntent.TypeText -> CommandOutcome.HandledLocally(
+                if (intent.submitAfter) "Review and submit text yourself. Nothing was typed."
+                else LocalDraftPreview.show(context, intent.text)
+            )
 
-            is BasicVoiceIntent.EditFieldAction -> {
-                if (a11y == null) {
-                    CommandOutcome.HandledLocally("Enable Touchless Screen Control to edit text by voice.")
-                } else {
-                    CommandOutcome.HandledLocally(a11y.performFieldEditAction(intent.op))
-                }
-            }
+            is BasicVoiceIntent.EditFieldAction -> CommandOutcome.HandledLocally(
+                "Use the keyboard in the selected field. Nothing was changed."
+            )
 
             is BasicVoiceIntent.OpenApp -> {
                 val ok = if (intent.packageHint == "com.sec.android.app.camera") SystemCamera.open(context)
@@ -259,20 +241,15 @@ object PhoneVoiceController {
                 CommandOutcome.HandledLocally(msg)
             }
 
-            is BasicVoiceIntent.GestureMove -> {
-                val msg = performGestureMove(a11y, intent.direction)
-                CommandOutcome.HandledLocally(msg)
-            }
+            is BasicVoiceIntent.GestureMove -> CommandOutcome.HandledLocally(
+                NativeListScroll.request(a11y, rawTranscript)
+            )
 
-            is BasicVoiceIntent.ClickOnScreen -> {
-                if (intent.paymentBlocked || BasicActions90kEngine.isSensitiveTapLabel(intent.targetLabel)) {
-                    CommandOutcome.HandledLocally(LocalCommands.BLOCKED)
-                } else {
-                    val ok = clickNodeByLabel(a11y?.rootInActiveWindow, intent.targetLabel, intent.longPress)
-                    if (ok) CommandOutcome.HandledLocally("${if (intent.longPress) "Held" else "Tapped"} ${intent.targetLabel}.")
-                    else CommandOutcome.HandledLocally("Could not find '${intent.targetLabel}' on screen.")
-                }
-            }
+            // Named navigation requests were handled by Cursor. No legacy label or coordinate fallback.
+            is BasicVoiceIntent.ClickOnScreen -> CommandOutcome.HandledLocally(
+                if (intent.paymentBlocked || BasicActions90kEngine.isSensitiveTapLabel(intent.targetLabel))
+                    LocalCommands.BLOCKED else "Use a supported Goldy Cursor control, or tap it yourself."
+            )
 
             is BasicVoiceIntent.AudioMediaControl -> {
                 CommandOutcome.HandledLocally(handleAudioMedia(context, audio, intent.op, intent.percent))
@@ -330,7 +307,7 @@ object PhoneVoiceController {
                 "explain_sentence" -> CommandOutcome.NeedsKindleExplain(intent.spokenText)
                 "read_screen" -> {
                     val summary = a11y?.readVisibleScreenText().orEmpty()
-                    if (summary.isBlank()) CommandOutcome.HandledLocally("Enable Touchless Screen Control to read screens aloud.")
+                    if (summary.isBlank()) CommandOutcome.HandledLocally("I couldn’t verify any controls in an approved app.")
                     else CommandOutcome.HandledLocally(summary)
                 }
                 else -> CommandOutcome.NeedsAssistant(rawTranscript)
@@ -365,12 +342,13 @@ object PhoneVoiceController {
             }
         }
 
-        // Tier 2: Exact normalized launcher label only
-        val needle = normalizeAppToken(cleanAppName)
-        if (needle.isNotBlank()) {
+        // A missing known app must never fall back to a lookalike with a matching display name.
+        val needle = cleanAppName.trim()
+        if (pkgToTry == null && needle.length in 2..80) {
             val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val apps = runCatching { pm.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
-            val match = apps.firstOrNull { normalizeAppToken(it.loadLabel(pm).toString()) == needle }
+            val match = apps.filter { it.loadLabel(pm).toString().trim().equals(needle, ignoreCase = true) }
+                .distinctBy { it.activityInfo.packageName }.singleOrNull()
             if (match != null) {
                 val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
                 if (launch != null) {
@@ -389,9 +367,6 @@ object PhoneVoiceController {
         }
         return false
     }
-
-    private fun normalizeAppToken(s: String): String =
-        s.lowercase().replace(Regex("[^a-z0-9]"), "")
 
     private fun openYouTube(context: Context, query: String, shortsOnly: Boolean) {
         val ytPkg = "com.google.android.youtube"
@@ -482,46 +457,39 @@ object PhoneVoiceController {
     }
 
     private fun placeCallSmart(context: Context, target: String, speaker: Boolean): String {
-        val phone = lookupContactPhone(context, target)
-        if (phone.isNullOrBlank()) {
-            val opened = runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            return if (opened.isSuccess) "Choose the right contact in the phone app." else "Couldn’t open the phone app."
+        val number = lookupContactPhone(context, target)
+        val launched = NativeActionPolicy.prepareCall(number) { clean ->
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.isSuccess
         }
-        val clean = phone.filter { it.isDigit() || it == '+' }
-        val isEmergencyCode = CommandSafety.isEmergencyNumber(clean) || clean.length < 6
-        val hasCallPerm = !isEmergencyCode && ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
-        val action = if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        val launched = runCatching {
-            context.startActivity(Intent(action, Uri.parse("tel:$clean")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return when {
+            !launched -> "Couldn’t open the phone app."
+            number == null -> "Choose the right contact in the phone app."
+            speaker -> "Check the number, place the call and choose Speaker in the phone app."
+            else -> "Check the number and place the call in the phone app."
         }
-        if (launched.isFailure) return "Couldn’t open the phone app."
-        if (speaker && hasCallPerm) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                runCatching {
-                    val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    @Suppress("DEPRECATION")
-                    am.isSpeakerphoneOn = true
-                }
-            }, 900L)
-        }
-        return if (hasCallPerm) "Calling $target${if (speaker) " on speaker" else ""}." else "Ready to dial $target."
     }
 
     private fun sendMessageSmart(context: Context, channel: String, recipient: String, message: String): String {
+        if (!NativeActionPolicy.canPreview(message)) return LocalCommands.BLOCKED
         val phone = lookupContactPhone(context, recipient) ?: return "Please use a full phone number or a unique contact name."
+        if (CommandSafety.isEmergencyNumber(phone)) return NativeActionPolicy.MANUAL
         return if (channel == "sms") {
             val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${phone.filter { it.isDigit() || it == '+' }}")).apply {
                 putExtra("sms_body", message)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runCatching { context.startActivity(i) }
-            "Opened SMS to $recipient."
+            if (runCatching { context.startActivity(i) }.isSuccess) "Review your draft in Messages."
+            else "Couldn’t open Messages."
         } else {
             val digits = normalizeWhatsAppDigits(phone)
             val enc = encodeUrlParam(message)
             val url = if (digits.isNotBlank()) "https://wa.me/$digits?text=$enc" else "https://wa.me/?text=$enc"
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            "Opened WhatsApp draft for $recipient."
+            val draft = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.whatsapp").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(draft) }.isSuccess) "Review your draft in WhatsApp."
+            else "Couldn’t open WhatsApp."
         }
     }
 
@@ -596,58 +564,17 @@ object PhoneVoiceController {
     }
 
     private fun performGlobalKey(a11y: SankalpAccessibilityService?, action: String): String {
-        if (a11y == null) return "Enable Touchless Screen Control for phone navigation."
-        val ok = when (action) {
-            "home" -> a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-            "back" -> a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            "recents" -> a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
-            "switch_app" -> {
-                a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
-                Handler(Looper.getMainLooper()).postDelayed({
-                    a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
-                }, 160L)
-                true
-            }
-            "notifications" -> a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
-            "quick_settings" -> a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
-            "screenshot" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
-            } else false
-            "lock_screen" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
-            } else false
-            "split_screen" -> a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
-            "power_menu" -> a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
-            else -> false
+        if (a11y == null) return "Use the navigation controls on your phone."
+        val key = when (action) {
+            "home" -> AccessibilityService.GLOBAL_ACTION_HOME
+            "back" -> AccessibilityService.GLOBAL_ACTION_BACK
+            "recents", "switch_app" -> AccessibilityService.GLOBAL_ACTION_RECENTS
+            else -> return NativeActionPolicy.MANUAL
         }
-        return if (ok) "Done: ${action.replace('_', ' ')}." else "Action not supported on this screen."
-    }
-
-    private fun performGestureMove(a11y: SankalpAccessibilityService?, dir: String): String {
-        if (a11y == null) return "Enable Touchless Screen Control to scroll by voice."
-        when (dir) {
-            "scroll_down" -> performSwipe(a11y, 0.5f, 0.78f, 0.5f, 0.25f)
-            "scroll_up" -> performSwipe(a11y, 0.5f, 0.25f, 0.5f, 0.78f)
-            "scroll_top" -> repeat(3) { i ->
-                Handler(Looper.getMainLooper()).postDelayed({ performSwipe(a11y, 0.5f, 0.22f, 0.5f, 0.85f, 180L) }, i * 240L)
-            }
-            "scroll_bottom" -> repeat(3) { i ->
-                Handler(Looper.getMainLooper()).postDelayed({ performSwipe(a11y, 0.5f, 0.84f, 0.5f, 0.18f, 180L) }, i * 240L)
-            }
-            "swipe_left" -> performSwipe(a11y, 0.86f, 0.5f, 0.14f, 0.5f)
-            "swipe_right" -> performSwipe(a11y, 0.14f, 0.5f, 0.86f, 0.5f)
-            "next_reel" -> performSwipe(a11y, 0.5f, 0.82f, 0.5f, 0.16f, 190L)
-            "prev_reel" -> performSwipe(a11y, 0.5f, 0.18f, 0.5f, 0.84f, 190L)
-            "refresh" -> performSwipe(a11y, 0.5f, 0.22f, 0.5f, 0.75f, 340L)
-        }
-        return when (dir) {
-            "scroll_down" -> "Scrolling down."
-            "scroll_up" -> "Scrolling up."
-            "next_reel" -> "Next video."
-            "prev_reel" -> "Previous video."
-            "refresh" -> "Refreshing page."
-            else -> "Done."
-        }
+        // Never double-press Recents or automate through an intervening system window.
+        return if (NativeListScroll.canNavigate(a11y) && a11y.performGlobalAction(key)) {
+            if (action == "switch_app") "Choose the next app in Recents." else "Navigation requested."
+        } else "Use the navigation controls on your phone."
     }
 
     private fun handleAudioMedia(context: Context, audio: AudioManager, op: String, pct: Int): String = when (op) {
@@ -775,40 +702,9 @@ object PhoneVoiceController {
             val totalMb = mi.totalMem / (1024L * 1024L)
             "Available RAM: ${String.format(Locale.US, "%.1f", freeMb / 1024.0)} GB of ${String.format(Locale.US, "%.1f", totalMb / 1024.0)} GB."
         }.getOrDefault("Memory info unavailable.")
-        "clipboard" -> runCatching {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val raw = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-            if (raw.isBlank()) "Your clipboard is empty."
-            else {
-                val (redacted, blocked) = WorkflowEngine.redactSensitiveOtp(raw)
-                if (blocked) "Clipboard contains a sensitive code (redacted for safety): ${redacted.take(120)}"
-                else "Clipboard says: ${raw.take(160)}"
-            }
-        }.getOrDefault("Could not read clipboard.")
-        "clear_clipboard" -> runCatching {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
-            else cm.setPrimaryClip(ClipData.newPlainText("", ""))
-            "Clipboard cleared."
-        }.getOrDefault("Clipboard cleared.")
-        else -> "Phone status looks good."
-    }
-
-    private fun copyToClipboard(context: Context, text: String) {
-        runCatching {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Goldy", text))
-        }
-    }
-
-    private fun performSwipe(a11y: SankalpAccessibilityService, x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 260L) {
-        val dm = a11y.resources.displayMetrics
-        val path = Path().apply {
-            moveTo(x1 * dm.widthPixels, y1 * dm.heightPixels)
-            lineTo(x2 * dm.widthPixels, y2 * dm.heightPixels)
-        }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
-        a11y.dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        // Clipboard material can be private even when it contains no recognizable code.
+        "clipboard", "clear_clipboard" -> "Open your keyboard’s clipboard to review or clear it."
+        else -> "That phone status is unavailable."
     }
 
     private fun setTorch(context: Context, on: Boolean) {
@@ -817,25 +713,5 @@ object PhoneVoiceController {
             val id = cm.cameraIdList.firstOrNull() ?: return
             cm.setTorchMode(id, on)
         }
-    }
-
-    fun clickNodeByLabel(root: AccessibilityNodeInfo?, targetLabel: String, longPress: Boolean = false): Boolean {
-        if (root == null || targetLabel.isBlank() || CommandSafety.isSensitiveLabel(targetLabel)) return false
-        val needle = targetLabel.lowercase().trim()
-        var found: AccessibilityNodeInfo? = null
-        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 15 || found != null) return
-            val txt = (node.text ?: node.contentDescription)?.toString()?.lowercase().orEmpty()
-            if (txt.isNotBlank() && txt.contains(needle) && !SENSITIVE_TAP_RE.containsMatchIn(txt)) {
-                val target = if (node.isClickable || (longPress && node.isLongClickable)) node else node.parent
-                if (target != null && !SankalpAccessibilityService.isUnsafeActionTarget(node) &&
-                    !SankalpAccessibilityService.isUnsafeActionTarget(target)) found = target
-                return
-            }
-            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
-        }
-        walk(root, 0)
-        val act = if (longPress) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
-        return found?.performAction(act) == true
     }
 }

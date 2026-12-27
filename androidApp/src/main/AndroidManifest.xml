@@ -4,6 +4,8 @@
 
     <!-- Core Network, Voice, Camera & Overlay -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -20,7 +22,6 @@
     <!-- Goldy v4.0 Touchless SIM & WhatsApp Call Autopilot + Audio Routing -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
-    <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
@@ -88,7 +89,16 @@
                 <data android:scheme="https" android:host="goldenskaraoke.in" android:pathPrefix="/auth/callback" />
                 <data android:scheme="https" android:host="goldenskaraoke.in" android:pathPrefix="/u" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/cursor_shortcuts" />
         </activity>
+
+        <service android:name=".CursorTileService" android:exported="true"
+            android:label="@string/cursor_shortcut" android:icon="@drawable/ic_cursor"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <activity
             android:name=".TouchlessCameraVisionActivity"

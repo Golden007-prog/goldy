@@ -1,6 +1,8 @@
 package `in`.goldenskaraoke.sankalp
 
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
+import `in`.goldenskaraoke.sankalp.brain.CursorOptions
+import `in`.goldenskaraoke.sankalp.brain.CursorControls
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.Context
@@ -35,6 +37,8 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     private lateinit var bridge: PlatformBridge
     private var fallbackVoiceEngine: GoldyTouchlessVoiceEngine? = null
     private val themePrefListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+        if (key == null || key == "auth_user_id" || key.startsWith(CursorOptions.PREFIX) ||
+            (key == "auth_access_token" && sp.getString(key, null).isNullOrBlank())) GoldyCursor.clear()
         if (key == "auth_user_id" || key == null) {
             NotificationHelper.dismissReminders(applicationContext)
             fallbackVoiceEngine?.stop()
@@ -94,11 +98,23 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     override fun onResume() {
         super.onResume()
+        GoldyCursor.clear()
         SkydiveOverlayService.appForeground = true
         ensureHandsFreeListenerActive("en-IN")
     }
 
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) GoldyCursor.clear()
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) GoldyCursor.clear()
+    }
+
     override fun onPause() {
+        GoldyCursor.clear()
         SkydiveOverlayService.appForeground = false
         fallbackVoiceEngine?.stop()
         super.onPause()
@@ -133,7 +149,20 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
                     context = applicationContext,
                     onCommand = foreground@{ cmd ->
                         val owner = ReminderReceiver.currentOwner(this@MainActivity) ?: return@foreground
-                        `in`.goldenskaraoke.sankalp.network.Conversation.foregroundRequests.tryEmit(owner to cmd)
+                        if (GoldyCursor.recognizes(cmd)) {
+                            // Complete the owner-checked cursor action before the engine decides
+                            // whether to arm a short cursor-only follow-up. Never queue a tap.
+                            val result = executeLocalVoiceCommand(cmd, locale)
+                            if (result?.startsWith(CursorControls.FEEDBACK) == true && GoldyCursor.speak(this))
+                                AndroidAudioCoordinator.speakQuickLocal(result.removePrefix(CursorControls.FEEDBACK))
+                            else if (result == "__STOP__") AndroidAudioCoordinator.stopAllVoiceNow()
+                            return@foreground
+                        }
+                        if (hasWindowFocus()) `in`.goldenskaraoke.sankalp.network.Conversation.foregroundRequests.tryEmit(
+                            `in`.goldenskaraoke.sankalp.network.Conversation.ForegroundRequest(
+                                owner, cmd, AndroidAudioCoordinator.interruptionEpoch
+                            )
+                        )
                     },
                     onEmergencyStop = { AndroidAudioCoordinator.stopAllVoiceNow() },
                     onPauseSpeechOnly = { GoldyClonedCallAutopilot.onUserStartTalking(this) },
@@ -149,6 +178,7 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
             AndroidAudioCoordinator.onPauseBackgroundVoice = { fallbackVoiceEngine?.pauseTemporarily() }
             AndroidAudioCoordinator.onResumeBackgroundVoice = { fallbackVoiceEngine?.resumeIfActive() }
             AndroidAudioCoordinator.onEmergencyStopAll = {
+                GoldyCursor.clear()
                 fallbackVoiceEngine?.stop()
                 GoldyClonedCallAutopilot.stop(applicationContext)
             }
@@ -160,6 +190,11 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     private fun deliverGoal(source: Intent?) {
         if (ReminderReceiver.currentOwner(this) == null || source == null) return
+        if (source.action == CursorTileService.ACTION) {
+            source.action = null
+            LocalCommands.pendingNavigation.value = "${LocalCommands.NAV}voice:cursor|"
+            return
+        }
         val route = `in`.goldenskaraoke.sankalp.brain.ReminderPolicy.destination(source.getStringExtra(ReminderReceiver.ROUTE)) ?: return
         source.removeExtra(ReminderReceiver.ROUTE)
         LocalCommands.pendingNavigation.value = "${LocalCommands.NAV}$route|"
@@ -354,6 +389,11 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     override fun verifyCommandVoice(wav: ByteArray): Boolean =
         VoiceIdentityVerifier.verifyIsOwner(applicationContext, wav).first
 
+    override fun verifyTrialCommand(wav: ByteArray, onOverlap: () -> Unit): Boolean =
+        VoiceIdentityVerifier.verifyIsOwner(applicationContext, wav, onOverlap).first
+
+    override fun manualCaptureAllowed(): Boolean = GoldyClonedCallAutopilot.activeSession() == null
+
     override fun isOwnerVoiceEnrolled(): Boolean = VoiceIdentityVerifier.isEnrolled(this)
     override fun isOwnerVoiceLockEnabled(): Boolean = VoiceIdentityVerifier.isOwnerLockEnabled(this)
     override fun setOwnerVoiceOnlyLock(enabled: Boolean) {
@@ -362,6 +402,7 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
     }
 
     override fun setTouchlessAlwaysListening(enabled: Boolean, locale: String) {
+        if (!enabled) GoldyCursor.clear()
         if (enabled && (!VoiceIdentityVerifier.isReadyForHandsFree(this) ||
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)) return
         getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
@@ -408,6 +449,10 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
             is PhoneVoiceController.CommandOutcome.NeedsKindleExplain -> "__KINDLE__"
             is PhoneVoiceController.CommandOutcome.NeedsCameraVision -> {
                 UniversalCameraHudController.ask(this, out.question, locale)
+            }
+            is PhoneVoiceController.CommandOutcome.CursorFeedback -> {
+                AndroidAudioCoordinator.lastActionSummary = out.message
+                CursorControls.FEEDBACK + out.message
             }
             is PhoneVoiceController.CommandOutcome.HandledLocally -> {
                 AndroidAudioCoordinator.lastActionSummary = out.message.substringAfter("|")
