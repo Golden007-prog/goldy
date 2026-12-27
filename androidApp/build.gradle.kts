@@ -30,6 +30,8 @@ val keystoreProps = Properties().apply {
 android {
     namespace = "in.goldenskaraoke.sankalp"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("rust-jni"))
     // The optional hardware check uses synthetic fixtures supplied only to the instrumented test APK.
     // Android instrumentation inherits the signing identity of its subject. Keep the
     // workstation's release tests, but never ask an unprivileged runner for that identity.
@@ -148,3 +150,5 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.0")
     testImplementation("junit:junit:4.13.2")
 }
+
+apply(from = rootProject.file("rust/android.gradle.kts"))

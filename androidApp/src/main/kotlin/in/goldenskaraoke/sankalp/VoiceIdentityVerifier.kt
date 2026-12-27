@@ -21,7 +21,6 @@ object VoiceIdentityVerifier {
     private const val KEY_LOCK = "owner_only_lock_v42"
     private const val KEY_REF_B64 = "owner_ref_wav_b64"
     private const val REF_FILE_NAME = "owner_ref_voice.b64"
-    private const val SAMPLE_RATE = 16000
 
     // A signed-in upgrade retains its existing print and private WAV in place.
     // Never let the next login claim unowned files left by a signed-out install.
@@ -128,30 +127,40 @@ object VoiceIdentityVerifier {
         val owner = ReminderReceiver.currentOwner(context) ?: return null
         val slot = accountSlot(context) ?: return null
         val epoch = AndroidAudioCoordinator.interruptionEpoch
-        val pcm = wavToPcm16(wavBytes) ?: return null
+        fun live() = !Thread.currentThread().isInterrupted && accountSlot(context) == slot &&
+            ReminderReceiver.currentOwner(context) == owner && epoch == AndroidAudioCoordinator.interruptionEpoch
+        val profile = runCatching {
+            GoldyRust.enrollVoice(wavBytes) { samples ->
+                try {
+                    if (!live()) null else SpeakerEncoder.encode(context, samples)?.takeIf { live() }
+                } finally { samples.fill(0f) }
+            }
+        }.getOrNull() ?: return null
         val vec: FloatArray
-        val speaker: FloatArray
+        val bytes = java.nio.ByteBuffer.allocate(SpeakerGate.PROFILE_SIZE * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         try {
-            if (pcm.size < SAMPLE_RATE * 8) return null
-            vec = extractVoiceprint(pcm, minFrames = 32) ?: return null
+            if (!live() || profile.size != 20 + SpeakerGate.PROFILE_SIZE) return null
+            vec = profile.copyOfRange(0, 20)
+            if (!HandsFreePolicy.valid(vec)) return null
             if (expectedPrint != null) {
                 val original = HandsFreePolicy.decodePrint(expectedPrint) ?: return null
                 if (owner != expectedOwner || vec.indices.any { kotlin.math.abs(original[it] - vec[it]) > .000006f }) return null
             }
-            speaker = SpeakerGate.enrol(pcm) { SpeakerEncoder.encode(context, it) } ?: return null
-        } finally { pcm.fill(0) }
-        val bytes = java.nio.ByteBuffer.allocate(speaker.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        speaker.forEach { bytes.putFloat(it) }
+            val speaker = profile.copyOfRange(20, profile.size)
+            try {
+                if (!SpeakerGate.validProfile(speaker)) return null
+                speaker.forEach { bytes.putFloat(it) }
+            } finally { speaker.fill(0f) }
+        } finally { profile.fill(0f) }
         val serialized = vec.joinToString(",") { "%.5f".format(Locale.ROOT, it) }
-        if (Thread.currentThread().isInterrupted || accountSlot(context) != slot ||
-            ReminderReceiver.currentOwner(context) != owner || epoch != AndroidAudioCoordinator.interruptionEpoch) return null
+        if (!live()) return null
         if (expectedPrint != null && (getOwnerPrintJson(context) != expectedPrint || !canRefresh(context))) return null
         // A legacy 20-value print alone cannot authorize uploads or commands. Replace the two
         // representations atomically after the whole enrollment passed consistency checks.
         AndroidAudioCoordinator.invalidateCapturedAudio()
         val saved = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_PRINT + slot, "[$serialized]")
-            .putString(KEY_SPEAKER + slot, Base64.encodeToString(bytes.array(), Base64.NO_WRAP))
+            .putString(KEY_SPEAKER + slot, Base64.encodeToString(bytes.array(), Base64.NO_WRAP).also { bytes.array().fill(0) })
             .putBoolean(KEY_LOCK + slot, true)
             .putBoolean("always_listen_v43", false)
             .commit()
@@ -167,75 +176,48 @@ object VoiceIdentityVerifier {
     // Only the two isolated setup samples and the local acknowledgment may use this path.
     // It must never authorize a command, call, text entry, or cloud transcription.
     fun verifyWakeOnly(context: Context, wavBytes: ByteArray): Boolean =
-        verify(context, wavBytes, acknowledgementOnly = true).first
+        verify(context, wavBytes, mode = 2)
 
-    // Preserve the existing pause path so the extra speaker veto never blocks an emergency stop.
     fun verifyStopOnly(context: Context, wavBytes: ByteArray): Boolean =
-        verify(context, wavBytes, acknowledgementOnly = true, stopOnly = true).first
+        verify(context, wavBytes, mode = 3)
 
-    fun verifyIsOwner(context: Context, wavBytes: ByteArray, onOverlap: () -> Unit = {}): Pair<Boolean, Float> =
-        verify(context, wavBytes, acknowledgementOnly = false, onOverlap = onOverlap)
+    fun verifyIsOwner(context: Context, wavBytes: ByteArray, onOverlap: () -> Unit = {}): Boolean =
+        verify(context, wavBytes, mode = 1, onOverlap = onOverlap)
 
     internal fun verifyActiveCommand(
         context: Context, wavBytes: ByteArray, stillCurrent: () -> Boolean, onOverlap: () -> Unit
-    ): Pair<Boolean, Float> =
-        verify(context, wavBytes, acknowledgementOnly = false, stillCurrent = stillCurrent, onOverlap = onOverlap)
+    ): Boolean = verify(context, wavBytes, mode = 1, stillCurrent = stillCurrent, onOverlap = onOverlap)
 
     private fun verify(
-        context: Context, wavBytes: ByteArray, acknowledgementOnly: Boolean, stopOnly: Boolean = false,
+        context: Context, wavBytes: ByteArray, mode: Int,
         stillCurrent: () -> Boolean = { true }, onOverlap: () -> Unit = {}
-    ): Pair<Boolean, Float> {
-        val owner = ReminderReceiver.currentOwner(context) ?: return false to 0f
-        val slot = accountSlot(context) ?: return false to 0f
-        if (!isOwnerLockEnabled(context)) return false to 0f
+    ): Boolean {
+        val owner = ReminderReceiver.currentOwner(context) ?: return false
+        val slot = accountSlot(context) ?: return false
         val reference = getOwnerPrintJson(context)
-        val stored = HandsFreePolicy.decodePrint(reference) ?: return false to 0f
-        val speaker = readSpeaker(context, slot) ?: return false to 0f
-        val pcm = wavToPcm16(wavBytes) ?: return false to 0f
-        try {
-            // An isolated wake sample can be quiet. Bounded gain never applies to transcription,
-            // calls or actions. Both enrolled speaker profiles are checked for a wake.
-            if (acknowledgementOnly) WakeGain.normalize(pcm)
-            val probe = extractVoiceprint(pcm) ?: return false to 0f
-            val sim = HandsFreePolicy.similarity(stored, probe)
-            val accepted = when {
-                stopOnly -> sim >= HandsFreePolicy.MIN_SIMILARITY ||
-                    WakeSpeaker.accepts(speaker, pcm, sim) { SpeakerEncoder.encode(context, it) }
-                acknowledgementOnly -> WakeSpeaker.accepts(speaker, pcm, sim) { SpeakerEncoder.encode(context, it) }
-                sim < HandsFreePolicy.MIN_SIMILARITY -> false
-                else -> SpeakerGate.accepts(speaker, pcm) { samples ->
-                    if (!stillCurrent()) null else SpeakerEncoder.encode(context, samples)?.takeIf { stillCurrent() }
-                }
+        val settings = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val pair = settings.getString(KEY_SPEAKER + slot, null) ?: return false
+        val user = context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
+        val overlap = user.getString("voice_overlap_$owner", "") != "off"
+        fun live() = stillCurrent() && owner == ReminderReceiver.currentOwner(context) &&
+            slot == accountSlot(context) && isOwnerLockEnabled(context) &&
+            pair == settings.getString(KEY_SPEAKER + slot, null) && reference == getOwnerPrintJson(context) &&
+            overlap == (user.getString("voice_overlap_$owner", "") != "off")
+        if (!live()) return false
+        val verdict = runCatching {
+            GoldyRust.checkVoice(wavBytes, reference, pair, mode, overlap) { samples ->
+                try {
+                    if (!live()) null else SpeakerEncoder.encode(context, samples)?.takeIf { live() }
+                } finally { samples.fill(0f) }
             }
-            if (!accepted || !stillCurrent()) return false to sim
-            if (!acknowledgementOnly &&
-                context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
-                    .getString("voice_overlap_$owner", "") != "off" && ConcurrentSpeech.suspected(pcm)) {
-                onOverlap()
-                return false to sim
-            }
-            return (owner == ReminderReceiver.currentOwner(context) && slot == accountSlot(context) && isOwnerLockEnabled(context) &&
-                reference == getOwnerPrintJson(context) && speaker.contentEquals(readSpeaker(context, slot))) to sim
-        } finally { pcm.fill(0) }
+        }.getOrDefault(0)
+        if (!live()) return false
+        if (mode == 1 && verdict == 4) onOverlap()
+        return verdict == mode
     }
 
     private fun loadStoredPrint(context: Context): FloatArray? {
         return HandsFreePolicy.decodePrint(getOwnerPrintJson(context))
-    }
-
-    private fun wavToPcm16(wav: ByteArray): ShortArray? {
-        // Every enrollment and VAD capture is produced by AndroidAudioCoordinator.wrapPcmAsWav.
-        val header = 44
-        if (wav.size <= header || wav.size % 2 != 0 || wav.size > 3_000_000) return null
-        val fmt = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        if (fmt.getInt(0) != 0x46464952 || fmt.getInt(8) != 0x45564157 || fmt.getInt(12) != 0x20746d66 ||
-            fmt.getShort(20).toInt() != 1 || fmt.getShort(22).toInt() != 1 || fmt.getInt(24) != SAMPLE_RATE ||
-            fmt.getShort(34).toInt() != 16 || fmt.getInt(36) != 0x61746164 || fmt.getInt(40) != wav.size - header
-        ) return null
-        val count = (wav.size - header) / 2
-        if (count < 1600) return null
-        fmt.position(header)
-        return ShortArray(count).also { fmt.asShortBuffer().get(it) }
     }
 
     fun extractVoiceprint(pcm: ShortArray, minFrames: Int = 5): FloatArray? =

@@ -72,6 +72,15 @@ object PhoneVoiceController {
             GoldyCursor.clear()
             return if (reason == "__STOP__") CommandOutcome.EmergencyStop else CommandOutcome.HandledLocally(reason)
         }
+        when (GoldyRust.preflight(rawTranscript)) {
+            "stop" -> return CommandOutcome.EmergencyStop
+            "allow" -> Unit
+            else -> {
+                GoldyCursor.clear()
+                SnapchatSupport.clearPreview()
+                return CommandOutcome.HandledLocally(LocalCommands.BLOCKED)
+            }
+        }
         if (GoldyCursor.recognizes(rawTranscript)) {
             SnapchatSupport.clearPreview()
             val result = LocalCommands.handleChecked(rawTranscript, cursorActive = GoldyCursor.active) { Step.Halt(LocalCommands.UNSUPPORTED) }
@@ -89,7 +98,7 @@ object PhoneVoiceController {
         `in`.goldenskaraoke.sankalp.brain.GoalStarter.route(rawTranscript, ReminderReceiver.currentOwner(context))?.let {
             return CommandOutcome.HandledLocally(it)
         }
-        `in`.goldenskaraoke.sankalp.brain.ClockQuestions.answer(rawTranscript)?.let {
+        GoldyRust.answer(context, rawTranscript)?.let {
             return CommandOutcome.HandledLocally(it)
         }
         val spoken = `in`.goldenskaraoke.sankalp.brain.EverydaySpeech.canonical(rawTranscript)

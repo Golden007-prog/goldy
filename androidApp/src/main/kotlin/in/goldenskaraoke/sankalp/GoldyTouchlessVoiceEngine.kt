@@ -308,44 +308,18 @@ class GoldyTouchlessVoiceEngine(
         }.getOrNull()
         runCatching { echo?.setEnabled(true) }
 
-        lateinit var onsetState: CommandCapture
-        var matchedWake = false
+        // Android owns the one recorder. Rust owns only this worker's ring, the
+        // frame clock and local paired-pattern detectors, released in finally.
+        val block = ShortArray(FRAME_SAMPLES)
+        val metadata = LongArray(6)
+        var onsetState: CommandCapture? = null
+        var frameState: CommandCapture? = null
+        var lastOnset = -1L
         var registeredWake: String? = null
-        var matcher: WakeTemplate? = null
         var registeredStop: String? = null
-        var stopMatcher: WakeTemplate? = null
-        lateinit var stream: SpeechSegmenter
-        stream = SpeechSegmenter { onset ->
-            val owner = activeOwner.orEmpty()
-            matchedWake = false
-            onsetState = snapshot(onset)
-            val sample = prefs.getString("wake_template_v1_$owner", null)
-            if (sample != registeredWake) {
-                registeredWake = sample
-                matcher = sample?.takeIf(WakeTemplate::isPaired)?.let(WakeTemplate::parse)
-            }
-            val stop = prefs.getString("stop_template_v1_$owner", null)
-            if (stop != registeredStop) {
-                registeredStop = stop
-                stopMatcher = stop?.takeIf(WakeTemplate::isPaired)?.let(WakeTemplate::parse)
-            }
-            stream.earlyWakeEnabled = matcher != null || stopMatcher != null
-            stream.wakeFirst = onsetState.privateMode && onsetState.wake == null
-            HandsFreePolicy.endSilenceFrames(
-                prefs.getString("voice_long_pauses", "false") == "true",
-                onsetState.wake != null || onsetState.dictation != null || onsetState.camera != null
-            )
-        }
-        stream.earlyWakeMatch = early@{ pcm ->
-            if (onsetState.call != null || onsetState.dictation != null || onsetState.camera != null ||
-                AndroidAudioCoordinator.isPlayingAudio) return@early false
-            val wave = AndroidAudioCoordinator.wrapPcmAsWav(pcm, SAMPLE_RATE, 1, 16)
-            try {
-                matchedWake = matcher?.matches(wave) == true
-                matchedWake || stopMatcher?.matches(wave) == true
-            } finally { wave.fill(0) }
-        }
+        var remaining = FRAME_SAMPLES
         try {
+            GoldyRust.resetStream()
             rec.startRecording()
             check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             AndroidAudioCoordinator.isBackgroundVadRunning = true
@@ -354,39 +328,66 @@ class GoldyTouchlessVoiceEngine(
                 val startedReading = SystemClock.elapsedRealtime()
                 val wallStart = System.currentTimeMillis()
                 val wasPlaying = AndroidAudioCoordinator.isPlayingAudio
-                val read = runCatching {
-                    rec.read(stream.writeFrame, stream.offset, stream.remaining)
-                }.getOrDefault(-1)
+                val owner = activeOwner ?: break
+                val wake = prefs.getString("wake_template_v1_$owner", "").orEmpty()
+                val stop = prefs.getString("stop_template_v1_$owner", "").orEmpty()
+                if (registeredWake != wake || registeredStop != stop) {
+                    check(GoldyRust.patterns(wake, stop))
+                    registeredWake = wake
+                    registeredStop = stop
+                    remaining = FRAME_SAMPLES
+                    onsetState = null
+                    lastOnset = -1L
+                }
+                if (remaining == FRAME_SAMPLES) frameState = snapshot(startedReading)
+                val state = frameState ?: break
+                val read = runCatching { rec.read(block, 0, remaining) }.getOrDefault(-1)
                 if (read < 0 || !loopRunning || !desiredActive || pausedTemporarily) break
                 if (read == 0) continue
-
                 val manual = AndroidAudioCoordinator.isManualRecording
                 val muted = manual || wallStart < AndroidAudioCoordinator.muteVadUntilMs
-                val segment = stream.accept(
-                    read, startedReading, playing = wasPlaying || AndroidAudioCoordinator.isPlayingAudio,
-                    cooling = wallStart - AndroidAudioCoordinator.lastPlaybackEndedAtMs < HandsFreePolicy.COOLDOWN_MS,
-                    muted = muted
-                )
-                if (!manual && stream.offset == 0) {
-                    if (muted || stream.level == 0.0) VoiceLevel.reset() else VoiceLevel.sample(stream.level)
+                val playing = wasPlaying || AndroidAudioCoordinator.isPlayingAudio
+                val cooling = wallStart - AndroidAudioCoordinator.lastPlaybackEndedAtMs < HandsFreePolicy.COOLDOWN_MS
+                val otherTurn = state.dictation != null || state.camera != null
+                var flags = if (playing) 1 else 0
+                if (cooling) flags = flags or 2
+                if (muted) flags = flags or 4
+                if (prefs.getString("voice_long_pauses", "false") == "true") flags = flags or 8
+                if (state.wake != null || otherTurn) flags = flags or 16
+                if (state.privateMode && state.wake == null) flags = flags or 32
+                if (state.call != null || otherTurn || playing) flags = flags or 64
+                if (inFlight != null) flags = flags or 128
+                metadata[0] = 0
+                val wav = try { GoldyRust.readFrame(block, read, startedReading, flags, metadata) }
+                    finally { block.fill(0, 0, read) }
+                remaining = metadata[0].toInt()
+                check(remaining in 1..FRAME_SAMPLES)
+                if (metadata[1] != lastOnset) {
+                    lastOnset = metadata[1]
+                    onsetState = state
                 }
-                lastSpeechAt = stream.lastSpeechAt
-                if (segment != null) {
-                    val pcm = segment.pcm
-                    val wav = try { AndroidAudioCoordinator.wrapPcmAsWav(pcm, SAMPLE_RATE, 1, 16) }
-                        finally { pcm.fill(0) }
-                    // Never make a paired stop wait behind a stalled upload. This hint only
-                    // restricts processing. The worker must still recheck the pair and speaker.
-                    val localStop = inFlight != null && wav.size <= WakeTemplate.MAX_WAKE_BYTES &&
-                        stopMatcher?.matches(wav) == true
-                    dispatchUtterance(Capture(wav, onsetState, segment.onsetMs, segment.stopOnly || localStop,
-                        SystemClock.elapsedRealtime(), segment.earlyWake, segment.silentFrames,
-                        segment.earlyWake && matchedWake && registeredWake == prefs.getString("wake_template_v1_${onsetState.owner}", null)))
+                lastSpeechAt = lastOnset
+                if (!manual && remaining == FRAME_SAMPLES) {
+                    val level = Double.fromBits(metadata[2])
+                    if (muted || level == 0.0) VoiceLevel.reset() else VoiceLevel.sample(level)
+                }
+                if (wav != null) {
+                    val original = onsetState
+                    if (original == null || metadata[3] != lastOnset || lastOnset <= 0) {
+                        wav.fill(0)
+                        continue
+                    }
+                    val restrictions = metadata[4].toInt()
+                    dispatchUtterance(Capture(wav, original, lastOnset, restrictions and 1 != 0,
+                        SystemClock.elapsedRealtime(), restrictions and 2 != 0, metadata[5].toInt(),
+                        restrictions and 4 != 0))
                 }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "VAD loop ended: ${t.message}")
         } finally {
+            block.fill(0)
+            runCatching { GoldyRust.resetStream() }
             runCatching { echo?.release() }
             if (!AndroidAudioCoordinator.isManualRecording) VoiceLevel.reset()
             Log.i(TAG, "Closed steady AudioRecord stream.")
@@ -555,7 +556,7 @@ class GoldyTouchlessVoiceEngine(
             val stopKey = "stop_template_v1_" + clip.owner
             val pattern = prefs.getString(stopKey, null)
             if (pattern != null && WakeTemplate.isPaired(pattern) &&
-                WakeTemplate.parse(pattern)?.matches(clip.wav) == true) {
+                GoldyRust.matches(pattern, clip.wav)) {
                 if (VoiceIdentityVerifier.verifyStopOnly(context, clip.wav)) withContext(Dispatchers.Main.immediate) {
                     if (current(clip) && pattern == prefs.getString(stopKey, null) &&
                         SystemClock.elapsedRealtime() - clip.endedAt in 0L..3500L) emergencyStop()
@@ -571,14 +572,14 @@ class GoldyTouchlessVoiceEngine(
             paired = WakeTemplate.isPaired(template.orEmpty()),
             // The early segment is the exact buffer that passed the local phrase test.
             // sameListener rechecks the serialized pattern. Always verify the speaker here.
-            matches = { clip.matchedWake || template?.let { WakeTemplate.parse(it) }?.matches(clip.wav) == true },
+            matches = { clip.matchedWake || template != null && GoldyRust.matches(template, clip.wav) },
             verifyWakeOnly = { VoiceIdentityVerifier.verifyWakeOnly(context, clip.wav) },
             verifyCommand = {
                 permitsTranscription() && VoiceIdentityVerifier.verifyActiveCommand(
                     context, clip.wav, stillCurrent = { permitsTranscription() }
                 ) {
                     overlapped = true
-                }.first
+                }
             }
         )
         if (!current(clip)) return

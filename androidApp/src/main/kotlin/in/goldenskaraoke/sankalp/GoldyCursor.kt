@@ -54,8 +54,8 @@ internal object GoldyCursor {
     }
     @Volatile private var session: Session? = null
     val revision get() = CursorControls.revision
-    @Volatile private var homeDraft: CursorDraft? = null
-    val active: Boolean get() = homeDraft?.active(SystemClock.elapsedRealtime(), revision) == true ||
+    @Volatile private var homeDraft: RustCursor.Draft? = null
+    val active: Boolean get() = homeDraft?.lease?.active(SystemClock.elapsedRealtime(), revision) == true ||
         pending?.evidence?.valid(SystemClock.elapsedRealtime(), revision) == true || session?.let {
         it.revision == revision && it.selection.current(SystemClock.elapsedRealtime(), it.selection.screen)
     } == true
@@ -154,8 +154,13 @@ internal object GoldyCursor {
         LocalCommands.handleChecked(text) { LocalCommands.Step.Halt(CursorPolicy.MANUAL) }?.let { return finish(it) }
         return runCatching {
             val owner = ReminderReceiver.currentOwner(context) ?: return finish(CursorPolicy.MANUAL)
+            val stamp = revision
             val screen = frame(context, owner, typedGuide = true)?.screen ?: return finish(CursorPolicy.UNAVAILABLE)
-            when (val step = CursorPolicy.resolve(intent, null, screen, SystemClock.elapsedRealtime())) {
+            val step = RustCursor(owner, SystemClock.elapsedRealtimeNanos(), stamp, SystemClock.elapsedRealtime(),
+                text, intent, screen, null, options(context, owner), appearance(context), typedGuide = true).resolve()
+            if (stamp != revision || !safe(context, owner, typedGuide = true) ||
+                options(context, owner).mode(screen.app) != screen.mode) return finish(CursorPolicy.STALE)
+            when (step) {
                 is CursorStep.Highlight -> highlight(step.selection, step.message)
                 is CursorStep.End -> finish(step.message)
                 else -> finish(CursorPolicy.MANUAL)
@@ -187,45 +192,52 @@ internal object GoldyCursor {
             if ((command is CursorCommand.Move || command == CursorCommand.Activate) && previous == null)
                 return finish(CursorPolicy.STALE)
             val first = frame(context, owner) ?: return finish("Use Goldy or an allowed app on an unlocked screen.")
-            if (first.screen.app == CursorApp.Goldy && homeDraft != null &&
+            val prefs = appearance(context)
+            val resolver = RustCursor(owner, requestId, stamp, SystemClock.elapsedRealtime(), text, command,
+                first.screen, previous?.selection, options(context, owner), prefs)
+            val draft = homeDraft
+            if (first.screen.app == CursorApp.Goldy && draft != null &&
                 (command is CursorCommand.Edit || command == CursorCommand.Undo || command == CursorCommand.Redo)) {
-                val changed = homeDraft?.apply(first.screen, command, stamp, SystemClock.elapsedRealtime(), requestId) {
+                if (!resolver.allowsDraft(draft) || draft !== homeDraft || stamp != revision)
+                    return finish(CursorPolicy.STALE)
+                val changed = draft.lease.apply(first.screen, command, stamp, SystemClock.elapsedRealtime(), requestId) {
                     identity, before, after ->
                     stamp == revision && safe(context, owner) && options(context, owner).goldy == CursorMode.Direct &&
                         (after.isEmpty() || NativeActionPolicy.canPreview(after)) &&
                         CursorAnchors.replace(owner, identity, before, after)
-                } == true
+                }
                 return if (changed) "Draft updated. Nothing sent." else finish(CursorPolicy.STALE)
             }
-            if (command is CursorCommand.Scroll && first.screen.app in setOf(CursorApp.YouTube, CursorApp.Maps) &&
+            val step = resolver.resolve()
+            if (stamp != revision || !safe(context, owner) ||
+                options(context, owner).mode(first.screen.app) != first.screen.mode) return finish(CursorPolicy.STALE)
+            if (step is CursorStep.Change && command is CursorCommand.Scroll &&
+                first.screen.app in setOf(CursorApp.YouTube, CursorApp.Maps) &&
                 previous?.selection?.current(SystemClock.elapsedRealtime(), first.screen) == true &&
                 first.screen.mode == CursorMode.Direct && revision == stamp) {
                 clear()
                 return NativeListScroll.request(SankalpAccessibilityService.instance,
                     if (command.forward) "scroll down" else "scroll up")
             }
-            val prefs = appearance(context)
-            if (command == CursorCommand.Slower) context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
+            if (step is CursorStep.Highlight && command == CursorCommand.Slower) context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
                 .edit().putString(CursorAppearance.key(owner), prefs.copy(speed = CursorSpeed.Slow).encode()).apply()
-            if (command == CursorCommand.Freeze && previous != null) {
+            if (step is CursorStep.Highlight && command == CursorCommand.Freeze && previous != null) {
                 val tip = previous.pointer.tip()
                 return highlight(CursorSelection(first.screen, first.screen.viewport.point(tip.first, tip.second),
                     SystemClock.elapsedRealtime()), "Paused here.")
             }
-            val step = CursorPolicy.resolve(command, previous?.selection, first.screen, SystemClock.elapsedRealtime(), prefs)
             if (stamp != revision) return finish(CursorPolicy.STALE)
             when (step) {
                 is CursorStep.End -> finish(step.message)
                 is CursorStep.Change -> change(context, step, first, stamp, previous?.draft)
                 is CursorStep.Highlight -> highlight(step.selection, step.message)
                 is CursorStep.Activate -> {
-                    val selected = if (command == CursorCommand.Activate) previous?.selection ?: return finish(CursorPolicy.STALE)
-                        else step.selection
+                    val selected = step.selection
                     val ok = activate(context, selected, first, stamp)
                     if (ok && selected.screen.app == CursorApp.Goldy && selected.target.label == CursorLabel.Search) {
                         clear()
                         // Only the Home search field supplies a focused editor callback.
-                        val lease = CursorDraft(selected, revision, SystemClock.elapsedRealtime())
+                        val lease = RustCursor.Draft(selected, CursorDraft(selected, revision, SystemClock.elapsedRealtime()))
                         homeDraft = lease
                         main.postDelayed({ if (homeDraft === lease) clear() }, CursorSelection.LIFETIME_MS)
                         "Search selected. Review before sending."

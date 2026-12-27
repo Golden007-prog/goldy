@@ -387,10 +387,10 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         VoiceIdentityVerifier.verifyWakeOnly(applicationContext, wav)
 
     override fun verifyCommandVoice(wav: ByteArray): Boolean =
-        VoiceIdentityVerifier.verifyIsOwner(applicationContext, wav).first
+        VoiceIdentityVerifier.verifyIsOwner(applicationContext, wav)
 
     override fun verifyTrialCommand(wav: ByteArray, onOverlap: () -> Unit): Boolean =
-        VoiceIdentityVerifier.verifyIsOwner(applicationContext, wav, onOverlap).first
+        VoiceIdentityVerifier.verifyIsOwner(applicationContext, wav, onOverlap)
 
     override fun manualCaptureAllowed(): Boolean = GoldyClonedCallAutopilot.activeSession() == null
 
