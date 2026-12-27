@@ -12,6 +12,13 @@ use std::{
 
 mod fonts;
 mod library;
+#[cfg(target_os = "android")]
+mod mic;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "test_mic.rs"]
+mod mic;
+#[cfg(any(test, target_os = "android"))]
+mod studio;
 const PHRASES: usize = 9;
 const STUDY: usize = 6;
 const WORKSHOP: usize = 7;
@@ -46,13 +53,24 @@ pub fn launch(options: eframe::NativeOptions, directory: Option<PathBuf>) -> efr
 pub fn android_main(app: android_activity::AndroidApp) {
     let directory = app.internal_data_path();
     let options = eframe::NativeOptions {
-        android_app: Some(app),
+        android_app: Some(app.clone()),
         ..Default::default()
     };
-    let _ = launch(options, directory);
+    let _ = eframe::run_native(
+        "Goldy",
+        options,
+        Box::new(move |cc| {
+            fonts::load(&cc.egui_ctx);
+            let mut client = Client::new(directory);
+            client.studio = Some(studio::Studio::new(mic::Mic::new(app)));
+            Ok(Box::new(client))
+        }),
+    );
 }
 
 struct Client {
+    #[cfg(any(test, target_os = "android"))]
+    studio: Option<studio::Studio>,
     session: Goldy,
     page: usize,
     since: Instant,
@@ -86,6 +104,8 @@ impl Client {
         session.account.assistant.settings.listening = false;
         let draft = session.account.drafts.text().to_string();
         Self {
+            #[cfg(any(test, target_os = "android"))]
+            studio: None,
             session,
             page: HOME,
             since: Instant::now(),
@@ -108,6 +128,10 @@ impl Client {
         self.since.elapsed().as_millis() as u64
     }
     fn change_page(&mut self, page: usize) {
+        #[cfg(any(test, target_os = "android"))]
+        if let Some(studio) = self.studio.as_mut() {
+            studio.cancel();
+        }
         self.selection = None;
         self.filter.clear();
         self.query.clear();
@@ -459,7 +483,12 @@ impl Client {
         ui.checkbox(&mut self.session.account.cursor.large, "Larger pointer");
         ui.add_space(16.);
         ui.heading("My voice");
-        ui.label("Use the Android assistant for a private microphone check. This local workspace does not record audio.");
+        #[cfg(any(test, target_os = "android"))]
+        if let Some(studio) = self.studio.as_mut() {
+            studio.ui(ui);
+        }
+        #[cfg(not(any(test,target_os="android")))]
+        ui.label("Use Goldy on Android for a private microphone check. This desktop session does not record audio.");
         ui.add_space(16.);
         if row(ui, "Travel phrases").clicked() {
             self.change_page(PHRASES);
@@ -630,6 +659,10 @@ impl Client {
     }
 
     fn render(&mut self, ctx: &egui::Context) {
+        #[cfg(any(test, target_os = "android"))]
+        if let Some(studio) = self.studio.as_mut() {
+            studio.tick(ctx);
+        }
         let dark = self.session.account.assistant.settings.dark_mode;
         let (background, ink, soft) = if dark {
             (

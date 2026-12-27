@@ -5,6 +5,7 @@ val native = tasks.register<Exec>("compileGoldyRust") {
     inputs.files(rootProject.file("Cargo.lock"), rootProject.file("Cargo.toml"),
         rootProject.file("release.xcconfig"), rootProject.file("tools/build_goldy_rust.py"),
         rootProject.fileTree(cargo) { include("**/*.rs", "**/*.toml", "**/*.tsv", "**/*.json", "**/*.txt") })
+    if (appOnly) inputs.dir(rootProject.file("androidApp/src/main/assets/speaker"))
     outputs.dir(layout.buildDirectory.dir("rust-jni"))
     workingDir(rootProject.rootDir)
     val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"

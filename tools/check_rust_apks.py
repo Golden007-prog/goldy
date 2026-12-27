@@ -26,6 +26,8 @@ def verify(path, app=False, sdk=None):
             raise ValueError("Install NDK r27c or system readelf to inspect Rust libraries")
         readelf = Path(system_tool)
     with zipfile.ZipFile(path) as apk, TemporaryDirectory() as folder:
+        if app and any(f"lib/{abi}/libonnxruntime.so" not in apk.namelist() for abi in required):
+            raise ValueError("Missing on-device voice runtime")
         paths = [p for p in apk.namelist() if p.endswith("/"+name)]
         if sorted(paths)!=sorted(f"lib/{a}/{name}" for a in required):
             raise ValueError("Missing or duplicate Rust target")

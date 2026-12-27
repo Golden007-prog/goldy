@@ -11,3 +11,5 @@ serde_json.workspace = true
 goldy-core.workspace = true
 goldy-voice.workspace = true
 goldy-cursor.workspace = true
+goldy-inference = { path = "../inference" }
+zeroize = "1.8"

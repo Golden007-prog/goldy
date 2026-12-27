@@ -71,6 +71,10 @@ impl Canvas {
 fn frame(page: usize, dark: bool, width: usize, height: usize) -> Canvas {
     let ctx = egui::Context::default();
     let mut client = Client::new(None);
+    #[cfg(not(target_os = "android"))]
+    {
+        client.studio = Some(studio::Studio::new(crate::mic::Mic::default()));
+    }
     client.session.account.assistant.settings.dark_mode = dark;
     client.change_page(page);
     let mut textures: HashMap<TextureId, ColorImage> = HashMap::new();

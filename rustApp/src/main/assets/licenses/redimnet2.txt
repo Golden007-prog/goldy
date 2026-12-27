@@ -1,0 +1,12 @@
+Goldy uses the ReDimNet2 B2 speaker embedding model by Palabra.ai.
+https://github.com/PalabraAI/redimnet2
+Original checkpoint v1.0.0/b2-vox2-lm.pt trained on VoxCeleb2-dev.
+VoxCeleb2, J. S. Chung, A. Nagrani, A. Zisserman (2018), CC BY 4.0.
+https://www.robots.ox.ac.uk/~vgg/data/voxceleb/vox2.html
+https://creativecommons.org/licenses/by/4.0/
+
+MIT-licensed ONNX export by ne0xlabs, unmodified except for the local file name.
+https://huggingface.co/ne0xlabs/redimnet2-onnx/tree/c8a3e3ac8e363aaf5e398fbb0fabe0b4973c6509
+redimnet2_b2_vox2_lm_e2e.onnx
+SHA-256 a499fc718847e33ac03fba276110362695fbdb2d98b9caf4d555e7da05fb75d0
+The model is bundled for offline speaker comparisons. No source recordings are distributed.

@@ -1,4 +1,5 @@
 //! Native, offline entry point. No provider keys, real actions or microphone permissions.
+mod coach;
 use goldy_core::{Goldy, cursor, dispatch_json, policy, voice};
 use std::{
     env,
@@ -93,6 +94,7 @@ fn run() -> Result<(), String> {
                 }
             );
         }
+        "check-voice" => coach::check(args.collect())?,
         "coach" => {
             // Only a synthetic, silent rehearsal. No files, enrollment or calls to a provider.
             let mut audio = voice::encode_wav(&[0; 16000]);
@@ -112,7 +114,7 @@ fn run() -> Result<(), String> {
             println!("{}", goldy_core::catalog::search(&category, &query)?);
         }
         "help" | "--help" | "-h" => println!(
-            "Goldy {} (build {})\n\nask TEXT     One offline question\nchat         In-memory local session; /quit to finish\npractice     A local cursor lesson, or pass one quoted request per step\ncoach        Check the no-enrollment path with synthetic silence\ncompare      Compare three supplied rupee amounts\ncatalog      Search languages, voices, topics, apps, lessons or routines\njson         Read a single JSON request on stdin\ncursor       Read a cursor operation on stdin\n\nThe clock defaults to UTC. Set GOLDY_UTC_OFFSET_MINUTES to use a local offset.",
+            "Goldy {} (build {})\n\nask TEXT     One offline question\nchat         In-memory local session; /quit to finish\npractice     A local cursor lesson, or pass one quoted request per step\ncoach        Check the no-enrollment path with synthetic silence\ncheck-voice  Check two local WAVs with --temporary-enrollment READING.wav CHECK.wav\ncompare      Compare three supplied rupee amounts\ncatalog      Search languages, voices, topics, apps, lessons or routines\njson         Read a single JSON request on stdin\ncursor       Read a cursor operation on stdin\n\nThe clock defaults to UTC. Set GOLDY_UTC_OFFSET_MINUTES to use a local offset.",
             goldy_core::VERSION,
             goldy_core::build_number()
         ),
