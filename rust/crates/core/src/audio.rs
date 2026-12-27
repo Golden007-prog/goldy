@@ -3,6 +3,7 @@
 use crate::{Goldy, Response, assistant, voice};
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, RandomState};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voice::policy::{LocalDecision, Phrases, Turn as Mode};
 
@@ -44,22 +45,22 @@ impl Context {
 
 #[derive(Default)]
 pub(crate) struct Turn {
-    generation: u64,
     wake: Option<(Context, Instant)>,
-    pending: Option<(u64, Context, Instant)>,
+    pending: Option<(Arc<()>, Context, Instant)>,
     hashes: RandomState,
     seen: VecDeque<(Instant, u64)>,
 }
 
 impl Turn {
     pub fn cancel(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
         self.pending = None;
         self.wake = None;
     }
 }
 
-pub struct Receipt(u64);
+/// A per-attempt capability. A receipt can never match a different session,
+/// even if account, clock, generation and transcript are identical.
+pub struct Receipt(Arc<()>);
 
 pub struct Capture<'a> {
     pub clip: &'a voice::Clip,
@@ -155,8 +156,8 @@ impl Goldy {
             self.voice.seen.pop_front();
         }
         self.voice.seen.push_back((finished, hash));
-        let token = self.voice.generation;
-        self.voice.pending = Some((token, snapshot.clone(), finished));
+        let token = Arc::new(());
+        self.voice.pending = Some((Arc::clone(&token), snapshot.clone(), finished));
         Decision::Transcribe(Receipt(token))
     }
 
@@ -168,9 +169,11 @@ impl Goldy {
         now_ms: i64,
         offset: i32,
     ) -> Option<Response> {
-        let (id, snapshot, ended) = self.voice.pending.take()?;
-        if id != proof.0
-            || &snapshot != live
+        if !Arc::ptr_eq(&self.voice.pending.as_ref()?.0, &proof.0) {
+            return None;
+        }
+        let (_, snapshot, ended) = self.voice.pending.take()?;
+        if &snapshot != live
             || self.owner() != live.account
             || ended.elapsed() > Duration::from_secs(8)
             || !live.clear()
@@ -235,20 +238,49 @@ mod tests {
         change!(consent, false);
         change!(owner_lock, false);
         for live in changed {
-            session.voice.pending = Some((1, original.clone(), Instant::now()));
+            let token = Arc::new(());
+            session.voice.pending = Some((token.clone(), original.clone(), Instant::now()));
             assert!(
                 session
-                    .dispatch_verified(Receipt(1), &live, "add task tea", 1, 0)
+                    .dispatch_verified(Receipt(token), &live, "add task tea", 1, 0)
                     .is_none()
             );
             assert!(session.account.assistant.life.tasks.is_empty());
         }
-        session.voice.pending = Some((2, original.clone(), Instant::now()));
+        let token = Arc::new(());
+        session.voice.pending = Some((token.clone(), original.clone(), Instant::now()));
         session.stop();
         assert!(
             session
-                .dispatch_verified(Receipt(2), &original, "open books", 1, 0)
+                .dispatch_verified(Receipt(token), &original, "open books", 1, 0)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn foreign_receipt_cannot_act_or_consume_a_valid_pending_turn() {
+        let mut first = Goldy::new("me").unwrap();
+        let mut second = Goldy::new("other").unwrap();
+        let live = Context {
+            account: "other".into(),
+            ..context()
+        };
+        let foreign = Arc::new(());
+        let legitimate = Arc::new(());
+        first.voice.pending = Some((foreign.clone(), context(), Instant::now()));
+        second.voice.pending = Some((legitimate.clone(), live.clone(), Instant::now()));
+        assert!(
+            second
+                .dispatch_verified(Receipt(foreign), &live, "Add task tea", 1000, 0)
+                .is_none()
+        );
+        assert!(second.account.assistant.life.tasks.is_empty());
+        assert!(
+            second
+                .dispatch_verified(Receipt(legitimate), &live, "Add task tea", 1000, 0)
+                .is_some()
+        );
+        assert_eq!(second.account.assistant.life.tasks.len(), 1);
+        assert!(second.voice.pending.is_none());
     }
 }

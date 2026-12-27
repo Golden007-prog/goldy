@@ -15,7 +15,7 @@ pub use protocol::dispatch_json;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("GOLDY_MARKETING_VERSION");
 pub const MAX_INPUT: usize = 2048;
 pub const MAX_REQUEST: usize = 256 * 1024;
 pub fn build_number() -> u32 {

@@ -64,6 +64,10 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsigned preview"):
             release.require_unsigned(self.test_apk, release.TOOLS)
 
+    def test_reject_candidate_without_rust(self):
+        with self.assertRaisesRegex(ValueError, "Missing or duplicate Rust target"):
+            release.check_rust_apks.verify(self.source)
+
     def test_reject_unsigned(self):
         with self.assertRaisesRegex(ValueError, "Unsigned"):
             release.verify(self.source, release.TOOLS, self.pin, self.expected)

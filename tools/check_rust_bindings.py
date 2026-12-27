@@ -37,6 +37,8 @@ def invoke(req):
     return json.loads(result.raw)
 
 answers=[invoke(q) for q in CASES]
+version,build=(row.split(' = ')[1] for row in (ROOT/'release.xcconfig').read_text().splitlines())
+assert answers[0]['result']=={'version':version,'build':int(build)}
 assert answers[2]['result']=='stop' and answers[4]['result']=='blocked'
 assert '১২৩৪৫৬' not in answers[3]['result']
 assert answers[6]['result']['difference_paise']==2000
@@ -64,6 +66,19 @@ public class GoldyRust {
         if (rust.checkVoice(new byte[44],"[]","",1,true,s -> {throw new AssertionError();})!=0)
             throw new AssertionError("Malformed profile accepted");
         if(rust.enrollVoice(new byte[44],s->{throw new AssertionError();})!=null) throw new AssertionError("Empty enrollment");
+        int count = 16000*10;
+        var recording = java.nio.ByteBuffer.allocate(44+2*count).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        recording.putInt(0x46464952).putInt(36+2*count).putInt(0x45564157).putInt(0x20746d66).putInt(16)
+            .putShort((short)1).putShort((short)1).putInt(16000).putInt(32000)
+            .putShort((short)2).putShort((short)16).putInt(0x61746164).putInt(2*count);
+        for(int i=0;i<count;i++)recording.putShort((short)(10000*Math.sin(i*2*Math.PI*173/16000)));
+        try {
+            rust.enrollVoice(recording.array(),s->{java.util.Arrays.fill(s,0);throw new IllegalStateException("encoder cancelled");});
+            throw new AssertionError("Expected a throwing encoder to abort enrollment");
+        } catch(IllegalStateException expected) {
+            if(!"encoder cancelled".equals(expected.getMessage()))throw expected;
+        }
+        java.util.Arrays.fill(recording.array(),(byte)0);
         if(rust.resolveCursor("{}")==null)throw new AssertionError("Missing cursor JNI");
         if(rust.matches("wake3.bad",new byte[44]))throw new AssertionError("Malformed template");
         for(int playback=0;playback<2;playback++) {
@@ -92,7 +107,7 @@ public class GoldyRust {
     }
 }''')
     data=''.join(json.dumps(q,ensure_ascii=False)+'\n' for q in CASES)
-    lines=subprocess.check_output(['java','-Dfile.encoding=UTF-8',file,LIB],text=True,input=data).splitlines()
+    lines=subprocess.check_output(['java','-Xcheck:jni','-Dfile.encoding=UTF-8',file,LIB],text=True,input=data).splitlines()
     assert [json.loads(line) for line in lines]==answers
 print(f'C ABI and JNI agree on {len(CASES)} requests. Missing speaker profile rejected.')
 if os.environ.get("GOLDY_HOST_ONLY") != "1":

@@ -1,5 +1,6 @@
 """Verify Android packages and prepare the existing installer. No signing keys are read here."""
 import argparse
+import check_rust_apks
 import hashlib
 import json
 import os
@@ -171,6 +172,8 @@ def inspect_dex(data):
 
 def inspect_payload(path, tools, expected):
     actual = inspect_manifest(path, tools, expected)
+    if expected is not None:
+        check_rust_apks.verify(path, sdk=tools.parent.parent)
     subprocess.run([binary(tools, "zipalign"), "-c", "4", path], check=True)
     with zipfile.ZipFile(path) as archive:
         inspect_filenames(archive.namelist())
@@ -363,6 +366,7 @@ def main():
                 require_upgrade(actual, version())
             else:
                 require(actual == version(), "Unexpected live APK")
+                check_rust_apks.verify(apk, sdk=tools.parent.parent)
             directory = Path(temp)
             if previous and args.archive_dir:
                 directory = args.archive_dir

@@ -31,15 +31,17 @@ pub extern "system" fn Java_in_goldenskaraoke_sankalp_GoldyRust_dispatch(
 fn embedding(env: &mut JNIEnv, encoder: &JObject, samples: &[f32]) -> Option<Embedding> {
     let input = env.new_float_array(samples.len().try_into().ok()?).ok()?;
     env.set_float_array_region(&input, 0, samples).ok()?;
-    let value = env.call_method(
-        encoder,
-        "encode",
-        "([F)[F",
-        &[JValue::Object(input.as_ref())],
-    );
+    let value = env
+        .call_method(
+            encoder,
+            "encode",
+            "([F)[F",
+            &[JValue::Object(input.as_ref())],
+        )
+        .ok()?; // With a pending Java exception, return immediately. The encoder wipes its input in finally.
     env.set_float_array_region(&input, 0, &vec![0.0; samples.len()])
         .ok()?;
-    let output = JFloatArray::from(value.ok()?.l().ok()?);
+    let output = JFloatArray::from(value.l().ok()?);
     if output.is_null() || env.get_array_length(&output).ok()? as usize != voice::DIM {
         return None;
     }
