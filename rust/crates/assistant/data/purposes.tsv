@@ -1,0 +1,46 @@
+video	Watch a short introduction	find a video	Any	beginner introduction	YouTube
+guide	Read a beginner’s guide	find a guide	Any	beginner guide	Web
+article	Read an overview	find an article	Academic		Wikipedia
+chapter	Look for a textbook chapter	find a textbook	Academic		Wikibooks
+glossary	Understand key terms	find a glossary	Academic	glossary definitions	Web
+lecture	Watch a full lesson	find a lecture	Academic	full classroom lecture	YouTube
+examples	See everyday examples	find examples	Academic	real life examples	Web
+summary	Find printable revision notes	find revision notes	Academic	revision notes filetype:pdf	Web
+demo	Follow a demonstration	find a demonstration	Practical	step by step demonstration	YouTube
+mistakes	Recognise common mistakes	find common mistakes	Practical	common mistakes and fixes	YouTube
+tips	Find a quick reference	find a quick reference	Practical	quick reference tips filetype:pdf	Web
+course	Look for a free course	find a free course	Practical	free online course	Web
+tipshelp	Troubleshoot a problem	find troubleshooting tips	Tech	troubleshooting common errors	Web
+supplies	Find materials and tools	find supplies	Crafts	essential materials tools for beginners	Web
+questions	Try practice questions	find practice questions	Academic	practice questions with answers	Web
+worksheet	Look for a printable worksheet	find a worksheet	Academic	worksheet filetype:pdf	Web
+flashcards	Review with flashcards	find flashcards	Academic	study flashcards	Web
+quiz	Take an interactive quiz	find a quiz	Academic	interactive quiz online	Web
+class	Plan a classroom activity	find a lesson plan	Academic	classroom lesson plan activity	Web
+slides	Find teaching slides	find slides	Academic	presentation filetype:pptx	Web
+worked	Follow a worked problem	find solved problems	Problems	solved problems step by step	YouTube
+project	Start a small project	find a project	Practical	easy project ideas	Web
+exercise	Practise with a tutor	find exercises	Practical	guided practice for beginners	YouTube
+template	Look for a planning template	find a template	Practical	planning template	Web
+ideas	Try it on a small budget	find budget ideas	Crafts	low cost ideas at home	YouTube
+book	Preview a book	find a book	Any		Books
+library	Find library editions	find library books	Academic		Library
+research	Look for research papers	find research	Research		Scholar
+images	Explore reference images	find images	Visual		Commons
+map	Locate it on a map	find a map	Place		Maps
+news	Follow recent news	find news	News		News
+podcast	Listen to a podcast	find a podcast	Stories	podcast	Podcasts
+film	Look for a documentary	find a documentary	Stories	documentary	YouTube
+source	Explore primary sources	find primary sources	Stories	primary sources archives	Web
+code	Look for sample projects	find code examples	Coding	examples	Repos
+help	Read developer discussions	find programming answers	Coding		Questions
+interviews	Hear from a practitioner	find an interview	Practical	expert interview	YouTube
+faq	Find common questions	find frequently asked questions	Practical	frequently asked questions	Web
+note	Start a study note	make a study note	Any		Keep
+test	Make a self-test card	make a self test	Any		SamsungNotes
+example	Ask for an example	draft an example request	Any		Gmail
+feedback	Request feedback	draft a feedback request	Any		Outlook
+invite	Invite a study partner	draft a study invite	Any		WhatsApp
+challenge	Set a group challenge	prepare a group challenge	Any		Telegram
+advice	Ask for a recommendation	ask for a recommendation	Any		Signal
+event	Reserve time to learn	plan a study session	Any		Event

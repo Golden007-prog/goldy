@@ -1,0 +1,232 @@
+core	en-IN	English (India)	English	en-IN	en-IN	en-IN	false
+core	bn-IN	Bengali	বাংলা	bn-IN	bn-IN	bn-IN	false
+core	hi-IN	Hindi	हिन्दी	hi-IN	hi-IN	hi-IN	false
+core	ta-IN	Tamil	தமிழ்	ta-IN	ta-IN	ta-IN	false
+core	te-IN	Telugu	తెలుగు	te-IN	te-IN	te-IN	false
+core	mr-IN	Marathi	मराठी	mr-IN	mr-IN	mr-IN	false
+core	gu-IN	Gujarati	ગુજરાતી	gu-IN	gu-IN	gu-IN	false
+core	kn-IN	Kannada	ಕನ್ನಡ	kn-IN	kn-IN	kn-IN	false
+core	ml-IN	Malayalam	മലയാളം	ml-IN	ml-IN	ml-IN	false
+core	pa-IN	Punjabi	ਪੰਜਾਬੀ	pa-IN	pa-IN	pa-IN	false
+core	od-IN	Odia	ଓଡ଼ିଆ	od-IN	od-IN	od-IN	false
+core	as-IN	Assamese	অসমীয়া	as-IN	bn-IN	as-IN	false
+core	ur-IN	Urdu	اردو	ur-IN	hi-IN	hi-IN	true
+core	ne-IN	Nepali	नेपाली	ne-IN	hi-IN	hi-IN	false
+core	kok-IN	Konkani	कोंकणी	kok-IN	mr-IN	mr-IN	false
+core	mai-IN	Maithili	मैथिली	mai-IN	hi-IN	hi-IN	false
+core	doi-IN	Dogri	डोगरी	doi-IN	hi-IN	hi-IN	false
+core	brx-IN	Bodo	बड़ो	brx-IN	hi-IN	hi-IN	false
+core	mni-IN	Manipuri (Meitei)	মৈতৈলোন্	mni-IN	bn-IN	bn-IN	false
+core	sat-IN	Santali	ᱥᱟᱱᱛᱟᱲᱤ	sat-IN	bn-IN	bn-IN	false
+core	ks-IN	Kashmiri	کٲشُر	ks-IN	hi-IN	hi-IN	true
+core	sd-IN	Sindhi	سنڌي	sd-IN	hi-IN	hi-IN	true
+core	sa-IN	Sanskrit	संस्कृतम्	sa-IN	hi-IN	hi-IN	false
+reg	bn-IN-kolkata	Bengali (Kolkata Urban)	বাংলা · কলকাতা	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-banglish	Banglish (Bengali + English)	বাংলা + English	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-north	Bengali (Siliguri / North Bengal)	বাংলা · উত্তরবঙ্গ	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-radhi	Bengali (Radhi / Burdwan)	বাংলা · রাঢ়ী	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-varendri	Bengali (Varendri / Malda)	বাংলা · বারেন্দ্রী	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-midnapore	Bengali (Midnapore)	বাংলা · মেদিনীপুর	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-nadia	Bengali (Nadia / Shantipuri)	বাংলা · নদিয়া	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-murshidabad	Bengali (Murshidabad)	বাংলা · মুর্শিদাবাদ	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-tripura	Bengali (Tripura / Agartala)	বাংলা · ত্রিপুরা	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-barak	Bengali (Barak Valley / Silchar)	বাংলা · বরাক	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-sylheti	Sylheti	ছিলটি / সিলেটি	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-chittagonian	Chittagonian	চাটগাঁইয়া	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-rajbongshi	Rajbongshi / Kamtapuri	রাজবংশী	bn-IN	bn-IN	bn-IN	false
+reg	bn-IN-bishnupriya	Bishnupriya Manipuri	বিষ্ণুপ্রিয়া	bn-IN	bn-IN	bn-IN	false
+reg	hi-IN-hinglish	Hinglish (Hindi + English)	Hinglish · हिन्दी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-delhi	Hindi (Delhi NCR)	हिन्दी · दिल्ली	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-mumbai	Mumbaiya Hindi (Bambaiyya)	मुंबईया हिन्दी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-bhojpuri	Bhojpuri	भोजपुरी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-awadhi	Awadhi (Lucknow / Prayagraj)	अवधी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-braj	Braj Bhasha (Mathura / Agra)	ब्रजभाषा	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-haryanvi	Haryanvi	हरियाणवी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-rajasthani	Rajasthani	राजस्थानी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-marwari	Marwari	मारवाड़ी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-mewari	Mewari (Udaipur)	मेवाड़ी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-shekhawati	Shekhawati	शेखावाटी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-dhundhari	Dhundhari (Jaipur)	ढूंढाड़ी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-hadoti	Hadoti (Kota)	हाड़ौती	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-bagri	Bagri	बागड़ी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-bundeli	Bundeli	बुंदेली	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-bagheli	Bagheli	बघेली	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-chhattisgarhi	Chhattisgarhi	छत्तीसगढ़ी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-magahi	Magahi (Patna / Gaya)	मगही	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-angika	Angika (Bhagalpur)	अंगिका	mai-IN	hi-IN	hi-IN	false
+reg	hi-IN-bajjika	Bajjika (Muzaffarpur)	बज्जिका	mai-IN	hi-IN	hi-IN	false
+reg	hi-IN-garhwali	Garhwali (Uttarakhand)	गढ़वाली	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-kumaoni	Kumaoni (Nainital / Almora)	कुमाऊँनी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-pahadi-hp	Himachali / Pahadi	पहाड़ी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-kangri	Kangri	कांगड़ी	doi-IN	hi-IN	hi-IN	false
+reg	hi-IN-malvi	Malvi (Indore / Ujjain)	मालवी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-nimadi	Nimadi	निमाड़ी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-kannauji	Kannauji	कन्नौजी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-khari	Khari Boli	खड़ी बोली	hi-IN	hi-IN	hi-IN	false
+reg	ta-IN-tanglish	Tanglish (Tamil + English)	தமிழ் + English	ta-IN	ta-IN	ta-IN	false
+reg	ta-IN-chennai	Tamil (Chennai / Madras)	தமிழ் · சென்னை	ta-IN	ta-IN	ta-IN	false
+reg	ta-IN-madurai	Tamil (Madurai)	தமிழ் · மதுரை	ta-IN	ta-IN	ta-IN	false
+reg	ta-IN-kongu	Tamil (Kongu / Coimbatore)	தமிழ் · கொங்கு	ta-IN	ta-IN	ta-IN	false
+reg	ta-IN-nellai	Tamil (Tirunelveli / Nellai)	தமிழ் · நெல்லை	ta-IN	ta-IN	ta-IN	false
+reg	ta-IN-kumari	Tamil (Kanyakumari)	தமிழ் · குமரி	ta-IN	ta-IN	ta-IN	false
+reg	ta-IN-thanjavur	Tamil (Thanjavur / Delta)	தமிழ் · தஞ்சை	ta-IN	ta-IN	ta-IN	false
+reg	ta-IN-jaffna	Tamil (Sri Lankan / Jaffna)	தமிழ் · யாழ்ப்பாணம்	ta-IN	ta-IN	ta-IN	false
+reg	ta-IN-sg	Tamil (Singapore)	தமிழ் · சிங்கப்பூர்	ta-IN	ta-IN	ta-IN	false
+reg	ta-IN-my	Tamil (Malaysia)	தமிழ் · மலேசியா	ta-IN	ta-IN	ta-IN	false
+reg	te-IN-tenglish	Tenglish (Telugu + English)	తెలుగు + English	te-IN	te-IN	te-IN	false
+reg	te-IN-telangana	Telugu (Telangana / Hyderabad)	తెలుగు · తెలంగాణ	te-IN	te-IN	te-IN	false
+reg	te-IN-andhra	Telugu (Coastal Andhra)	తెలుగు · ఆంధ్ర	te-IN	te-IN	te-IN	false
+reg	te-IN-rayalaseema	Telugu (Rayalaseema)	తెలుగు · రాయలసీమ	te-IN	te-IN	te-IN	false
+reg	te-IN-uttarandhra	Telugu (Uttarandhra / Vizag)	తెలుగు · ఉత్తరాంధ్ర	te-IN	te-IN	te-IN	false
+reg	te-IN-godavari	Telugu (Godavari)	తెలుగు · గోదావరి	te-IN	te-IN	te-IN	false
+reg	te-IN-nellore	Telugu (Nellore)	తెలుగు · నెల్లూరు	te-IN	te-IN	te-IN	false
+reg	kn-IN-kanglish	Kanglish (Kannada + English)	ಕನ್ನಡ + English	kn-IN	kn-IN	kn-IN	false
+reg	kn-IN-bengaluru	Kannada (Bengaluru)	ಕನ್ನಡ · ಬೆಂಗಳೂರು	kn-IN	kn-IN	kn-IN	false
+reg	kn-IN-mysuru	Kannada (Mysuru)	ಕನ್ನಡ · ಮೈಸೂರು	kn-IN	kn-IN	kn-IN	false
+reg	kn-IN-uttara	Kannada (North Karnataka / Hubballi)	ಕನ್ನಡ · ಉತ್ತರ	kn-IN	kn-IN	kn-IN	false
+reg	kn-IN-coastal	Kannada (Karavali / Mangaluru)	ಕನ್ನಡ · ಕರಾವಳಿ	kn-IN	kn-IN	kn-IN	false
+reg	kn-IN-tulu	Tulu (Mangaluru / Udupi)	ತುಳು	kn-IN	kn-IN	kn-IN	false
+reg	kn-IN-kodava	Kodava (Coorg)	ಕೊಡವ	kn-IN	kn-IN	kn-IN	false
+reg	kn-IN-havyaka	Havyaka Kannada	ಹವ್ಯಕ	kn-IN	kn-IN	kn-IN	false
+reg	kn-IN-beary	Beary Bashe	ಬ್ಯಾರಿ	kn-IN	kn-IN	kn-IN	false
+reg	ml-IN-manglish	Manglish (Malayalam + English)	മലയാളം + English	ml-IN	ml-IN	ml-IN	false
+reg	ml-IN-kochi	Malayalam (Kochi / Central)	മലയാളം · കൊച്ചി	ml-IN	ml-IN	ml-IN	false
+reg	ml-IN-malabar	Malayalam (Malabar / Kozhikode)	മലയാളം · മലബാർ	ml-IN	ml-IN	ml-IN	false
+reg	ml-IN-travancore	Malayalam (Thiruvananthapuram)	മലയാളം · തിരുവനന്തപുരം	ml-IN	ml-IN	ml-IN	false
+reg	ml-IN-thrissur	Malayalam (Thrissur)	മലയാളം · തൃശ്ശൂർ	ml-IN	ml-IN	ml-IN	false
+reg	ml-IN-kannur	Malayalam (Kannur / Kasaragod)	മലയാളം · കണ്ണൂർ	ml-IN	ml-IN	ml-IN	false
+reg	ml-IN-kottayam	Malayalam (Kottayam)	മലയാളം · കോട്ടയം	ml-IN	ml-IN	ml-IN	false
+reg	ml-IN-palakkad	Malayalam (Palakkad)	മലയാളം · പാലക്കാട്	ml-IN	ml-IN	ml-IN	false
+reg	ta-IN-badaga	Badaga (Nilgiris)	படகா	ta-IN	ta-IN	ta-IN	false
+reg	kn-IN-konkani-karwar	Konkani (Karwar / Coastal)	कोंकणी · कारवार	kok-IN	mr-IN	mr-IN	false
+reg	te-IN-lambadi	Lambadi / Banjara	లம்பాడీ	te-IN	te-IN	te-IN	false
+reg	ta-IN-irula	Irula	இருளா	ta-IN	ta-IN	ta-IN	false
+reg	mr-IN-marathinglish	Marathinglish (Marathi + English)	मराठी + English	mr-IN	mr-IN	mr-IN	false
+reg	mr-IN-pune	Marathi (Puneri)	मराठी · पुणेरी	mr-IN	mr-IN	mr-IN	false
+reg	mr-IN-mumbai	Marathi (Mumbai)	मराठी · मुंबई	mr-IN	mr-IN	mr-IN	false
+reg	mr-IN-varhadi	Marathi (Varhadi / Vidarbha)	वऱ्हाडी	mr-IN	mr-IN	mr-IN	false
+reg	mr-IN-malvani	Malvani (Sindhudurg)	मालवणी	mr-IN	mr-IN	mr-IN	false
+reg	mr-IN-kolhapuri	Marathi (Kolhapuri)	कोल्हापुरी	mr-IN	mr-IN	mr-IN	false
+reg	mr-IN-ahirani	Ahirani (Khandeshi)	अहिराणी	mr-IN	mr-IN	mr-IN	false
+reg	mr-IN-marathwada	Marathi (Marathwada)	मराठवाडी	mr-IN	mr-IN	mr-IN	false
+reg	mr-IN-nagpuri	Marathi (Nagpuri)	नागपुरी	mr-IN	mr-IN	mr-IN	false
+reg	mr-IN-agri	Agri (Konkan)	आगरी	mr-IN	mr-IN	mr-IN	false
+reg	kok-IN-goan	Konkani (Goan)	कोंकणी · गोवा	kok-IN	mr-IN	mr-IN	false
+reg	kok-IN-mangalore	Konkani (Mangalorean)	कोंकणी · मंगळूर	kok-IN	mr-IN	mr-IN	false
+reg	gu-IN-gujlish	Gujlish (Gujarati + English)	ગુજરાતી + English	gu-IN	gu-IN	gu-IN	false
+reg	gu-IN-kathiyawadi	Gujarati (Kathiyawadi)	કાઠિયાવાડી	gu-IN	gu-IN	gu-IN	false
+reg	gu-IN-surati	Gujarati (Surati)	સુરતી	gu-IN	gu-IN	gu-IN	false
+reg	gu-IN-charotari	Gujarati (Charotari)	ચરોતરી	gu-IN	gu-IN	gu-IN	false
+reg	gu-IN-mehsani	Gujarati (Mehsani / North)	મહેસાણી	gu-IN	gu-IN	gu-IN	false
+reg	gu-IN-kutchi	Kutchi	કચ્છી	gu-IN	gu-IN	gu-IN	false
+reg	gu-IN-ahmedabad	Gujarati (Ahmedabadi)	અમદાવાદી	gu-IN	gu-IN	gu-IN	false
+reg	gu-IN-parsi	Parsi Gujarati	પારસી ગુજરાતી	gu-IN	gu-IN	gu-IN	false
+reg	sd-IN-dev	Sindhi (Devanagari)	सिंधी	sd-IN	hi-IN	hi-IN	false
+reg	hi-IN-bhili	Bhili / Wagdi	भीली	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-gondi	Gondi	गोंडी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-halbi	Halbi (Bastar)	हल्बी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-surgujia	Surgujia	सरगुजिया	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-korku	Korku	कोरकू	hi-IN	hi-IN	hi-IN	false
+reg	od-IN-odiaenglish	Odia + English (Odia-English)	ଓଡ଼ିଆ + English	od-IN	od-IN	od-IN	false
+reg	od-IN-sambalpuri	Sambalpuri / Kosli	ସମ୍ବଲପୁରୀ	od-IN	od-IN	od-IN	false
+reg	od-IN-cuttack	Odia (Cuttack / Puri)	ଓଡ଼ିଆ · କଟକ	od-IN	od-IN	od-IN	false
+reg	od-IN-desia	Desia Odia (Koraput)	ଦେଶିଆ	od-IN	od-IN	od-IN	false
+reg	od-IN-baleswari	Odia (Baleswari / North)	ବାଲେଶ୍ୱରୀ	od-IN	od-IN	od-IN	false
+reg	od-IN-berhampuri	Odia (Berhampuri / Ganjam)	ବ୍ରହ୍ମପୁରୀ	od-IN	od-IN	od-IN	false
+reg	pa-IN-punglish	Punglish (Punjabi + English)	ਪੰਜਾਬੀ + English	pa-IN	pa-IN	pa-IN	false
+reg	pa-IN-majhi	Punjabi (Majhi / Amritsar)	ਮਾਝੀ	pa-IN	pa-IN	pa-IN	false
+reg	pa-IN-malwai	Punjabi (Malwai / Ludhiana)	ਮਲਵਈ	pa-IN	pa-IN	pa-IN	false
+reg	pa-IN-doabi	Punjabi (Doabi / Jalandhar)	ਦੋਆਬੀ	pa-IN	pa-IN	pa-IN	false
+reg	pa-IN-puadhi	Punjabi (Puadhi / Chandigarh)	ਪੁਆਧੀ	pa-IN	pa-IN	pa-IN	false
+reg	pa-IN-saraiki	Saraiki / Multani	سرائیکی	pa-IN	pa-IN	pa-IN	true
+reg	pa-IN-shahmukhi	Punjabi (Shahmukhi Script)	پنجابی	pa-IN	pa-IN	pa-IN	true
+reg	ur-IN-deccani	Deccani Urdu (Hyderabad)	دکنی اردو	ur-IN	hi-IN	hi-IN	true
+reg	ur-IN-lucknowi	Lucknowi Urdu	لکھنوی اردو	ur-IN	hi-IN	hi-IN	true
+reg	ur-IN-hinglish	Roman Urdu (Urdu + English)	Roman Urdu	ur-IN	hi-IN	hi-IN	false
+reg	as-IN-kamrupi	Assamese (Kamrupi)	কামৰূপী	as-IN	bn-IN	as-IN	false
+reg	as-IN-goalpariya	Goalpariya	গোৱালপাৰীয়া	as-IN	bn-IN	as-IN	false
+reg	as-IN-nagamese	Nagamese	Nagamese	as-IN	bn-IN	as-IN	false
+reg	as-IN-khasi	Khasi (Meghalaya)	Khasi	en-IN	en-IN	en-IN	false
+reg	as-IN-garo	Garo (Meghalaya)	A·chik	en-IN	en-IN	en-IN	false
+reg	as-IN-mizo	Mizo (Mizoram)	Mizo ṭawng	en-IN	en-IN	en-IN	false
+reg	bn-IN-kokborok	Kokborok (Tripura)	Kokborok	bn-IN	bn-IN	bn-IN	false
+reg	as-IN-mising	Mising	Mising	as-IN	bn-IN	as-IN	false
+reg	as-IN-karbi	Karbi	Karbi	as-IN	bn-IN	as-IN	false
+reg	as-IN-dimasa	Dimasa	Dimasa	as-IN	bn-IN	as-IN	false
+reg	hi-IN-mundari	Mundari	मुंडारी	hi-IN	hi-IN	hi-IN	false
+reg	hi-IN-kurukh	Kurukh / Oraon	कुड़ुख़	hi-IN	hi-IN	hi-IN	false
+glob	en-US	English (United States)	US English	en-IN	en-IN	en-IN	false
+glob	en-GB	English (United Kingdom)	UK English	en-IN	en-IN	en-IN	false
+glob	en-AU	English (Australia)	Australian English	en-IN	en-IN	en-IN	false
+glob	en-CA	English (Canada)	Canadian English	en-IN	en-IN	en-IN	false
+glob	en-SG	English (Singapore)	Singapore English	en-IN	en-IN	en-IN	false
+glob	en-IE	English (Ireland)	Irish English	en-IN	en-IN	en-IN	false
+glob	en-NZ	English (New Zealand)	NZ English	en-IN	en-IN	en-IN	false
+glob	en-ZA	English (South Africa)	SA English	en-IN	en-IN	en-IN	false
+glob	en-PH	English (Philippines)	PH English	en-IN	en-IN	en-IN	false
+glob	en-NG	English (Nigeria)	Nigerian English	en-IN	en-IN	en-IN	false
+glob	en-KE	English (Kenya)	Kenyan English	en-IN	en-IN	en-IN	false
+glob	en-AE	English (UAE / Gulf)	Gulf English	en-IN	en-IN	en-IN	false
+glob	es-ES	Spanish (Spain)	Español	en-IN	en-IN	en-IN	false
+glob	es-MX	Spanish (Mexico)	Español · México	en-IN	en-IN	en-IN	false
+glob	es-AR	Spanish (Argentina)	Español · Argentina	en-IN	en-IN	en-IN	false
+glob	es-CO	Spanish (Colombia)	Español · Colombia	en-IN	en-IN	en-IN	false
+glob	fr-FR	French (France)	Français	en-IN	en-IN	en-IN	false
+glob	fr-CA	French (Canada)	Français · Canada	en-IN	en-IN	en-IN	false
+glob	de-DE	German (Germany)	Deutsch	en-IN	en-IN	en-IN	false
+glob	de-CH	German (Switzerland)	Schweizerdeutsch	en-IN	en-IN	en-IN	false
+glob	de-AT	German (Austria)	Österreichisch	en-IN	en-IN	en-IN	false
+glob	it-IT	Italian	Italiano	en-IN	en-IN	en-IN	false
+glob	pt-BR	Portuguese (Brazil)	Português · Brasil	en-IN	en-IN	en-IN	false
+glob	pt-PT	Portuguese (Portugal)	Português	en-IN	en-IN	en-IN	false
+glob	nl-NL	Dutch	Nederlands	en-IN	en-IN	en-IN	false
+glob	ru-RU	Russian	Русский	en-IN	en-IN	en-IN	false
+glob	uk-UA	Ukrainian	Українська	en-IN	en-IN	en-IN	false
+glob	pl-PL	Polish	Polski	en-IN	en-IN	en-IN	false
+glob	cs-CZ	Czech	Čeština	en-IN	en-IN	en-IN	false
+glob	sk-SK	Slovak	Slovenčina	en-IN	en-IN	en-IN	false
+glob	hu-HU	Hungarian	Magyar	en-IN	en-IN	en-IN	false
+glob	ro-RO	Romanian	Română	en-IN	en-IN	en-IN	false
+glob	bg-BG	Bulgarian	Български	en-IN	en-IN	en-IN	false
+glob	el-GR	Greek	Ελληνικά	en-IN	en-IN	en-IN	false
+glob	tr-TR	Turkish	Türkçe	en-IN	en-IN	en-IN	false
+glob	sv-SE	Swedish	Svenska	en-IN	en-IN	en-IN	false
+glob	no-NO	Norwegian	Norsk	en-IN	en-IN	en-IN	false
+glob	da-DK	Danish	Dansk	en-IN	en-IN	en-IN	false
+glob	fi-FI	Finnish	Suomi	en-IN	en-IN	en-IN	false
+glob	is-IS	Icelandic	Íslenska	en-IN	en-IN	en-IN	false
+glob	ga-IE	Irish	Gaeilge	en-IN	en-IN	en-IN	false
+glob	cy-GB	Welsh	Cymraeg	en-IN	en-IN	en-IN	false
+glob	ca-ES	Catalan	Català	en-IN	en-IN	en-IN	false
+glob	hr-HR	Croatian	Hrvatski	en-IN	en-IN	en-IN	false
+glob	sr-RS	Serbian	Српски	en-IN	en-IN	en-IN	false
+glob	sl-SI	Slovenian	Slovenščina	en-IN	en-IN	en-IN	false
+glob	et-EE	Estonian	Eesti	en-IN	en-IN	en-IN	false
+glob	lv-LV	Latvian	Latviešu	en-IN	en-IN	en-IN	false
+glob	lt-LT	Lithuanian	Lietuvių	en-IN	en-IN	en-IN	false
+glob	ar-AE	Arabic (UAE / Gulf)	العربية	ur-IN	hi-IN	hi-IN	true
+glob	ar-SA	Arabic (Saudi Arabia)	العربية · السعودية	ur-IN	hi-IN	hi-IN	true
+glob	ar-EG	Arabic (Egypt)	العربية · مصر	ur-IN	hi-IN	hi-IN	true
+glob	he-IL	Hebrew	עברית	en-IN	en-IN	en-IN	true
+glob	fa-IR	Persian (Farsi)	فارسی	ur-IN	hi-IN	hi-IN	true
+glob	zh-CN	Chinese (Simplified Mandarin)	简体中文	en-IN	en-IN	en-IN	false
+glob	zh-TW	Chinese (Traditional)	繁體中文	en-IN	en-IN	en-IN	false
+glob	zh-HK	Cantonese (Hong Kong)	廣東話	en-IN	en-IN	en-IN	false
+glob	ja-JP	Japanese	日本語	en-IN	en-IN	en-IN	false
+glob	ko-KR	Korean	한국어	en-IN	en-IN	en-IN	false
+glob	th-TH	Thai	ไทย	en-IN	en-IN	en-IN	false
+glob	vi-VN	Vietnamese	Tiếng Việt	en-IN	en-IN	en-IN	false
+glob	id-ID	Indonesian	Bahasa Indonesia	en-IN	en-IN	en-IN	false
+glob	ms-MY	Malay	Bahasa Melayu	en-IN	en-IN	en-IN	false
+glob	tl-PH	Filipino (Tagalog)	Filipino	en-IN	en-IN	en-IN	false
+glob	my-MM	Burmese (Myanmar)	မြန်မာ	en-IN	en-IN	en-IN	false
+glob	km-KH	Khmer (Cambodia)	ខ្មែរ	en-IN	en-IN	en-IN	false
+glob	lo-LA	Lao	ລາວ	en-IN	en-IN	en-IN	false
+glob	si-LK	Sinhala (Sri Lanka)	සිංහල	en-IN	en-IN	en-IN	false
+glob	dz-BT	Dzongkha (Bhutan)	རྫོང་ཁ	en-IN	en-IN	en-IN	false
+glob	ne-NP	Nepali (Nepal)	नेपाली · नेपाल	ne-IN	hi-IN	hi-IN	false
+glob	bn-BD	Bengali (Bangladesh)	বাংলা · বাংলাদেশ	bn-IN	bn-IN	bn-IN	false
+glob	sw-KE	Swahili	Kiswahili	en-IN	en-IN	en-IN	false
+glob	am-ET	Amharic	አማርኛ	en-IN	en-IN	en-IN	false
+glob	af-ZA	Afrikaans	Afrikaans	en-IN	en-IN	en-IN	false
+glob	uz-UZ	Uzbek	Oʻzbek	en-IN	en-IN	en-IN	false
