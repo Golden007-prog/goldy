@@ -65,6 +65,13 @@ object HandsFreePolicy {
     fun endSilenceFrames(relaxed: Boolean, followUp: Boolean) =
         if (relaxed) 11 else if (followUp) 8 else 6
 
+    // Only the paired, isolated wake path can bypass a pending network response.
+    // No command, playback interruption, follow-up audio or call receives priority.
+    fun priorityWake(
+        pairedCandidate: Boolean, waitingForNetwork: Boolean, busy: Boolean,
+        inTurn: Boolean, stopOnly: Boolean, callActive: Boolean, playing: Boolean
+    ) = pairedCandidate && waitingForNetwork && !busy && !inTurn && !stopOnly && !callActive && !playing
+
     fun canChime(capturedAt: Long, lastSpeechAt: Long, playing: Boolean): Boolean =
         !playing && lastSpeechAt <= capturedAt
 

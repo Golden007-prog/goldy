@@ -401,6 +401,17 @@ fun TouchlessVoiceHubScreen(
                     SelectPill(if (strictLanguageLock) "Locked" else "Auto", strictLanguageLock, onClick = { onToggleStrictLanguage(!strictLanguageLock) })
                 }
             }
+            if (bridge.isAndroid) {
+                val account = bridge.getLocalPref("auth_user_id")
+                val overlapKey = "voice_overlap_$account"
+                var filter by remember(overlapKey) { mutableStateOf(bridge.getLocalPref(overlapKey) != "off") }
+                ToggleRow("Overlapping voices", "Skip a request if Goldy hears two people at once. Echoes can cause a retry.", filter) {
+                    if (account.isNotBlank() && account == bridge.getLocalPref("auth_user_id")) {
+                        bridge.setLocalPref(overlapKey, if (it) "on" else "off")
+                        filter = it
+                    }
+                }
+            }
             if (bridge.isAndroid) ToggleRow("Longer pauses", "Take your time. I’ll wait up to 15 seconds after the chime.", relaxed) {
                 relaxed = it
                 bridge.setLocalPref("voice_long_pauses", it.toString())
@@ -552,6 +563,10 @@ fun TouchlessVoiceHubScreen(
                 GoldyGlassBadge("Sample on this phone")
             }
             Spacer(Modifier.height(8.dp))
+            if (ownerEnrolled && ownerLock && !isRecordingClone && !cloneBusy) {
+                androidx.compose.runtime.key(stopGeneration) { TryVoiceMatch(bridge) }
+                Spacer(Modifier.height(12.dp))
+            }
             Text("Recording language", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.muted)
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

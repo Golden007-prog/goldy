@@ -64,6 +64,47 @@ class WakeCalibrationTest {
         WakeTemplate.calibrate(phrase(duration = 2750), first()) { true }
     ).template
 
+    private fun fresh(a: ByteArray, b: ByteArray): WakeTemplate {
+        val session = WakeTemplate.Calibration()
+        assertIs<Setup.First>(session.add(a) { true })
+        return assertIs<Setup.Ready>(session.add(b) { true }).template
+    }
+
+    @Test fun newPairsRetainRawShapesWithoutChangingStoredPairMeaning() {
+        val modern = fresh(phrase(), phrase(duration = 2750))
+        val old = saved()
+        val single = assertNotNull(WakeTemplate.enroll(phrase()))
+        assertTrue(modern.serialize().startsWith("wake3."))
+        assertFalse(WakeTemplate.isPaired(single.serialize()))
+        assertTrue(WakeTemplate.isPaired(old.serialize()))
+        assertTrue(WakeTemplate.isPaired(modern.serialize()))
+        assertEquals(old.serialize().replaceFirst("wake2.", "wake3."), modern.serialize())
+        for (template in listOf(old, single, modern)) {
+            val loaded = assertNotNull(WakeTemplate.parse(template.serialize()))
+            assertEquals(template.serialize(), loaded.serialize())
+            assertTrue(modern.conflicts(loaded))
+            assertTrue(loaded.conflicts(modern))
+        }
+        assertNull(WakeTemplate.parse(modern.serialize().dropLast(1)))
+        assertNull(WakeTemplate.parse(modern.serialize().replaceFirst("wake3.", "wake4.")))
+    }
+
+    @Test fun pairedWakeAndStopStaySeparateAndRejectAppendedSpeech() {
+        val notes = listOf(360, 1190, 560, 1880, 720, 1510)
+        val opposite = notes.reversed()
+        val wake = fresh(phrase(), phrase(duration = 2750))
+        val stop = fresh(phrase(tones = opposite), phrase(duration = 2750, tones = opposite))
+        val parsed = assertNotNull(WakeTemplate.parse(wake.serialize()))
+        assertFalse(wake.conflicts(stop))
+        assertFalse(stop.conflicts(wake))
+        assertFalse(parsed.matches(phrase(tones = opposite)))
+        assertFalse(stop.matches(phrase()))
+        assertTrue(parsed.matches(phrase(duration = 2300, noise = 100)))
+        for (suffix in listOf(listOf(310, 1170), listOf(2220, 690), listOf(1600, 420, 338))) {
+            assertFalse(parsed.matches(phrase(tones = notes + suffix)))
+        }
+    }
+
     @Test fun hesitantFirstTryCanBeReplacedByTwoConsistentVerifiedSamples() {
         val session = WakeTemplate.Calibration()
         val mistaken = phrase(tones = listOf(1880, 1520, 300, 860, 1320, 520))

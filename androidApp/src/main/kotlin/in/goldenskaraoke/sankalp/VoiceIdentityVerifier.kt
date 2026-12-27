@@ -3,6 +3,7 @@ package `in`.goldenskaraoke.sankalp
 import android.content.Context
 import android.util.Base64
 import `in`.goldenskaraoke.sankalp.brain.HandsFreePolicy
+import `in`.goldenskaraoke.sankalp.brain.WakeTemplate
 import java.io.File
 import java.util.Locale
 
@@ -52,7 +53,7 @@ object VoiceIdentityVerifier {
         val preferences = context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
         if (preferences.getString("wake_first_$owner", "") != "yes") return true
         return listOf("wake_template_v1_", "stop_template_v1_").all {
-            preferences.getString(it + owner, null)?.startsWith("wake2.") == true
+            WakeTemplate.isPaired(preferences.getString(it + owner, null).orEmpty())
         }
     }
 
@@ -159,15 +160,23 @@ object VoiceIdentityVerifier {
         return vec.takeIf { accountSlot(context) == slot }
     }
 
-    // This method is for the two isolated wake samples and an acknowledgement ONLY.
+    // Only the two isolated setup samples and the local acknowledgment may use this path.
     // It must never authorize a command, call, text entry, or cloud transcription.
     fun verifyWakeOnly(context: Context, wavBytes: ByteArray): Boolean =
         verify(context, wavBytes, acknowledgementOnly = true).first
 
-    fun verifyIsOwner(context: Context, wavBytes: ByteArray): Pair<Boolean, Float> =
-        verify(context, wavBytes, acknowledgementOnly = false)
+    // Preserve the existing pause path so the extra speaker veto never blocks an emergency stop.
+    fun verifyStopOnly(context: Context, wavBytes: ByteArray): Boolean =
+        verify(context, wavBytes, acknowledgementOnly = true, stopOnly = true).first
 
-    private fun verify(context: Context, wavBytes: ByteArray, acknowledgementOnly: Boolean): Pair<Boolean, Float> {
+    fun verifyIsOwner(context: Context, wavBytes: ByteArray, onOverlap: () -> Unit = {}): Pair<Boolean, Float> =
+        verify(context, wavBytes, acknowledgementOnly = false, onOverlap = onOverlap)
+
+    private fun verify(
+        context: Context, wavBytes: ByteArray, acknowledgementOnly: Boolean, stopOnly: Boolean = false,
+        onOverlap: () -> Unit = {}
+    ): Pair<Boolean, Float> {
+        val owner = ReminderReceiver.currentOwner(context) ?: return false to 0f
         val slot = accountSlot(context) ?: return false to 0f
         if (!isOwnerLockEnabled(context)) return false to 0f
         val reference = getOwnerPrintJson(context)
@@ -176,14 +185,25 @@ object VoiceIdentityVerifier {
         val pcm = wavToPcm16(wavBytes) ?: return false to 0f
         try {
             // An isolated wake sample can be quiet. Bounded gain never applies to transcription,
-            // calls or actions. The same enrolled-owner thresholds still apply after gain.
+            // calls or actions. Both enrolled speaker profiles are checked for a wake.
             if (acknowledgementOnly) WakeGain.normalize(pcm)
             val probe = extractVoiceprint(pcm) ?: return false to 0f
             val sim = HandsFreePolicy.similarity(stored, probe)
-            if (sim < HandsFreePolicy.MIN_SIMILARITY) return false to sim
-            if (!acknowledgementOnly && !SpeakerGate.accepts(speaker, pcm) { SpeakerEncoder.encode(context, it) })
+            val accepted = when {
+                stopOnly -> sim >= HandsFreePolicy.MIN_SIMILARITY ||
+                    WakeSpeaker.accepts(speaker, pcm, sim) { SpeakerEncoder.encode(context, it) }
+                acknowledgementOnly -> WakeSpeaker.accepts(speaker, pcm, sim) { SpeakerEncoder.encode(context, it) }
+                sim < HandsFreePolicy.MIN_SIMILARITY -> false
+                else -> SpeakerGate.accepts(speaker, pcm) { SpeakerEncoder.encode(context, it) }
+            }
+            if (!accepted) return false to sim
+            if (!acknowledgementOnly &&
+                context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
+                    .getString("voice_overlap_$owner", "") != "off" && ConcurrentSpeech.suspected(pcm)) {
+                onOverlap()
                 return false to sim
-            return (slot == accountSlot(context) && isOwnerLockEnabled(context) &&
+            }
+            return (owner == ReminderReceiver.currentOwner(context) && slot == accountSlot(context) && isOwnerLockEnabled(context) &&
                 reference == getOwnerPrintJson(context) && speaker.contentEquals(readSpeaker(context, slot))) to sim
         } finally { pcm.fill(0) }
     }

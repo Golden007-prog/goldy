@@ -130,8 +130,11 @@ internal object SpeakerGate {
             // speech, but give each check wider context instead of a tiny tail.
             val span = frames[end - 1] - frames[begin] + 1
             val count = if (span <= STRIDE + MIN_WINDOW) 1 else (span + STRIDE - 1) / STRIDE
-            // Add 70% context to each evenly spaced slice, capped at 3.3 s.
-            val width = minOf(LONG, span, (span * 17 + count * 10 - 1) / (count * 10))
+            // For a short phrase, overlapping edges preserve quiet consonants.
+            // Beyond three seconds, use more independent speech in each check.
+            // Keep every handoff, both endpoints and the original check count.
+            val contextTenths = if (span > 3 * 50) 11 else 17
+            val width = minOf(LONG, span, (span * contextTenths + count * 10 - 1) / (count * 10))
             var cursor = begin
             for (part in 0 until count) {
                 val offset = if (count == 1) 0 else (part * (span - width).toFloat() / (count - 1)).roundToInt()

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import `in`.goldenskaraoke.sankalp.brain.WakeTemplate
+import `in`.goldenskaraoke.sankalp.brain.VoiceTrial
 import `in`.goldenskaraoke.sankalp.brain.WakeTemplate.Setup
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.CancellationException
@@ -61,8 +62,8 @@ internal fun WakeSetup(bridge: PlatformBridge, onMode: (Boolean) -> Unit) {
         val preference = "wake_template_v1_" + owner
         val stopPreference = "stop_template_v1_" + owner
         val privateKey = "wake_first_" + owner
-        var saved by remember { mutableStateOf(bridge.getLocalPref(preference).startsWith("wake2.")) }
-        var stopSaved by remember { mutableStateOf(bridge.getLocalPref(stopPreference).startsWith("wake2.")) }
+        var saved by remember { mutableStateOf(WakeTemplate.isPaired(bridge.getLocalPref(preference))) }
+        var stopSaved by remember { mutableStateOf(WakeTemplate.isPaired(bridge.getLocalPref(stopPreference))) }
         var privateMode by remember { mutableStateOf(bridge.getLocalPref(privateKey) == "yes") }
         var open by remember { mutableStateOf(false) }
         var stopSetup by remember { mutableStateOf(false) }
@@ -75,7 +76,9 @@ internal fun WakeSetup(bridge: PlatformBridge, onMode: (Boolean) -> Unit) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Offline wake phrase", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (saved) "Say “Hey Goldy”, wait for the chime, then ask one question."
+                    if (saved && bridge.getLocalPref(preference).startsWith("wake2."))
+                        "Your saved phrase still works. If it misses you, record it again at your usual pace."
+                    else if (saved) "Say “Hey Goldy”, wait for the chime, then ask one question."
                     else "Teach Goldy your normal pace. Say “Hey Goldy” in two short recordings.",
                     color = p.muted, fontSize = 16.sp, lineHeight = 22.sp
                 )
@@ -172,7 +175,10 @@ private fun Setup.Retry.guidance() = when (this) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun WakeSamples(bridge: PlatformBridge, owner: String, phrase: String, onClose: () -> Unit, save: (WakeTemplate) -> Unit) {
+private fun WakeSamples(
+    bridge: PlatformBridge, owner: String, phrase: String, onClose: () -> Unit,
+    testWake: Boolean? = null, save: (WakeTemplate) -> Unit
+) {
     val p = LocalGoldyPalette.current
     val window = LocalWindowInfo.current
     val scope = rememberCoroutineScope()
@@ -247,6 +253,25 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, phrase: String, o
                 }
                 val result = try {
                     if (!current()) return@launch
+                    if (testWake != null) {
+                        val paired = bridge.getLocalPref("wake_template_v1_$owner")
+                        val verdict = withContext(Dispatchers.Default) {
+                            VoiceTrial.check(wav, testWake, paired, {
+                                bridge.getLocalPref("auth_user_id") == owner &&
+                                    (!testWake || bridge.getLocalPref("wake_template_v1_$owner") == paired)
+                            }, bridge::verifyWakeSample, bridge::verifyCommandVoice)
+                        }
+                        ensureActive()
+                        if (!current()) { onClose(); return@launch }
+                        note = when (verdict) {
+                            VoiceTrial.Result.WAKE_MATCH -> "Wake phrase matched. Wait for the chime when using hands-free."
+                            VoiceTrial.Result.COMMAND_MATCH -> "Voice matched. No command was run."
+                            VoiceTrial.Result.SET_UP_WAKE -> "Teach “Hey Goldy” in Hands-free first."
+                            VoiceTrial.Result.RETRY -> "No match this time. Try speaking on your own, a little closer."
+                            VoiceTrial.Result.UNAVAILABLE -> "The saved voice changed. Close and try again."
+                        }
+                        return@launch
+                    }
                     withContext(Dispatchers.Default) {
                         session.add(wav, bridge::verifyWakeSample)
                     }
@@ -281,7 +306,8 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, phrase: String, o
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Say “$phrase”", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            Text("Say it once per recording. We’ll trim the silence and save only two sound patterns on this phone.",
+            Text(if (testWake == null) "Say it once per recording. We’ll trim the silence and save only two sound patterns on this phone."
+                else "This check stays on your phone. Nothing is sent, saved or carried out.",
                 color = p.muted, fontSize = 16.sp, lineHeight = 22.sp)
             Text(when {
                 finish != null -> "Listening… Tap Finish when you’re done."
@@ -314,7 +340,12 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, phrase: String, o
                 }
                 Button(onClick = ::startSample, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)) {
-                    Text(if (first == null) "First reading" else if (note.isBlank()) "Confirm phrase" else "Try again", fontSize = 16.sp)
+                    Text(when {
+                        testWake != null -> if (note.isBlank()) "Start check" else "Check again"
+                        first == null -> "First reading"
+                        note.isBlank() -> "Confirm phrase"
+                        else -> "Try again"
+                    }, fontSize = 16.sp)
                 }
                 if (first != null && note.isNotBlank()) {
                     TextButton(onClick = { calibration.clear(); first = null; note = "" }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -323,7 +354,28 @@ private fun WakeSamples(bridge: PlatformBridge, owner: String, phrase: String, o
                 }
             }
             TextButton(onClick = { cancelSamples(); onClose() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (finish != null) "Stop and cancel" else "Cancel", color = p.text, fontSize = 16.sp)
+                Text(if (finish != null) "Stop and cancel" else if (testWake != null) "Close" else "Cancel", color = p.text, fontSize = 16.sp)
+            }
+        }
+    }
+}
+
+/** Explicit, single-sample test using the same recorder and cancellation path as setup. */
+@Composable
+internal fun TryVoiceMatch(bridge: PlatformBridge) {
+    val owner = bridge.getLocalPref("auth_user_id")
+    if (!bridge.isAndroid || owner.isBlank()) return
+    key(owner) {
+        var mode by remember { mutableStateOf<Boolean?>(null) }
+        val hasWake = WakeTemplate.isPaired(bridge.getLocalPref("wake_template_v1_$owner"))
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SelectPill("Test my voice", false, { mode = false }, Modifier.fillMaxWidth())
+            if (hasWake) SelectPill("Test “Hey Goldy”", false, { mode = true }, Modifier.fillMaxWidth())
+        }
+        mode?.let { wake ->
+            Dialog(onDismissRequest = { mode = null }) {
+                WakeSamples(bridge, owner, if (wake) "Hey Goldy" else "What time is it?",
+                    onClose = { mode = null }, testWake = wake) { mode = null }
             }
         }
     }

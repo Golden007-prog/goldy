@@ -24,6 +24,9 @@ class SpeechSegmenter(private val onStart: (Long) -> Int) {
     // A non-match stays in the ring until the ordinary end-of-utterance rule.
     var earlyWakeMatch: ((ByteArray) -> Boolean)? = null
     var earlyWakeEnabled = false
+    // Wake first expects two distinct turns. Ordinary and accessible pause
+    // settings retain their full budgets on every non-match.
+    var wakeFirst = false
     private var wakeTried = false
 
     private val ring = VoiceFrameBuffer(FRAME, LIMIT)
@@ -144,8 +147,9 @@ class SpeechSegmenter(private val onStart: (Long) -> Int) {
         // Keep short wake phrases and interruptions responsive. Give a sustained
         // utterance more room for a natural pause before the next word.
         val check = earlyWakeMatch
-        if (earlyWakeEnabled && check != null && !wakeTried && quiet == 4 && voiced in 3..25 && !interruptionOnly &&
-            !continuation && pause == 6 && ring.size < LIMIT) {
+        val earlyPause = if (wakeFirst && pause == 6) 2 else 4
+        if (earlyWakeEnabled && check != null && !wakeTried && quiet == earlyPause && voiced in 3..25 && !interruptionOnly &&
+            !continuation && (pause == 6 || wakeFirst) && ring.size < LIMIT) {
             wakeTried = true
             val candidate = ring.pcm16()
             if (runCatching { check(candidate) }.getOrDefault(false)) {

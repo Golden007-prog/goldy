@@ -201,3 +201,17 @@ The run names below identify separate cached Gradle invocations on Windows. Resu
 | apk54 | 869 / 0 / 0 | 45 / 0 / 0 | Updated Voice settings after A23 review, kept the entire switch row tappable, removed stale replies when paused and rebuilt the signed APK. |
 
 All seven offline edge suites passed 176 / 0 / 0. The three workstreams covered speaker performance and drafts, streaks and camera safety, and study handoffs and alert expiry. These were separate from the previously verified 1,056 audit records. See the [5.4.0 release evidence](GOLDY_5_4_RELEASE.md) for device results and limits.
+
+## 5.4.1 • Android build 16
+
+Runs below used cached Gradle 8.12. Counts show passes, failures and timeouts for each run separately. A completed test can still expose poor recognition. The device acceptance data is listed separately from test passes.
+
+| Run | Shared | Android | Findings and changes |
+| --- | --- | --- | --- |
+| voice1 | 872 / 0 / 0 | 54 / 0 / 0 | Reduced redundant speaker windows, checked for simultaneous speech and prefetched the model. The A23 accepted 0/720 other-speaker commands but 2/16 quieter overlaps. The first wake setup failed on all four additional voices. |
+| voice2 | 878 / 0 / 0 | 60 / 0 / 0 | Added local rehearsal, cancellation tests and priority for isolated paired wake checks while the network is busy. |
+| reliable | 880 / 0 / 0 | 61 / 0 / 0 | Smoothed wake contours, preserved earlier pair formats and separated wake thresholds from command thresholds. A23 setup passed 4/8 within three recordings. Four direct checks and three streamed checks matched. The separate desktop replay found one pair of voices confused across 16 transformations. |
+| ship | 882 / 0 / 0 | 61 / 0 / 0 | Added a second full-band comparison to veto ambiguous wake matches at setup and runtime. Replayed all 2,508 transformed other-speaker trials with 0 joint accepts. The A23 enrolled 6/8 short phrases, but only 2 of those 6 matched segmented audio. Held the release. |
+| live | 882 / 0 / 0 | 62 / 0 / 0 | Rechecked marginal short-phrase identity on a half-frame offset. Accounted for timing variations between two different recordings. Applied both checks to the transformed replay with 197/228 owner and 0/2,508 other-speaker accepts. On the A23, 7/8 enrolled, 6/7 matched streaming audio and 0/133 other voices woke Goldy. |
+
+One isolated alignment experiment passed 32 of 33 checks and failed the full-band veto test, with zero timeouts. It was discarded. The revised matcher passed all 33 focused checks, retaining the negative test. The A23 screen review covered nine captures, including eight on the published build. The unchanged backend passed 176 / 0 / 0 offline tests. The final shared suite measured 10,050 ns mean across 1,000 Omni queries on the host JVM. [Release notes and A23 limitations](GOLDY_5_4_1_RELEASE.md) distinguish the synthetic voice settings, correlated trials, speaker verification and paired phrase recognition.

@@ -200,4 +200,43 @@ class SpeakerGateTest {
             assertFalse(invoked)
         }
     }
+
+    @Test fun extendedSpeechChecksMoreIndependentAudioWithoutDroppingWindows() {
+        val lengths = mutableListOf<Int>()
+        assertTrue(SpeakerGate.accepts(profile(0), voice(210)) {
+            lengths += it.size / 320
+            identity(0)
+        })
+        assertEquals(3, lengths.size)
+        assertTrue(lengths.all { it in 77..81 })
+        assertTrue(lengths.sum() < 250)
+    }
+
+    @Test fun foreignWindowCannotRideThroughLongUninterruptedSpeech() {
+        for (changed in 0..2) {
+            var count = 0
+            assertFalse(SpeakerGate.accepts(profile(0), voice(225)) {
+                identity(if (count++ == changed) 1 else 0)
+            })
+            assertEquals(changed + 1, count)
+        }
+    }
+
+    @Test fun fullSpanAndEndSamplesAreCoveredAtTheContextBoundary() {
+        for (length in listOf(149, 150, 151, 179, 180, 181, 270, 271, 450)) {
+            val pcm = voice(length)
+            pcm[0] = 12000
+            pcm[pcm.lastIndex] = -12000
+            var beginsAtStart = false
+            var endsAtEnd = false
+            var calls = 0
+            assertTrue(SpeakerGate.accepts(profile(0), pcm) {
+                if (calls++ == 0) beginsAtStart = it.first() == 1f
+                endsAtEnd = it.last() == -1f
+                identity(0)
+            })
+            assertTrue(beginsAtStart && endsAtEnd)
+            assertEquals((length + 89) / 90, calls)
+        }
+    }
 }

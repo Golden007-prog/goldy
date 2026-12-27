@@ -211,6 +211,9 @@ class SkydiveOverlayService : Service() {
                     // Never speak TTS on bare wake — ACK chime already guards echo!
                     showAmbientCapsule("Listening...", "Speak your command now.", "listening")
                 },
+                onOverlap = {
+                    showAmbientCapsule("Two voices", "Say “Hey Goldy” again when it’s quiet.", "ripple")
+                },
                 onDictationText = { spoken ->
                     val res = PhoneVoiceController.executeDictatedPayload(this, spoken)
                     `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary = res

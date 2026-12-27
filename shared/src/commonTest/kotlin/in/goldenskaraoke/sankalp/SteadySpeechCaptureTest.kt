@@ -46,6 +46,43 @@ class SteadySpeechCaptureTest {
         assertEquals(4, r.clips.single().silentFrames)
     }
 
+    @Test fun wakeFirstCompletesOnlyAfterAMatchedPauseAndWipesNonMatches() {
+        for (chunk in listOf(1, 259, 1600)) {
+            val r = Recorder()
+            r.stream.wakeFirst = true
+            r.stream.earlyWakeEnabled = true
+            r.stream.earlyWakeMatch = { true }
+            r.word(9, chunk); r.silence(1, chunk)
+            assertTrue(r.clips.isEmpty())
+            r.silence(1, chunk)
+            assertTrue(r.clips.single().earlyWake)
+            assertEquals(2, r.clips.single().silentFrames)
+            val normal = Recorder()
+            normal.stream.wakeFirst = true
+            normal.stream.earlyWakeEnabled = true
+            var snapshot: ByteArray? = null
+            normal.stream.earlyWakeMatch = { snapshot = it; false }
+            normal.word(9, chunk); normal.silence(8, chunk)
+            assertTrue(normal.clips.isEmpty())
+            assertTrue(snapshot!!.all { it == 0.toByte() })
+            normal.word(4, chunk); normal.silence(9, chunk)
+            assertEquals(30 * 3200, normal.clips.single().pcm.size)
+        }
+    }
+
+    @Test fun wakeFirstLongPauseSettingOnlyShortensAnIsolatedMatch() {
+        for (matches in listOf(true, false)) {
+            val r = Recorder(11)
+            r.stream.wakeFirst = true
+            r.stream.earlyWakeEnabled = true
+            r.stream.earlyWakeMatch = { matches }
+            r.word(7); r.silence(4)
+            assertEquals(matches, r.clips.isNotEmpty())
+            if (!matches) r.silence(7)
+            assertEquals(matches, r.clips.single().earlyWake)
+        }
+    }
+
     @Test fun nonMatchesRemainIntactAndWipeThePreview() {
         val r = Recorder()
         var candidate: ByteArray? = null
@@ -66,6 +103,18 @@ class SteadySpeechCaptureTest {
             r.word(10); r.silence(11)
             assertFalse(r.clips.single().earlyWake)
             assertEquals(0, attempts)
+        }
+    }
+
+    @Test fun onlyAnIsolatedLocalWakeMaySkipTheNetworkQueue() {
+        for (flags in 0 until 128) {
+            fun bit(n: Int) = flags and (1 shl n) != 0
+            val fast = HandsFreePolicy.priorityWake(bit(0), bit(1), bit(2), bit(3), bit(4), bit(5), bit(6))
+            assertEquals(flags == 3, fast)
+            if (fast) {
+                assertFalse(HandsFreePolicy.allowTranscription(bit(0), false, false, true, false, false))
+                assertFalse(HandsFreePolicy.allowTranscription(bit(0), true, true, true, false, false))
+            }
         }
     }
 
