@@ -38,7 +38,9 @@ internal fun GoalEntry(bridge: PlatformBridge, open: (String) -> Unit) {
         .minByOrNull { (w,d) -> w.date(d.day).toString() + w.plan.settings.preferredTime }
     val first = weeks.isEmpty()
     Surface(color = p.ink, contentColor = p.onInk, shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).goldyClick {
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+            .cursorTarget(`in`.goldenskaraoke.sankalp.brain.CursorLabel.GoalSetup, first) { open("sheet:goal_setup"); true }
+            .goldyClick {
             open(if (first) "sheet:goal_setup" else "sheet:week")
         }) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

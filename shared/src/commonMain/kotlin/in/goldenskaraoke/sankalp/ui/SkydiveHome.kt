@@ -15,6 +15,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import `in`.goldenskaraoke.sankalp.brain.CursorLabel
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
@@ -49,13 +52,14 @@ internal fun SkydiveHeader(
         }
         Text("Goldy", fontSize = 22.sp, color = p.text, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold,
             letterSpacing = (-0.9).sp, maxLines = 1)
-        Row(Modifier.heightIn(min = 44.dp).clip(CircleShape).goldyClick(onLanguage).padding(horizontal = 8.dp),
+        Row(Modifier.heightIn(min = 44.dp).cursorTarget(CursorLabel.Language) { onLanguage(); true }
+            .clip(CircleShape).goldyClick(onLanguage).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.Rounded.Language, "Choose language", tint = p.muted, modifier = Modifier.size(18.dp))
             Text(language, fontSize = 13.sp, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 84.dp))
         }
-        IconButton(onClick = onTheme) {
+        IconButton(onClick = onTheme, modifier = Modifier.cursorTarget(CursorLabel.Theme) { onTheme(); true }) {
             Icon(if (p.isLight) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
                 if (p.isLight) "Use black mode" else "Use white mode", tint = p.text, modifier = Modifier.size(21.dp))
         }
@@ -143,6 +147,7 @@ internal fun SkydiveHome(
 ) {
     val p = LocalGoldyPalette.current
     val focus = LocalFocusManager.current
+    val search = remember { FocusRequester() }
     var input by remember { mutableStateOf("") }
     var ready by remember { mutableStateOf(bridge.isOwnerVoiceEnrolled() && bridge.isOwnerVoiceLockEnabled()) }
     var handsFree by remember { mutableStateOf(bridge.isTouchlessAlwaysListening()) }
@@ -225,7 +230,12 @@ internal fun SkydiveHome(
                 Icon(Icons.Rounded.CameraAlt, "Camera", tint = p.text)
             }
             androidx.compose.foundation.text.BasicTextField(
-                value = input, onValueChange = { input = it.take(2048) }, singleLine = true, modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                value = input, onValueChange = { input = it.take(2048) }, singleLine = true,
+                modifier = Modifier.weight(1f).heightIn(min = 56.dp)
+                    .cursorTarget(CursorLabel.Search) {
+                        if (input.isNotEmpty() || isRecording) false
+                        else { search.requestFocus(); true }
+                    }.focusRequester(search),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(p.ink),
                 textStyle = androidx.compose.ui.text.TextStyle(color = p.text, fontSize = 16.sp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
@@ -254,7 +264,13 @@ internal fun SkydiveDock(tab: String, onSelect: (String) -> Unit) {
             val current = id == tab || (id == "goals" && tab !in listOf("voice", "goldy"))
             val bg by androidx.compose.animation.animateColorAsState(if (current) p.ink else p.bg, tween(200), label = "section")
             val fg by androidx.compose.animation.animateColorAsState(if (current) p.onInk else p.muted, tween(200), label = "section icon")
-            Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(bg)
+            val label = when (id) {
+                "goldy" -> CursorLabel.Home
+                "goals" -> CursorLabel.Goals
+                else -> CursorLabel.Voice
+            }
+            Row(Modifier.weight(1f).heightIn(min = 48.dp)
+                .cursorTarget(label) { onSelect(id); true }.clip(CircleShape).background(bg)
                 .semantics { selected = current }.goldyClick { onSelect(id) }.padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
