@@ -56,6 +56,7 @@ object LocalCommands {
         val standalone = text.replace(politeEnd, "")
         if (requestsPassword.matches(standalone)) return "${NAV}sheet:password|Keep your password private."
         if (password.containsMatchIn(text) || CommandSafety.blocksCommand(text)) return BLOCKED
+        PriceQuestion.answer(standalone)?.let { return it }
         // A pointer request is a single platform operation, never a macro or a Life mutation.
         when (CursorControls.parse(raw, cursorActive)) {
             CursorCommand.Blocked -> return BLOCKED
