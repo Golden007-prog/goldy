@@ -5,9 +5,13 @@ options:
     iOS: "16.2"
   xcodeVersion: "16.0"
 
+configFiles:
+  Debug: ../release.xcconfig
+  Release: ../release.xcconfig
+
 settings:
   base:
-    SWIFT_VERSION: "5.9"
+    SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "16.2"
 
 targets:
@@ -17,13 +21,11 @@ targets:
     deploymentTarget: "16.2"
     sources:
       - path: GoldenSankalp
-    info:
-      path: GoldenSankalp/Info.plist
+        excludes: [Info.plist]
     settings:
       base:
+        INFOPLIST_FILE: GoldenSankalp/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: in.goldenskaraoke.sankalp.ios
-        MARKETING_VERSION: "5.4.1"
-        CURRENT_PROJECT_VERSION: "16"
         TARGETED_DEVICE_FAMILY: "1,2"
         ENABLE_BITCODE: "NO"
         FRAMEWORK_SEARCH_PATHS:
@@ -46,13 +48,11 @@ targets:
     deploymentTarget: "16.2"
     sources:
       - path: BroadcastExtension
-    info:
-      path: BroadcastExtension/Info.plist
+        excludes: [Info.plist]
     settings:
       base:
+        INFOPLIST_FILE: BroadcastExtension/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: in.goldenskaraoke.sankalp.ios.BroadcastExtension
-        MARKETING_VERSION: "5.4.1"
-        CURRENT_PROJECT_VERSION: "16"
 
   LiveActivityExtension:
     type: app-extension
@@ -60,10 +60,8 @@ targets:
     deploymentTarget: "16.2"
     sources:
       - path: LiveActivityExtension
-    info:
-      path: LiveActivityExtension/Info.plist
+        excludes: [Info.plist]
     settings:
       base:
+        INFOPLIST_FILE: LiveActivityExtension/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: in.goldenskaraoke.sankalp.ios.LiveActivityExtension
-        MARKETING_VERSION: "5.4.1"
-        CURRENT_PROJECT_VERSION: "16"

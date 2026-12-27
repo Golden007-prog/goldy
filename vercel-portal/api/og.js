@@ -39,7 +39,7 @@ export default async function handler(req, res) {
     <rect width="1200" height="630" fill="#FFFFFF"/>
     <rect x="48" y="48" width="1104" height="534" rx="16" fill="#FAFAFA" stroke="#E4E4E7" stroke-width="2"/>
     <rect x="96" y="108" width="242" height="40" rx="8" fill="#09090B"/>
-    <text x="217" y="135" text-anchor="middle" fill="#FFFFFF" font-family="Segoe UI, system-ui, sans-serif" font-size="20" font-weight="700">Goldy v5.0.0 · Build 8</text>
+    <text x="217" y="135" text-anchor="middle" fill="#FFFFFF" font-family="Segoe UI, system-ui, sans-serif" font-size="20" font-weight="700">Goldy for Android</text>
     <text x="96" y="232" fill="#09090B" font-family="Segoe UI, system-ui, sans-serif" font-size="56" font-weight="700">${safeName}</text>
     <text x="96" y="302" fill="#52525B" font-family="Segoe UI, system-ui, sans-serif" font-size="32" font-weight="700">${subtitle}</text>
     <text x="96" y="410" fill="#09090B" font-family="Segoe UI, system-ui, sans-serif" font-size="26" font-weight="600">32 offline planners · 524,288 presets for different quantities and rates</text>

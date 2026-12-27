@@ -34,6 +34,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import `in`.goldenskaraoke.sankalp.brain.CursorControls
+import `in`.goldenskaraoke.sankalp.brain.CursorCommand
+import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,9 +86,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import `in`.goldenskaraoke.sankalp.engine.FrameDeltaGate
 import `in`.goldenskaraoke.sankalp.model.InkOverlayOp
-import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
 import `in`.goldenskaraoke.sankalp.network.Conversation
 import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
 import kotlinx.coroutines.ensureActive
@@ -125,7 +132,6 @@ class SkydiveOverlayService : Service() {
     private lateinit var wm: WindowManager
     private lateinit var lifecycleOwner: OverlayLifecycleOwner
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val repo = SarvamSupabaseRepository()
     private val answers = ConsumerRepository()
     private val bridge = PlatformBridge()
     private val json = Json { ignoreUnknownKeys = true }
@@ -135,8 +141,28 @@ class SkydiveOverlayService : Service() {
     private var capsuleParams: WindowManager.LayoutParams? = null
     private var autoFadeJob: Job? = null
     private var pendingVoiceReply: Job? = null
-    private var pendingScreenRead: Job? = null
     private var voiceEngine: GoldyTouchlessVoiceEngine? = null
+    private var microphoneForeground = false
+
+    /** A special-use-only overlay must never acquire a microphone. Retry promotion from the
+     * visible activity after a permission grant, and fail closed if Android refuses it. */
+    private fun microphoneReady(): Boolean {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !microphoneForeground) {
+            microphoneForeground = runCatching {
+                startForeground(NotificationHelper.NOTIF_ID, NotificationHelper.buildNotification(
+                    this, "Goldy Hands-Free active · Tap Stop to pause"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            }.isSuccess
+            if (!microphoneForeground) {
+                `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary =
+                    "Open Goldy and start listening again."
+            }
+            return microphoneForeground
+        }
+        return true
+    }
 
     private var callTakeoverVisible by mutableStateOf(false)
     private var callSourceLabel by mutableStateOf("WhatsApp Voice")
@@ -144,6 +170,9 @@ class SkydiveOverlayService : Service() {
     private var callStatusText by mutableStateOf("")
 
     private val activeInkOps = mutableStateListOf<InkOverlayOp>()
+    private var editingCursor by mutableStateOf(false)
+    private var cursorInput by mutableStateOf("")
+    private var muted by mutableStateOf(false)
     private var capsuleVisible by mutableStateOf(false)
     private var capsuleTitle by mutableStateOf("GOLDY LIVE")
     private var capsuleSubtitle by mutableStateOf("")
@@ -152,7 +181,6 @@ class SkydiveOverlayService : Service() {
     private var isCameraBarMode by mutableStateOf(false)
     private var targetNormX by mutableStateOf(0.5f)
     private var targetNormY by mutableStateOf(0.45f)
-    private var isBusy by mutableStateOf(false)
 
     private val themePrefs by lazy { getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE) }
     private var light by mutableStateOf(false)
@@ -179,7 +207,7 @@ class SkydiveOverlayService : Service() {
 
         val notif = NotificationHelper.buildNotification(
             this,
-            "Goldy Hands-Free active · Double-tap edge handle to stop"
+            "Goldy Hands-Free active · Tap Stop to pause"
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -190,7 +218,10 @@ class SkydiveOverlayService : Service() {
             }
             try {
                 startForeground(NotificationHelper.NOTIF_ID, notif, fgsType)
-            } catch (_: Throwable) {
+                microphoneForeground = hasMic
+            } catch (_: RuntimeException) {
+                microphoneForeground = false
+                voiceEngine?.stop()
                 startForeground(NotificationHelper.NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             }
         } else {
@@ -208,6 +239,7 @@ class SkydiveOverlayService : Service() {
                 onEmergencyStop = { handleVoiceEmergencyStop(turnOffAlwaysListen = true) },
                 onPauseSpeechOnly = { handleVoiceEmergencyStop(turnOffAlwaysListen = false) },
                 onWakeListening = {
+                    pendingVoiceReply?.cancel()
                     // Never speak TTS on bare wake — ACK chime already guards echo!
                     showAmbientCapsule("Listening...", "Speak your command now.", "listening")
                 },
@@ -243,7 +275,7 @@ class SkydiveOverlayService : Service() {
         locale = savedLocale
         val shouldListen = ReminderReceiver.currentOwner(this) != null && getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
             .getBoolean("always_listen_v43", false)
-        if (shouldListen) {
+        if (shouldListen && microphoneReady()) {
             voiceEngine?.start(savedLocale, strictLang)
         } else {
             voiceEngine?.stop()
@@ -261,7 +293,13 @@ class SkydiveOverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            // Android 12+ can block touches under a non-touchable full-screen application overlay.
+            if (Build.VERSION.SDK_INT >= 31) {
+                alpha = minOf(0.60f, getSystemService(android.hardware.input.InputManager::class.java)
+                    ?.maximumObscuringOpacityForTouch ?: 0f)
+            }
+        }
         edgeCanvasView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(lifecycleOwner)
             setViewTreeViewModelStoreOwner(lifecycleOwner)
@@ -269,7 +307,7 @@ class SkydiveOverlayService : Service() {
             setContent {
                 val palette = if (light) GoldyLightMonochromePalette else GoldyDarkMonochromePalette
                 if (appForeground && activeInkOps.isEmpty()) return@setContent
-                val active = capsuleVisible || isBusy || activeInkOps.isNotEmpty()
+                val active = capsuleVisible || activeInkOps.isNotEmpty()
                 if (!active) {
                     if (!appForeground) Canvas(Modifier.fillMaxSize()) {
                         drawRect(palette.ink.copy(alpha = 0.5f),
@@ -293,7 +331,7 @@ class SkydiveOverlayService : Service() {
                 )
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     // 1. Minimalist monochrome bottom AmbientEdgeGlowBar (2dp dormant, 3.5dp active)
-                    val barHeight = if (capsuleVisible || isBusy) 3.5.dp.toPx() else 2.dp.toPx()
+                    val barHeight = if (capsuleVisible) 3.5.dp.toPx() else 2.dp.toPx()
                     val edgeBrush = Brush.horizontalGradient(
                         colors = when (capsuleMode) {
                             "payment_guard" -> listOf(Color(0xFFD97706), palette.caution, palette.danger, palette.caution)
@@ -309,7 +347,7 @@ class SkydiveOverlayService : Service() {
                         size = Size(size.width, barHeight)
                     )
                     // Subtle upward monochrome bloom
-                    val glowH = if (capsuleVisible || isBusy) 14.dp.toPx() else 6.dp.toPx()
+                    val glowH = if (capsuleVisible) 14.dp.toPx() else 6.dp.toPx()
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(Color.Transparent, Color(0x33FFFFFF)),
@@ -322,8 +360,8 @@ class SkydiveOverlayService : Service() {
 
                     // 2. Target halo / ripple / warm gold PAYMENT_GUARD_STOP ring
                     if (capsuleVisible && (capsuleMode == "ripple" || capsuleMode == "payment_guard" || capsuleMode == "reader")) {
-                        val cx = targetNormX.coerceIn(0.1f, 0.9f) * size.width
-                        val cy = targetNormY.coerceIn(0.15f, 0.85f) * size.height
+                        val cx = targetNormX.coerceIn(0f, 1f) * size.width
+                        val cy = targetNormY.coerceIn(0f, 1f) * size.height
                         when (capsuleMode) {
                             "payment_guard" -> {
                                 val r = 56.dp.toPx() * pulse
@@ -376,8 +414,8 @@ class SkydiveOverlayService : Service() {
                             else -> palette.ink
                         }
                         val pt = Offset(
-                            op.x.coerceIn(0.08f, 0.92f) * size.width,
-                            op.y.coerceIn(0.12f, 0.88f) * size.height
+                            op.x.coerceIn(0f, 1f) * size.width,
+                            op.y.coerceIn(0f, 1f) * size.height
                         )
                         if (op.type == "arrow") {
                             drawLine(c, Offset(pt.x - 64f, pt.y - 64f), Offset(pt.x - 8f, pt.y - 8f), strokeWidth = 6f, cap = StrokeCap.Round)
@@ -396,12 +434,12 @@ class SkydiveOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             x = 0
-            y = 14
+            y = (20 * resources.displayMetrics.density).toInt()
         }
         capsuleParams = cParams
 
@@ -412,13 +450,13 @@ class SkydiveOverlayService : Service() {
             setContent {
                 val palette = if (light) GoldyLightMonochromePalette else GoldyDarkMonochromePalette
                 if (appForeground && !callTakeoverVisible && !isCameraBarMode) return@setContent
-                val inf = rememberInfiniteTransition(label = "waveAnim")
-                val phase by inf.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 6.283185f,
-                    animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-                    label = "phase"
-                )
+                val phase = if (capsuleVisible && capsuleMode == "listening") {
+                    rememberInfiniteTransition(label = "waveAnim").animateFloat(
+                        initialValue = 0f, targetValue = 6.283185f,
+                        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+                        label = "phase"
+                    ).value
+                } else 0f
                 androidx.compose.runtime.key(isCameraBarMode) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         // Priority Floating Cloned-Voice Call Takeover Card (SIM & WhatsApp)
@@ -559,44 +597,57 @@ class SkydiveOverlayService : Service() {
                                         )
                                     }
                                     Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        "Double-tap to stop",
-                                        fontSize = 10.sp,
-                                        color = palette.muted
-                                    )
+                                    if (!callTakeoverVisible && !isCameraBarMode) {
+                                        if (editingCursor) {
+                                            OutlinedTextField(cursorInput, { cursorInput = it.take(90) },
+                                                label = { Text("Point to a control") }, singleLine = true)
+                                        }
+                                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                            TextButton({ openCursorSettings() }) { Text("Cursor", color = palette.text) }
+                                            TextButton({ editCursor(!editingCursor) }) {
+                                                Text(if (editingCursor) "Finish" else "Type", color = palette.text)
+                                            }
+                                            if (!editingCursor && cursorInput.isNotBlank()) {
+                                                TextButton({ pointFromCapsule() }) { Text("Point", color = palette.text) }
+                                            }
+                                            TextButton({ changeMute() }) {
+                                                Text(if (muted) "Resume" else "Mute", color = palette.text)
+                                            }
+                                            TextButton({
+                                                GoldyCursor.clear()
+                                                pendingVoiceReply?.cancel()
+                                                dismissCapsule()
+                                            }) { Text("Cancel task", color = palette.text) }
+                                            TextButton({ dismissCapsule() }) { Text("Minimize", color = palette.text) }
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        // The full app already has a microphone button and a Stop action.
+                        // A pass-through pointer and a separate, movable, accessible control surface.
                         if (!appForeground) Surface(
-                            color = palette.surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isBusy) palette.ink else palette.borderStrong
-                            ),
-                            modifier = Modifier
-                                .pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onTap = { analyzeForegroundScreen() },
-                                        onDoubleTap = { emergencyStop() }
-                                    )
-                                }
+                            color = palette.surface, shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, palette.borderStrong)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(72.dp)
-                                    .height(10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(34.dp)
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(if (isBusy) palette.muted else palette.ink)
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = {
+                                        if (capsuleVisible) dismissCapsule()
+                                        else showAmbientCapsule("Goldy", "Use Cursor to practice, or type a pointing request.", "controls")
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                        .semantics { contentDescription = "Goldy controls. Drag to move." }
+                                        .pointerInput(Unit) {
+                                            detectDragGestures { change, drag ->
+                                                change.consume()
+                                                moveCapsule(drag.x.toInt(), drag.y.toInt())
+                                            }
+                                        }
+                                ) { Text(if (muted) "Muted" else "Goldy", color = palette.text) }
+                                TextButton({ emergencyStop() }, Modifier.heightIn(min = 48.dp)) {
+                                    Text("Stop", color = palette.danger)
+                                }
                             }
                         }
                     }
@@ -606,47 +657,84 @@ class SkydiveOverlayService : Service() {
         runCatching { wm.addView(capsuleView, cParams) }
     }
 
-    private fun analyzeForegroundScreen() {
-        if (isBusy) return
-        val summary = SankalpAccessibilityService.instance?.dumpActiveScreenSummary().orEmpty()
-        if (summary.isBlank()) {
-            showAmbientCapsule(
-                title = "GOLDY AMBIENT • $locale",
-                subtitle = "2.5dp edge bar active. Enable Accessibility for live zero-touch screen reading.",
-                mode = "idle"
-            )
+    private fun moveCapsule(dx: Int, dy: Int) {
+        val view = capsuleView ?: return
+        val params = capsuleParams ?: return
+        val display = resources.displayMetrics
+        val margin = (16 * display.density).toInt()
+        val width = maxOf(0, (display.widthPixels - view.width) / 2 - margin)
+        params.x = (params.x + dx).coerceIn(-width, width)
+        params.y = (params.y - dy).coerceIn(margin, maxOf(margin, display.heightPixels - view.height - margin * 3))
+        runCatching { wm.updateViewLayout(view, params) }
+    }
+
+    fun avoidCursor(targetY: Int) {
+        if (appForeground || isCameraBarMode) return
+        val display = resources.displayMetrics
+        val params = capsuleParams ?: return
+        val margin = (24 * display.density).toInt()
+        // Lay out against the opposite edge. Changing the caption never shifts the actual tip.
+        params.gravity = (if (targetY > display.heightPixels / 2) Gravity.TOP else Gravity.BOTTOM) or
+            Gravity.CENTER_HORIZONTAL
+        params.y = margin
+        params.x = 0
+        capsuleView?.let { runCatching { wm.updateViewLayout(it, params) } }
+    }
+
+    private fun openCursorSettings() {
+        dismissCapsule()
+        runCatching { startActivity(CursorTileService.intent(this)) }
+            .onFailure { showAmbientCapsule("Cursor", "Open Voice, then Cursor in Goldy.", "controls") }
+    }
+
+    private fun changeMute() {
+        val strict = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
+            .getString("voice_strict_lang", "false") == "true"
+        if (muted) {
+            if (!VoiceIdentityVerifier.isReadyForHandsFree(this) || !microphoneReady() ||
+                AndroidAudioCoordinator.isManualRecording) {
+                openCursorSettings()
+                return
+            }
+            setAlwaysListeningEnabled(true, locale, strict)
+            muted = voiceEngine?.isActive() != true
+        } else {
+            setAlwaysListeningEnabled(false, locale, strict)
+            muted = true
+        }
+        showAmbientCapsule("Goldy", if (muted) "Microphone muted." else "Listening again.", "controls")
+    }
+
+    private fun editCursor(start: Boolean) {
+        if (start && (isCameraBarMode || callTakeoverVisible || !GoldyCursor.enabled(this))) {
+            openCursorSettings()
             return
         }
-        isBusy = true
-        showAmbientCapsule("GOLDY LISTENING • $locale", "Scanning active screen...", "listening")
-        pendingScreenRead = serviceScope.launch {
-            runCatching {
-                val hash = FrameDeltaGate.toHex(FrameDeltaGate.hashFromText(summary))
-                repo.evaluateSkydiveFrame(
-                    screenText = summary,
-                    transcript = "Guide me concisely on the most important element on this screen.",
-                    locale = locale,
-                    phash = hash,
-                    arenaBoost = false,
-                    trackHint = 5,
-                    wantTts = true
-                )
-            }.onSuccess { res ->
-                activeInkOps.clear()
-                activeInkOps.addAll(res.inkOps)
-                showAmbientCapsule(
-                    title = if (res.isFinancialGuard) "Pause Before Paying" else "Goldy Assistant",
-                    subtitle = res.spokenText.ifBlank { res.englishSummary },
-                    mode = if (res.isFinancialGuard) "payment_guard" else "ripple",
-                    targetX = res.inkOps.firstOrNull()?.x ?: 0.5f,
-                    targetY = res.inkOps.firstOrNull()?.y ?: 0.45f
-                )
-                res.audioBase64?.let { bridge.playBase64Wav(it) }
-            }.onFailure {
-                showAmbientCapsule("GOLDY READY", "Network busy — tap edge bar to retry.", "idle")
-            }
-            isBusy = false
+        val view = capsuleView ?: return
+        val params = capsuleParams ?: return
+        if (start) {
+            autoFadeJob?.cancel()
+            GoldyCursor.clear()
+            cursorInput = ""
+        } else {
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(view.windowToken, 0)
         }
+        params.flags = if (start) params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            else params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        editingCursor = start
+        runCatching { wm.updateViewLayout(view, params) }.onFailure { editingCursor = false }
+    }
+
+    private fun pointFromCapsule() {
+        val request = cursorInput
+        dismissCapsule()
+        // The keyboard changed window focus. Allow fresh pointing only, never a deferred click.
+        val parsed = CursorControls.parse(request)
+        if (PhoneVoiceController.isEmergencyStop(request)) emergencyStop()
+        else if (parsed is CursorCommand.Point || parsed == CursorCommand.Show || parsed == CursorCommand.Grid)
+            showAmbientCapsule("Cursor", GoldyCursor.typedGuide(this, request), "cursor")
+        else showAmbientCapsule("Cursor", "Try “Point to Search”. Use the app to edit text.", "controls")
     }
 
     fun showAmbientCapsule(
@@ -657,6 +745,10 @@ class SkydiveOverlayService : Service() {
         targetY: Float = 0.45f
     ) {
         serviceScope.launch {
+            if (editingCursor) {
+                editCursor(false)
+                cursorInput = ""
+            }
             capsuleTitle = `in`.goldenskaraoke.sankalp.brain.CommandSafety.redactOtp(title).first
             capsuleSubtitle = `in`.goldenskaraoke.sankalp.brain.CommandSafety.redactOtp(subtitle).first
             capsuleMode = mode
@@ -700,6 +792,8 @@ class SkydiveOverlayService : Service() {
     }
 
     private fun dismissCapsule() {
+        if (editingCursor) editCursor(false)
+        cursorInput = ""
         autoFadeJob?.cancel()
         capsuleVisible = false
         VoiceLevel.capsule.value = null
@@ -712,6 +806,7 @@ class SkydiveOverlayService : Service() {
             callSourceLabel = source
             callCallerName = caller
             callStatusText = statusLine
+            dismissCapsule()
             callTakeoverVisible = true
             capsuleVisible = false
         }
@@ -725,14 +820,13 @@ class SkydiveOverlayService : Service() {
     }
 
     private fun handleVoiceEmergencyStop(turnOffAlwaysListen: Boolean = true) {
+        GoldyCursor.clear()
         serviceScope.launch {
             UniversalCameraHudController.cancel()
             autoFadeJob?.cancel()
             activeInkOps.clear()
             callTakeoverVisible = false
             pendingVoiceReply?.cancel()
-            pendingScreenRead?.cancel()
-            isBusy = false
             if (turnOffAlwaysListen) {
                 getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit()
                     .putBoolean("always_listen_v43", false)
@@ -758,8 +852,16 @@ class SkydiveOverlayService : Service() {
         if (!VoiceIdentityVerifier.isReadyForHandsFree(this)) return
         val v3Prefs = getSharedPreferences("goldy_v3_prefs", MODE_PRIVATE)
         val owner = ReminderReceiver.currentOwner(this) ?: return
+        val epoch = `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.interruptionEpoch
         when (val out = PhoneVoiceController.executeLocalOrRoute(this, rawText)) {
             is PhoneVoiceController.CommandOutcome.EmergencyStop -> handleVoiceEmergencyStop()
+            is PhoneVoiceController.CommandOutcome.CursorFeedback -> {
+                Conversation.clear()
+                `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.lastActionSummary = out.message
+                if (GoldyCursor.caption(this) && out.message.isNotBlank())
+                    showAmbientCapsule("Cursor", out.message, "cursor")
+                if (out.message.isNotBlank() && GoldyCursor.speak(this)) AndroidAudioCoordinator.speakQuickLocal(out.message)
+            }
             is PhoneVoiceController.CommandOutcome.ArmDictationMode -> {
                 voiceEngine?.armDictationWindow(15_000L)
                 `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.speakQuickLocal("Go ahead, I will type what you say.")
@@ -813,7 +915,9 @@ class SkydiveOverlayService : Service() {
                 pendingVoiceReply = serviceScope.launch {
                     val response = Conversation.answer(answers, bridge, question, locale, reading)
                     ensureActive()
-                    if (owner != ReminderReceiver.currentOwner(this@SkydiveOverlayService) ||
+                    if (epoch != `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.interruptionEpoch ||
+                        voiceEngine?.isActive() != true || GoldyClonedCallAutopilot.activeSession() != null ||
+                        owner != ReminderReceiver.currentOwner(this@SkydiveOverlayService) ||
                         !VoiceIdentityVerifier.isReadyForHandsFree(this@SkydiveOverlayService)) return@launch
                     showAmbientCapsule(if (reading) "Meaning" else "Goldy", response.replyText, "reader")
                     val audio = response.audioBase64
@@ -837,10 +941,10 @@ class SkydiveOverlayService : Service() {
             .putBoolean("always_listen_v41", enabled)
             .putBoolean("always_listen", enabled)
             .apply()
-        if (enabled && VoiceIdentityVerifier.isReadyForHandsFree(this)) voiceEngine?.start(locale, strict)
+        muted = !enabled
+        if (enabled && microphoneReady() && VoiceIdentityVerifier.isReadyForHandsFree(this)) voiceEngine?.start(locale, strict)
         else {
             pendingVoiceReply?.cancel()
-            pendingScreenRead?.cancel()
             voiceEngine?.stop()
         }
     }
@@ -860,16 +964,18 @@ class SkydiveOverlayService : Service() {
         locale = newLocale.ifBlank { locale }
         val shouldListen = ReminderReceiver.currentOwner(this) != null && getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE)
             .getBoolean("always_listen_v43", false)
-        if (shouldListen && !`in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.isManualRecording) {
+        if (shouldListen && microphoneReady() && !`in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator.isManualRecording) {
             voiceEngine?.start(locale, strict)
         }
     }
 
     private fun emergencyStop() {
+        AndroidAudioCoordinator.abortCapture()
+        dismissCapsule()
+        GoldyCursor.clear()
         getSharedPreferences("goldy_v4_voice_bio", MODE_PRIVATE).edit().putBoolean("always_listen_v43", false).apply()
         VoiceLevel.stops.tryEmit(Unit)
         pendingVoiceReply?.cancel()
-        pendingScreenRead?.cancel()
         GoldyClonedCallAutopilot.stop(this)
         autoFadeJob?.cancel()
         activeInkOps.clear()

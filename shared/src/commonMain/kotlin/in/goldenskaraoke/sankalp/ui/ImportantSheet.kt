@@ -38,7 +38,9 @@ internal fun PhoneToolsRow(open: (String) -> Unit) {
             Triple("sheet:streaks", "Snapchat streaks", Icons.Rounded.PhotoCamera)
         ).forEachIndexed { index, (route, label, symbol) ->
             if (index > 0) HorizontalDivider(color = p.border)
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).goldyClick { open(route) },
+            val target = `in`.goldenskaraoke.sankalp.brain.CursorLabel.named(label)
+            val modifier = if (target == null) Modifier else Modifier.cursorTarget(target) { open(route); true }
+            Row(modifier.fillMaxWidth().heightIn(min = 56.dp).goldyClick { open(route) },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(symbol, null, tint = p.text, modifier = Modifier.size(21.dp))
                 Text(label, Modifier.weight(1f), fontSize = 16.sp, color = p.text, fontWeight = FontWeight.SemiBold)

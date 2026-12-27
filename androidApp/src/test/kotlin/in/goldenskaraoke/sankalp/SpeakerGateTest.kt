@@ -239,4 +239,18 @@ class SpeakerGateTest {
             assertEquals((length + 89) / 90, calls)
         }
     }
+
+    @Test fun perfectMatchesCannotRescueAWeakWindow() {
+        for (weakPart in 0..2) {
+            var part = 0
+            val weak = identity(1).apply {
+                this[0] = .53f
+                this[1] = kotlin.math.sqrt(1f - .53f * .53f)
+            }
+            assertFalse(SpeakerGate.accepts(profile(0), voice(225)) {
+                if (part++ == weakPart) weak else identity(0)
+            })
+            assertEquals(weakPart + 1, part)
+        }
+    }
 }

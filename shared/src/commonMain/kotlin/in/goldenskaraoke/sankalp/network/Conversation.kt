@@ -17,34 +17,58 @@ import kotlinx.serialization.json.put
 
 /** A single, short-lived turn shared by microphone, keyboard and hands-free questions. */
 internal class FollowUpMemory(private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }) {
-    private data class Turn(val owner: String, val question: String, val answer: String, val time: Long)
+    private data class Turn(val owner: String, val question: String, val answer: String, val time: Long, val locale: String?)
     private val turn = MutableStateFlow<Turn?>(null)
     private val followUp = Regex(
-        """(?:^(?:why|how so|give (?:me )?(?:an |another |one )?example|tell me more|go on|continue|what about|and what|make (?:it|that)|explain (?:that|it|more)|say (?:it|that)|simplify|repeat|shorter|in (?:hindi|english|bengali)|aur batao|phir se|samjhao)\b|\b(?:that|those|these|it|its|them|this idea)\b|^(?:और बताओ|समझाओ|इसे|इसका|क्यों|उदाहरण|আরও|আরো|কেন|এটা|এর মানে|সহজ করে|উদাহরণ))""",
+        """(?:^(?:why|how so|give (?:me )?(?:an |another |one )?example|tell me more|go on|continue|what about|and what|make (?:it|that)|explain (?:that|it|more)|say (?:it|that)|simplify|repeat|shorter|aur batao|phir se|samjhao)\b|\b(?:that|those|these|it|its|them|this idea)\b|^(?:और बताओ|समझाओ|इसे|इसका|क्यों|उदाहरण|আরও|আরো|কেন|এটা|এর মানে|সহজ করে|উদাহরণ))""",
         RegexOption.IGNORE_CASE
     )
-    private val identifying = Regex("""(?:@|://|\p{Nd}(?:[ .-]*\p{Nd}){3}|\b(?:phone number|address|account|my name|medical|private|screen|clipboard|password|contact)\b|__NAV__)""", RegexOption.IGNORE_CASE)
+    private val identifying = Regex(
+        """(?:@|://|\p{Cf}|\p{Nd}(?:[ .-]*\p{Nd}){3}|__NAV__|""" +
+            """\b(?:phone number|address|account|my name|medical|private|screen|clipboard|password|contact)\b|""" +
+            """स्क्रीन|क्लिपबोर्ड|पासकोड|स्क्रिन|স্ক্রিন|স্ক্রীন|ক্লিপবোর্ড|পাসওয়ার্ড|পাসওয়ার্ড|পাসকোড)""",
+        RegexOption.IGNORE_CASE
+    )
 
     private fun permitted(s: String) = s.isNotBlank() && !identifying.containsMatchIn(s) &&
         !CommandSafety.isSensitiveLabel(s) && !CommandSafety.redactOtp(s).second && !CommandSafety.blocksCommand(s)
 
     fun clear() { turn.value = null }
-    fun remember(owner: String, question: String, response: AssistantChatResult) {
+    fun remember(owner: String, question: String, response: AssistantChatResult, request: AnswerRequest? = null) {
         turn.value = if (owner.isNotBlank() && response.ok && !response.safetyPause &&
             question.length <= 360 && response.replyText.length <= 800 && permitted(question) && permitted(response.replyText))
-            Turn(owner, question, response.replyText, now()) else null
+            Turn(owner, question, response.replyText, now(), ReplyLanguage.priorLocale(response.replyText, request)) else null
     }
 
-    fun previous(owner: String, query: String): JsonObject? {
+    private fun previous(owner: String, query: String, cue: ReplyLanguage.Cue): Turn? {
         val last = turn.value ?: return null
-        if (last.owner != owner || now() - last.time !in 0L..120_000L || !permitted(query) || !followUp.containsMatchIn(query)) {
+        if (last.owner != owner || now() - last.time !in 0L..120_000L || !permitted(query) ||
+            (!cue.follows && !followUp.containsMatchIn(query))) {
             turn.compareAndSet(last, null)
             return null
         }
-        return buildJsonObject {
-            put("question", last.question)
-            put("answer", last.answer)
+        return last
+    }
+
+    private fun Turn.fields() = buildJsonObject {
+        put("question", question)
+        put("answer", answer)
+    }
+
+    fun previous(owner: String, query: String): JsonObject? =
+        previous(owner, query, ReplyLanguage.inspect(query))?.fields()
+
+    fun request(owner: String, query: String, locale: String, automatic: Boolean, screen: Boolean): AnswerRequest {
+        val cue = ReplyLanguage.inspect(query)
+        if (screen) clear()
+        val last = if (screen) null else previous(owner, query, cue)
+        val target = when {
+            cue.target != null -> if (locale.substringBefore('-') == cue.target) locale else "${cue.target}-IN"
+            !automatic -> locale
+            cue.ambiguous -> last?.locale ?: locale
+            else -> null // Let the router recognize the new language, including Hinglish.
         }
+        return AnswerRequest(target ?: locale, target == null, last?.fields())
     }
 }
 
@@ -52,7 +76,16 @@ object Conversation {
     // Deliver to a running app only. Nothing is queued for a future sign-in.
     data class Spoken(val owner: String, val answer: AssistantChatResult)
     val responses = MutableSharedFlow<Spoken>(extraBufferCapacity = 2)
-    val foregroundRequests = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 1)
+    class ForegroundRequest(val owner: String, val question: String, private val epoch: Long) {
+        private val created = kotlin.time.TimeSource.Monotonic.markNow()
+        private val consumed = MutableStateFlow(false)
+        fun consume(bridge: PlatformBridge) = consumed.compareAndSet(false, true) &&
+            created.elapsedNow().inWholeMilliseconds in 0L..750L &&
+            owner.isNotBlank() && owner == bridge.getLocalPref("auth_user_id") &&
+            epoch == bridge.voiceInterruptionEpoch() && bridge.isTouchlessAlwaysListening() &&
+            bridge.canUseManualCommand() && bridge.isOwnerVoiceLockEnabled() && bridge.isOwnerVoiceEnrolled()
+    }
+    val foregroundRequests = MutableSharedFlow<ForegroundRequest>(extraBufferCapacity = 1)
     private val memory = FollowUpMemory()
     private val screenRequest = Regex("""\b(?:explain|summari[sz]e|describe|read|translate) (?:this|my|the) screen\b|इस स्क्रीन|এই স্ক্রিন""", RegexOption.IGNORE_CASE)
     fun clear() = memory.clear()
@@ -82,15 +115,15 @@ object Conversation {
         val screen = if (!requested) "" else bridge.latestBackgroundScreenContext().takeIf {
             !CommandSafety.redactOtp(it).second && !CommandSafety.isSensitiveLabel(it)
         }.orEmpty()
-        if (requested) clear()
+        val request = memory.request(owner, question, locale,
+            automatic = bridge.getLocalPref("voice_strict_lang", "false") != "true", screen = requested)
         val reply = repo.askGoldyAssistant(
-            userQuery = question, profileContext = "", screenText = screen, locale = locale, wantTts = true,
+            userQuery = question, profileContext = "", screenText = screen, locale = request.locale, wantTts = true,
             speakerId = speaker, ttsModel = model, voiceId = voice, refAudioBase64 = ref, pace = pace,
-            autoLanguage = bridge.getLocalPref("voice_strict_lang", "false") != "true",
-            previousTurn = if (requested) null else memory.previous(owner, question)
+            autoLanguage = request.autoLanguage, previousTurn = request.previousTurn
         )
         currentCoroutineContext().ensureActive()
-        if (!requested && owner == bridge.getLocalPref("auth_user_id")) memory.remember(owner, question, reply)
+        if (!requested && owner == bridge.getLocalPref("auth_user_id")) memory.remember(owner, question, reply, request)
         return reply
     }
 }

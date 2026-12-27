@@ -48,6 +48,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,12 +59,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import `in`.goldenskaraoke.sankalp.brain.Omni500kFeatureEngine
+import `in`.goldenskaraoke.sankalp.brain.CursorApp
+import `in`.goldenskaraoke.sankalp.brain.CursorMode
+import `in`.goldenskaraoke.sankalp.brain.CursorLabel
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import `in`.goldenskaraoke.sankalp.brain.CursorOptions
+import `in`.goldenskaraoke.sankalp.brain.CursorAppearance
+import `in`.goldenskaraoke.sankalp.brain.CursorStyle
+import `in`.goldenskaraoke.sankalp.brain.CursorSpeed
+import `in`.goldenskaraoke.sankalp.brain.CursorFeedbackMode
+import `in`.goldenskaraoke.sankalp.brain.CursorControls
 import `in`.goldenskaraoke.sankalp.model.IndicLanguage
 import `in`.goldenskaraoke.sankalp.model.LanguageAndVoiceCatalog
 import `in`.goldenskaraoke.sankalp.model.ParticularLanguageOption
 import `in`.goldenskaraoke.sankalp.model.UserOnboardingProfile
 import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
+import `in`.goldenskaraoke.sankalp.platform.AuthSessions
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
@@ -70,6 +86,7 @@ import kotlinx.coroutines.cancelChildren
 /**
  * Goldy v5.0.0 — Minimalist Monochrome Touchless Voice Hub & 524,288 Omni-Features Studio.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun TouchlessVoiceHubScreen(
     section: String,
@@ -82,6 +99,7 @@ fun TouchlessVoiceHubScreen(
     onStopPending: () -> Unit,
     onToggleStrictLanguage: (Boolean) -> Unit,
     onApplyNav: (String, String) -> Unit = { _, _ -> },
+    onPractice: () -> Unit = {},
     repo: ConsumerRepository,
     bridge: PlatformBridge,
     onFeedback: (String) -> Unit
@@ -114,6 +132,10 @@ fun TouchlessVoiceHubScreen(
     var selectedVoiceModel by remember { mutableStateOf(bridge.getLocalPref("selected_voice_model", if (selectedVoiceId == "cloned_owner") "cloned" else "bulbul:v4-flash")) }
     var useCloneForReplies by remember { mutableStateOf(selectedVoiceId == "cloned_owner") }
 
+    val window = LocalWindowInfo.current
+    val activeSection by rememberUpdatedState(section)
+    var take by remember { mutableStateOf<EnrollmentTake?>(null) }
+    var enrollmentJob by remember { mutableStateOf<Job?>(null) }
     var isRecordingClone by remember { mutableStateOf(false) }
     var cloneSeconds by remember { mutableIntStateOf(0) }
     var cloneBusy by remember { mutableStateOf(false) }
@@ -174,23 +196,29 @@ fun TouchlessVoiceHubScreen(
     fun finishVoiceCloneSample() {
         isRecordingClone = false
         val wav = bridge.stopMicRecordingWav()
-        if (wav == null || wav.size < 256044) {
+        val reading = take
+        if (wav == null || wav.size < 256044 || reading == null) {
             wav?.fill(0)
+            take = null
             cloneStatus = "Record at least eight seconds of clear speech."
             return
         }
-        val consent = cloneConsent
-        val account = bridge.getLocalPref("auth_user_id")
+        fun current(saved: Boolean) = take === reading && activeSection == "setup" &&
+            bridge.getLocalPref("auth_access_token").isNotBlank() && bridge.canUseManualCommand() &&
+            reading.current(bridge.getLocalPref("auth_user_id"), cloneLangCode, cloneConsent,
+                window.isWindowFocused, bridge.voiceInterruptionEpoch(), saved)
         cloneStatus = "Checking your voice on this phone…"
         cloneBusy = true
-        scope.launch {
+        enrollmentJob = scope.launch {
             try {
                 val enrolled = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.Default) {
-                    account.isNotBlank() && bridge.getLocalPref("auth_user_id") == account &&
-                        bridge.enrollOwnerVoice(wav, consent)
+                    current(false) && bridge.enrollOwnerVoice(wav, reading.share)
                 }
                 ensureActive()
-                if (bridge.getLocalPref("auth_user_id") != account) return@launch
+                if (!current(enrolled)) {
+                    cloneStatus = "Recording interrupted. Please read again."
+                    return@launch
+                }
                 ownerEnrolled = bridge.isOwnerVoiceEnrolled()
                 ownerLock = bridge.isOwnerVoiceLockEnabled()
                 if (!enrolled || !ownerEnrolled || !ownerLock) {
@@ -199,20 +227,34 @@ fun TouchlessVoiceHubScreen(
                 }
                 bridge.setTouchlessAlwaysListening(false, selectedLangOption.sttCode)
                 alwaysListen = false
-                if (!consent) {
+                if (!reading.share) {
                     cloneStatus = "Voice match saved on this phone. Choose Hands-free to start listening."
                     onFeedback("Voice match ready")
                     return@launch
                 }
                 cloneStatus = "Creating your speaking voice…"
-                val previewLine = customCloneText.ifBlank { LanguageAndVoiceCatalog.clonePreviewSentence(cloneLangCode) }
+                val previewLine = customCloneText.ifBlank { LanguageAndVoiceCatalog.clonePreviewSentence(reading.language) }
+                val token = AuthSessions.accessToken(bridge, reading.owner)
+                fun allowed() = reading.share && token != null && token == bridge.getLocalPref("auth_access_token") &&
+                    current(true) && bridge.isOwnerVoiceEnrolled() && bridge.isOwnerVoiceLockEnabled()
+                ensureActive()
+                if (token == null || !allowed()) {
+                    cloneStatus = "Voice match saved locally. Check your account before trying again."
+                    return@launch
+                }
                 val res = repo.createSarvamVoiceClone(
+                    token = token,
+                    current = ::allowed,
                     wavBytes = wav,
                     voiceName = "Goldy ${profile.fullName.ifBlank { "Owner" }}",
-                    language = cloneLangCode,
+                    language = reading.language,
                     previewText = previewLine
                 )
                 ensureActive()
+                if (!allowed()) {
+                    cloneStatus = "Voice settings changed. Check My voice before trying again."
+                    return@launch
+                }
                 if (res.ok && res.voiceId.isNotBlank()) {
                     clonedVoiceId = res.voiceId
                     bridge.setLocalPref("cloned_voice_id", res.voiceId)
@@ -235,20 +277,35 @@ fun TouchlessVoiceHubScreen(
                 res.previewAudioBase64?.let { bridge.playBase64Wav(it) }
             } finally {
                 wav.fill(0)
-                cloneBusy = false
+                if (take === reading) {
+                    take = null
+                    cloneBusy = false
+                }
             }
-        }.invokeOnCompletion { wav.fill(0) }
+        }.also { it.invokeOnCompletion { wav.fill(0) } }
     }
 
-    androidx.compose.runtime.DisposableEffect(bridge) {
-        onDispose { if (isRecordingClone) bridge.stopMicRecordingWav() }
+    fun cancelReading() {
+        take = null
+        enrollmentJob?.cancel()
+        enrollmentJob = null
+        if (isRecordingClone) bridge.stopMicRecordingWav()?.fill(0)
+        isRecordingClone = false
+        cloneBusy = false
+    }
+    androidx.compose.runtime.DisposableEffect(bridge) { onDispose { cancelReading() } }
+    LaunchedEffect(window.isWindowFocused, section, profile.userId) {
+        if ((isRecordingClone || cloneBusy) && (!window.isWindowFocused || section != "setup" ||
+                (take != null && take?.owner != profile.userId))) {
+            cancelReading()
+            cloneStatus = "Voice setup interrupted. Try again with this window open."
+        }
     }
     var kindleBusy by remember { mutableStateOf(false) }
     fun stopStudio(stopDevice: Boolean = true) {
         stopGeneration++
         scope.coroutineContext.cancelChildren()
-        isRecordingClone = false
-        cloneBusy = false
+        cancelReading()
         testingCloneAudio = false
         previewingVoiceId = null
         kindleBusy = false
@@ -286,7 +343,8 @@ fun TouchlessVoiceHubScreen(
                     val payload = res.removePrefix("__NAV__:")
                     onApplyNav(payload.substringBefore("|"), payload.substringAfter("|", "Done."))
                 } else {
-                    if (fromStudio) studioReply = res else onFeedback(res)
+                    val message = res.removePrefix(CursorControls.FEEDBACK)
+                    if (fromStudio) studioReply = message else onFeedback(message)
                 }
             }
         }
@@ -310,10 +368,6 @@ fun TouchlessVoiceHubScreen(
             }
             Surface(
                 onClick = {
-                    if (isRecordingClone) {
-                        isRecordingClone = false
-                        bridge.stopMicRecordingWav()
-                    }
                     alwaysListen = false
                     bridge.setTouchlessAlwaysListening(false, selectedLangOption.sttCode)
                     stopStudio()
@@ -330,7 +384,9 @@ fun TouchlessVoiceHubScreen(
             }
         }
 
-        val sections = listOf("listen" to "Hands-free", "setup" to "My voice", "read" to "Camera",
+        val sections = listOf("listen" to "Hands-free", "setup" to "My voice") +
+            (if (bridge.isAndroid) listOf("cursor" to "Cursor") else emptyList()) +
+            listOf("read" to "Camera",
             "tools" to "Tools", "routines" to "Shortcuts", "calls" to "Calls", "voices" to "Voices", "access" to "Access")
         val sectionScroll = rememberScrollState()
         LaunchedEffect(section, sectionScroll.maxValue) {
@@ -341,14 +397,21 @@ fun TouchlessVoiceHubScreen(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(sectionScroll).padding(end = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             sections.forEach { (key, label) ->
+                val anchor = CursorLabel.named(label)
+                val target = if (anchor == null) Modifier else Modifier.cursorTarget(anchor, !isRecordingClone && !cloneBusy) {
+                    if (isRecordingClone || cloneBusy) false else { onSection(key); true }
+                }
                 SelectPill(label, section == key, onClick = {
                     if (!isRecordingClone && !cloneBusy) onSection(key) else onFeedback("Finish recording first.")
-                })
+                }, modifier = target)
             }
         }
+        if (section == "cursor" && bridge.isAndroid) CursorSettings(bridge, onPractice)
         if (section == "tools") {
             androidx.compose.runtime.key(stopGeneration) {
-                if (bridge.isAndroid) PhoneToolsRow { onApplyNav(it, "") }
+                if (bridge.isAndroid) {
+                    PhoneToolsRow { onApplyNav(it, "") }
+                }
                 EverydayVoiceTools(bridge, selectedLangOption.sttCode, onFeedback)
                 VoicePracticeCard(bridge)
             }
@@ -499,12 +562,15 @@ fun TouchlessVoiceHubScreen(
             Spacer(Modifier.height(2.dp))
             Text("Search by voice command, or try one of 32 calculators.", fontSize = 12.sp, color = p.muted)
             Spacer(Modifier.height(10.dp))
+            val search = remember { FocusRequester() }
             OutlinedTextField(
                 value = omniQuery,
                 onValueChange = { studioReply = ""; omniQuery = it.take(160) },
                 placeholder = { Text("Search GST, YouTube, miles…", maxLines = 1) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().cursorTarget(CursorLabel.Search) {
+                    if (omniQuery.isNotEmpty()) false else { search.requestFocus(); true }
+                }.focusRequester(search),
                 shape = RoundedCornerShape(999.dp),
                 colors = goldyFieldColors()
             )
@@ -563,7 +629,7 @@ fun TouchlessVoiceHubScreen(
                 GoldyGlassBadge("Sample on this phone")
             }
             Spacer(Modifier.height(8.dp))
-            if (ownerEnrolled && ownerLock && !isRecordingClone && !cloneBusy) {
+            if (!isRecordingClone && !cloneBusy) {
                 androidx.compose.runtime.key(stopGeneration) { TryVoiceMatch(bridge) }
                 Spacer(Modifier.height(12.dp))
             }
@@ -572,6 +638,7 @@ fun TouchlessVoiceHubScreen(
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LanguageAndVoiceCatalog.CLONE_LANGUAGES.forEach { cl ->
                     SelectPill(cl.nativeName, cloneLangCode == cl.code, onClick = {
+                        if (isRecordingClone || cloneBusy) return@SelectPill
                         cloneLangCode = cl.code
                         bridge.setLocalPref("clone_lang_code", cl.code)
                         if (!cloneTextEdited) customCloneText = LanguageAndVoiceCatalog.clonePreviewSentence(cl.code)
@@ -596,7 +663,7 @@ fun TouchlessVoiceHubScreen(
                     val owner = bridge.getLocalPref("auth_user_id")
                     cloneBusy = true
                     cloneStatus = "Checking the saved reading on this phone…"
-                    scope.launch {
+                    enrollmentJob = scope.launch {
                         try {
                             val ready = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.Default) {
                                 bridge.getLocalPref("auth_user_id") == owner && bridge.refreshOwnerVoice()
@@ -635,8 +702,12 @@ fun TouchlessVoiceHubScreen(
                             bridge.requestFeaturePermission("microphone")
                             return@Button
                         }
+                        val owner = bridge.getLocalPref("auth_user_id")
+                        if (owner.isBlank() || owner != profile.userId || !window.isWindowFocused ||
+                            bridge.getLocalPref("auth_access_token").isBlank()) return@Button
                         val started = bridge.startMicRecording()
                         if (started) {
+                            take = EnrollmentTake(owner, cloneLangCode, cloneConsent, bridge.voiceInterruptionEpoch())
                             cloneSeconds = 0
                             isRecordingClone = true
                             cloneStatus = "Recording clearly... Read the sentence above (10–12s)."
@@ -737,12 +808,15 @@ fun TouchlessVoiceHubScreen(
             Spacer(Modifier.height(4.dp))
             Text("Preview and pick your cloned voice or 259 natural voices.", fontSize = 12.sp, color = p.muted)
             Spacer(Modifier.height(8.dp))
+            val search = remember { FocusRequester() }
             OutlinedTextField(
                 value = voiceQuery,
                 onValueChange = { voiceQuery = it },
                 placeholder = { Text("Search voices or languages", maxLines = 1) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().cursorTarget(CursorLabel.Search) {
+                    if (voiceQuery.isNotEmpty()) false else { search.requestFocus(); true }
+                }.focusRequester(search),
                 shape = RoundedCornerShape(999.dp),
                 colors = goldyFieldColors()
             )
@@ -1002,4 +1076,102 @@ private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheck
                 uncheckedThumbColor = p.muted, uncheckedTrackColor = p.surfaceSubtle, uncheckedBorderColor = p.muted)
         )
     }
+}
+
+@Composable
+private fun CursorSettings(bridge: PlatformBridge, onPractice: () -> Unit) {
+    val owner = bridge.getLocalPref("auth_user_id")
+    if (owner.isBlank()) return
+    val key = CursorOptions.key(owner)
+    var options by remember(key) { mutableStateOf(CursorOptions.decode(bridge.getLocalPref(key))) }
+    fun update(next: CursorOptions) {
+        if (owner != bridge.getLocalPref("auth_user_id") || bridge.getLocalPref("auth_access_token").isBlank()) return
+        CursorControls.invalidate()
+        bridge.setLocalPref(key, next.encode())
+        options = next
+    }
+    val p = LocalGoldyPalette.current
+    SmokedGlassCard(cornerRadius = 22.dp) {
+        Text("Try pointing first", color = p.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text("Practice on a sample screen. No permissions or recording needed.", color = p.muted, fontSize = 14.sp, lineHeight = 20.sp)
+        SelectPill("Start practice", true, onPractice, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+        ToggleRow("Goldy Cursor", "Point to controls in Goldy. Starts with guidance only for this account.", options.enabled) {
+            update(if (it) CursorOptions(CursorMode.Guide) else CursorOptions())
+        }
+        if (options.enabled) {
+            Text("On Home, try “Hey Goldy, point to Search” to find Ask Goldy. Say “A little left” to move or “I’ll take over” to hide it. “Goldy stop” pauses listening.",
+                color = p.text, fontSize = 14.sp, lineHeight = 20.sp)
+            Spacer(Modifier.height(8.dp))
+            Text("The pointer lasts 15 seconds. Hands-free follow-ups still check your voice and may go online for transcription. In Wake first, say “Hey Goldy” and wait for the chime.",
+                color = p.muted, fontSize = 13.sp, lineHeight = 19.sp)
+            SelectPill("Forget cursor settings", false, {
+                if (owner == bridge.getLocalPref("auth_user_id")) {
+                    update(CursorOptions())
+                    bridge.setLocalPref(CursorAppearance.key(owner), "")
+                }
+            }, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+            CursorDisplaySettings(bridge, owner)
+            CursorApp.entries.filter { it != CursorApp.Fixture || cursorDebugBuild() }.forEach { app ->
+                if (app == CursorApp.YouTube) {
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp), color = p.surfaceSubtle)
+                    Text("Other apps", color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("For preinstalled apps on a personal phone. Requires hands-free listening and Android Accessibility. Cursor checks controls on this phone without screenshots. Some layouts aren’t supported.",
+                        color = p.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                    Text("You choose which apps Goldy can read and draw over. Direct commands can operate named controls. Turn off Goldy in Android Accessibility to revoke access.",
+                        color = p.muted, fontSize = 14.sp, lineHeight = 20.sp)
+                    SelectPill(if (bridge.isAccessibilityActive()) "Manage Accessibility" else "Open Accessibility", false,
+                        { bridge.requestAccessibilityPermission() }, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+                    SelectPill("Manage display over apps", false, { bridge.requestOverlayPermission() },
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp))
+                }
+                if (app != CursorApp.Goldy) {
+                    ToggleRow(app.title, "Guide me to supported controls.", options.mode(app) != CursorMode.Off) {
+                        update(options.with(app, if (it) CursorMode.Guide else CursorMode.Off))
+                    }
+                }
+                if (options.mode(app) != CursorMode.Off) {
+                    ToggleRow("Direct commands in ${app.title}",
+                        "Allow “Tap that” and “Tap Search” for safe navigation.", options.mode(app) == CursorMode.Direct) {
+                        update(options.with(app, if (it) CursorMode.Direct else CursorMode.Guide))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CursorDisplaySettings(bridge: PlatformBridge, owner: String) {
+    val key = CursorAppearance.key(owner)
+    var settings by remember(key) { mutableStateOf(CursorAppearance.decode(bridge.getLocalPref(key))) }
+    fun set(next: CursorAppearance) {
+        if (owner != bridge.getLocalPref("auth_user_id") || bridge.getLocalPref("auth_access_token").isBlank()) return
+        settings = next
+        CursorControls.invalidate()
+        bridge.setLocalPref(key, next.encode())
+    }
+    val p = LocalGoldyPalette.current
+    var expanded by remember(key) { mutableStateOf(false) }
+    SelectPill("Pointer and feedback", expanded, { expanded = !expanded }, Modifier.fillMaxWidth().heightIn(min = 48.dp))
+    if (!expanded) return
+    @Composable
+    fun <T : Enum<T>> choices(title: String, values: List<T>, current: T, changed: (T) -> Unit) {
+        Text(title, color = p.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            values.forEach { option ->
+                SelectPill(option.name, current == option, { changed(option) }, Modifier.heightIn(min = 48.dp))
+            }
+        }
+    }
+    choices("Pointer", CursorStyle.entries, settings.style) { set(settings.copy(style = it)) }
+    choices("Motion", CursorSpeed.entries, settings.speed) { set(settings.copy(speed = it)) }
+    choices("Feedback", CursorFeedbackMode.entries, settings.feedback) { set(settings.copy(feedback = it)) }
+    ToggleRow("Strong outline", "Keep a thicker edge over busy images.", settings.contrast) { set(settings.copy(contrast = it)) }
+    ToggleRow("White captions", "Use dark text on white.", settings.whiteCaption) { set(settings.copy(whiteCaption = it)) }
+    ToggleRow("Reduce motion", "Skip travel and pulses.", settings.reducedMotion) { set(settings.copy(reducedMotion = it)) }
+    ToggleRow("Vibrate", "Give a short signal on arrival if permitted.", settings.vibrate) { set(settings.copy(vibrate = it)) }
+    ToggleRow("Point first", "Ask me to say “Tap that” after pointing.", settings.pointFirst) { set(settings.copy(pointFirst = it)) }
+    ToggleRow("Explain in Bengali", "Use Bengali for short explanations.", settings.bengali) { set(settings.copy(bengali = it)) }
+    SelectPill("Reset pointer preferences", false, { set(CursorAppearance()) }, Modifier.fillMaxWidth().heightIn(min = 48.dp))
 }

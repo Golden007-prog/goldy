@@ -44,7 +44,7 @@ internal class PracticeConnection(private val routineId: Int? = null) {
     /** One socket per foreground practice session. Never reconnect or replay a clip. */
     suspend fun converse(
         token: String,
-        turns: ReceiveChannel<ByteArray>,
+        turns: ReceiveChannel<PracticeTurn.Submission>,
         current: () -> Boolean,
         reply: (String, String) -> Unit
     ) = withTimeout(70_000) {
@@ -58,13 +58,17 @@ internal class PracticeConnection(private val routineId: Int? = null) {
         ) {
             withTimeout(12_000) { check((incoming.receive() as? Frame.Text)?.readText() == "ready") }
             // The receive loop must notice an idle or closed socket even between turns.
+            var outstanding: PracticeTurn.Submission? = null
             val sender = launch {
-                for (pcm in turns) {
+                for (turn in turns) {
                     try {
-                        withContext(Dispatchers.Main.immediate) { check(current()) }
-                        send(Frame.Binary(true, pcm.copyOf()))
+                        withContext(Dispatchers.Main.immediate) {
+                            check(outstanding == null && current())
+                            check(turn.send { outgoing.trySend(Frame.Binary(true, it)).isSuccess })
+                            outstanding = turn
+                        }
                     } finally {
-                        pcm.fill(0)
+                        turn.wipe()
                     }
                 }
             }
@@ -82,7 +86,8 @@ internal class PracticeConnection(private val routineId: Int? = null) {
                         Base64.encodeToString(bytes, Base64.NO_WRAP)
                     }
                     withContext(Dispatchers.Main.immediate) {
-                        check(current())
+                        check(current() && outstanding?.acceptReply() == true)
+                        outstanding = null
                         reply(caption, wav)
                     }
                 }

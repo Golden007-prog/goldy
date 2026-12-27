@@ -9,7 +9,6 @@ build/
 # Environment & secrets
 .env
 .env.*
-!.env.example
 
 # Vercel local metadata
 .vercel/
@@ -17,6 +16,12 @@ build/
 # Mobile signing keys, binaries & local SDK pointers
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.wav
+*.pcm
 keystore/
 keystore.properties
 local.properties

@@ -117,6 +117,7 @@ internal object VoiceToolContract {
 
 internal class VoiceToolWorker {
     private val client = HttpClient {
+        followRedirects = false
         install(HttpTimeout) {
             connectTimeoutMillis = 15_000
             requestTimeoutMillis = 45_000
@@ -124,12 +125,13 @@ internal class VoiceToolWorker {
         }
     }
 
-    suspend fun submit(token: String, payload: JsonObject): String? {
+    suspend fun submit(token: String, payload: JsonObject, current: () -> Boolean): String? {
         if (token.isBlank()) return null
         val response = client.post("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker") {
             header(HttpHeaders.Authorization, "Bearer $token")
             contentType(ContentType.Application.Json)
             setBody(payload.toString())
+            check(current())
         }
         return if (response.status.value in 200..299) response.bodyAsText() else null
     }

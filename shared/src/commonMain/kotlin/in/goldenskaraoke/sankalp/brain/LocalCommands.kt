@@ -46,6 +46,7 @@ object LocalCommands {
         raw: String,
         life: (String) -> String? = LifeCommands::execute,
         unavailable: (BasicVoiceIntent) -> String? = { null },
+        cursorActive: Boolean = false,
         perform: (BasicVoiceIntent) -> Step
     ): String? {
         if (raw.length > 2048) return UNSUPPORTED
@@ -55,6 +56,13 @@ object LocalCommands {
         val standalone = text.replace(politeEnd, "")
         if (requestsPassword.matches(standalone)) return "${NAV}sheet:password|Keep your password private."
         if (password.containsMatchIn(text) || CommandSafety.blocksCommand(text)) return BLOCKED
+        PriceQuestion.answer(standalone)?.let { return it }
+        // A pointer request is a single platform operation, never a macro or a Life mutation.
+        when (CursorControls.parse(raw, cursorActive)) {
+            CursorCommand.Blocked -> return BLOCKED
+            null -> Unit
+            else -> return null
+        }
         if (standalone.equals("open coach", true) || standalone.equals("open goal coach", true))
             return "${NAV}sheet:coach|Choose an activity."
         if (standalone.lowercase() in setOf("open my week", "show my week", "my weekly plan", "my goal plan",

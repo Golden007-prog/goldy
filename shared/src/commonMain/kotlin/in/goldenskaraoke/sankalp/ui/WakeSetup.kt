@@ -40,14 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import `in`.goldenskaraoke.sankalp.brain.WakeTemplate
-import `in`.goldenskaraoke.sankalp.brain.VoiceTrial
 import `in`.goldenskaraoke.sankalp.brain.WakeTemplate.Setup
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -85,7 +83,8 @@ internal fun WakeSetup(bridge: PlatformBridge, onMode: (Boolean) -> Unit) {
                 if (note.isNotBlank()) Text(note, color = p.text, fontSize = 15.sp, lineHeight = 21.sp,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 Button(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .cursorTarget(`in`.goldenskaraoke.sankalp.brain.CursorLabel.TeachWake) { false },
                     colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk),
                     onClick = { if (sameOwner()) { note = ""; stopSetup = false; open = true } }
                 ) {
@@ -165,7 +164,7 @@ private fun Setup.Retry.guidance() = when (this) {
     Setup.Retry.QUIET -> "Your voice was quiet. Move a little closer and try again."
     Setup.Retry.CLIPPED -> "That was too loud. Hold the phone a little farther away."
     Setup.Retry.NOISY -> "There’s too much background sound. Try a quieter spot."
-    Setup.Retry.SHORT -> "I missed part of the phrase. Say both words after tapping Record."
+    Setup.Retry.SHORT -> "I missed part of the phrase. Say both words when you see Listening."
     Setup.Retry.LONG -> "I heard extra sound. Say just the two words once."
     Setup.Retry.SPLIT -> "Say both words together with a shorter pause."
     Setup.Retry.UNCLEAR -> "I couldn’t hear the words clearly. Try your usual speaking voice."
@@ -177,7 +176,7 @@ private fun Setup.Retry.guidance() = when (this) {
 @Composable
 private fun WakeSamples(
     bridge: PlatformBridge, owner: String, phrase: String, onClose: () -> Unit,
-    testWake: Boolean? = null, save: (WakeTemplate) -> Unit
+    save: (WakeTemplate) -> Unit
 ) {
     val p = LocalGoldyPalette.current
     val window = LocalWindowInfo.current
@@ -229,7 +228,7 @@ private fun WakeSamples(
         }
         if (bridge.getPermissionChecklist().any { it.first == "Microphone" && !it.second }) {
             bridge.requestFeaturePermission("microphone")
-            note = "Allow microphone access, then tap Record."
+            note = "Allow microphone access, then start again."
             return
         }
         if (!bridge.startMicRecording()) {
@@ -253,25 +252,6 @@ private fun WakeSamples(
                 }
                 val result = try {
                     if (!current()) return@launch
-                    if (testWake != null) {
-                        val paired = bridge.getLocalPref("wake_template_v1_$owner")
-                        val verdict = withContext(Dispatchers.Default) {
-                            VoiceTrial.check(wav, testWake, paired, {
-                                bridge.getLocalPref("auth_user_id") == owner &&
-                                    (!testWake || bridge.getLocalPref("wake_template_v1_$owner") == paired)
-                            }, bridge::verifyWakeSample, bridge::verifyCommandVoice)
-                        }
-                        ensureActive()
-                        if (!current()) { onClose(); return@launch }
-                        note = when (verdict) {
-                            VoiceTrial.Result.WAKE_MATCH -> "Wake phrase matched. Wait for the chime when using hands-free."
-                            VoiceTrial.Result.COMMAND_MATCH -> "Voice matched. No command was run."
-                            VoiceTrial.Result.SET_UP_WAKE -> "Teach “Hey Goldy” in Hands-free first."
-                            VoiceTrial.Result.RETRY -> "No match this time. Try speaking on your own, a little closer."
-                            VoiceTrial.Result.UNAVAILABLE -> "The saved voice changed. Close and try again."
-                        }
-                        return@launch
-                    }
                     withContext(Dispatchers.Default) {
                         session.add(wav, bridge::verifyWakeSample)
                     }
@@ -306,15 +286,19 @@ private fun WakeSamples(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Say “$phrase”", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            Text(if (testWake == null) "Say it once per recording. We’ll trim the silence and save only two sound patterns on this phone."
-                else "This check stays on your phone. Nothing is sent, saved or carried out.",
+            val label = when {
+                first == null -> "First reading"
+                note.isBlank() -> "Confirm phrase"
+                else -> "Try again"
+            }
+            Text("Say it once per recording. We’ll trim the silence and save only two sound patterns on this phone.",
                 color = p.muted, fontSize = 16.sp, lineHeight = 22.sp)
             Text(when {
                 finish != null -> "Listening… Tap Finish when you’re done."
                 job != null -> "Checking your voice…"
                 note.isNotEmpty() -> note
                 first != null -> "First recording matched. Say it once more at your usual pace."
-                else -> "Tap Record when you’re ready."
+                else -> "Tap $label when you’re ready."
             }, color = p.text, fontSize = 16.sp, lineHeight = 22.sp,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             if (finish != null) {
@@ -324,28 +308,10 @@ private fun WakeSamples(
                     Text("Finish", fontSize = 16.sp)
                 }
             } else if (job == null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .toggleable(value = seconds == 8, role = Role.Switch) { seconds = if (it) 8 else 5 },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("Extra time\nUp to $seconds seconds", modifier = Modifier.weight(1f),
-                        color = p.text, fontSize = 16.sp, lineHeight = 22.sp)
-                    Switch(checked = seconds == 8, onCheckedChange = null, colors = SwitchDefaults.colors(
-                        checkedTrackColor = p.ink, checkedThumbColor = p.onInk,
-                        uncheckedTrackColor = p.surfaceSubtle, uncheckedThumbColor = p.muted,
-                        uncheckedBorderColor = p.muted
-                    ))
-                }
+                SampleTime(seconds) { seconds = it }
                 Button(onClick = ::startSample, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.ink, contentColor = p.onInk)) {
-                    Text(when {
-                        testWake != null -> if (note.isBlank()) "Start check" else "Check again"
-                        first == null -> "First reading"
-                        note.isBlank() -> "Confirm phrase"
-                        else -> "Try again"
-                    }, fontSize = 16.sp)
+                    Text(label, fontSize = 16.sp)
                 }
                 if (first != null && note.isNotBlank()) {
                     TextButton(onClick = { calibration.clear(); first = null; note = "" }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -354,29 +320,27 @@ private fun WakeSamples(
                 }
             }
             TextButton(onClick = { cancelSamples(); onClose() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (finish != null) "Stop and cancel" else if (testWake != null) "Close" else "Cancel", color = p.text, fontSize = 16.sp)
+                Text(if (finish != null) "Stop and cancel" else "Cancel", color = p.text, fontSize = 16.sp)
             }
         }
     }
 }
 
-/** Explicit, single-sample test using the same recorder and cancellation path as setup. */
 @Composable
-internal fun TryVoiceMatch(bridge: PlatformBridge) {
-    val owner = bridge.getLocalPref("auth_user_id")
-    if (!bridge.isAndroid || owner.isBlank()) return
-    key(owner) {
-        var mode by remember { mutableStateOf<Boolean?>(null) }
-        val hasWake = WakeTemplate.isPaired(bridge.getLocalPref("wake_template_v1_$owner"))
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SelectPill("Test my voice", false, { mode = false }, Modifier.fillMaxWidth())
-            if (hasWake) SelectPill("Test “Hey Goldy”", false, { mode = true }, Modifier.fillMaxWidth())
-        }
-        mode?.let { wake ->
-            Dialog(onDismissRequest = { mode = null }) {
-                WakeSamples(bridge, owner, if (wake) "Hey Goldy" else "What time is it?",
-                    onClose = { mode = null }, testWake = wake) { mode = null }
-            }
-        }
+internal fun SampleTime(seconds: Int, onChange: (Int) -> Unit) {
+    val p = LocalGoldyPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = seconds == 8, role = Role.Switch) { onChange(if (it) 8 else 5) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Extra time\nUp to $seconds seconds", modifier = Modifier.weight(1f),
+            color = p.text, fontSize = 16.sp, lineHeight = 22.sp)
+        Switch(checked = seconds == 8, onCheckedChange = null, colors = SwitchDefaults.colors(
+            checkedTrackColor = p.ink, checkedThumbColor = p.onInk,
+            uncheckedTrackColor = p.surfaceSubtle, uncheckedThumbColor = p.muted,
+            uncheckedBorderColor = p.muted
+        ))
     }
 }

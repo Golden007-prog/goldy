@@ -94,6 +94,9 @@ actual class PlatformBridge actual constructor() {
         appGroup?.setObject(jsonOps, forKey = "latest_ink_ops_json")
     }
 
+    actual fun canUseManualCommand(): Boolean = true
+    actual fun voiceInterruptionEpoch(): Long = 0L
+
     actual fun startMicRecording(): Boolean {
         if (audioRecorder != null) return false
         return runCatching {
@@ -382,6 +385,8 @@ actual class PlatformBridge actual constructor() {
             else LocalCommands.Step.Done(answer)
         }
         if (result != null) return result
+        if (`in`.goldenskaraoke.sankalp.brain.CursorControls.recognizes(transcript))
+            return "Goldy Cursor is available on Android. Tap the control yourself on iPhone."
         val intent = BasicActions90kEngine.parseBasicIntent(spoken) ?: return null
         return executeIntent(intent, transcript, locale)
     }
@@ -471,3 +476,5 @@ internal actual fun privateRandomBytes(count: Int): ByteArray = ByteArray(count)
         check(platform.Security.SecRandomCopyBytes(platform.Security.kSecRandomDefault, count.toULong(), pinned.addressOf(0)) == 0)
     }
 }
+
+internal actual fun startPrivateVoiceTrial(): `in`.goldenskaraoke.sankalp.brain.VoiceTrial.Recording? = null

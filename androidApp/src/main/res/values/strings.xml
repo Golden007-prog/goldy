@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Goldy</string>
-    <string name="accessibility_description">Goldy can read and control your screen for voice commands. With camera questions enabled, asking what you see shares the centre of the Samsung Camera preview with Sarvam. No photo is saved. Keep private details outside the view.</string>
+    <string name="accessibility_description">Goldy can read and control your screen for voice commands. When enabled, Goldy Cursor checks supported controls in the apps you choose and points to them locally. Direct commands need separate permission in Goldy. With camera questions enabled, asking what you see shares the centre of the Samsung Camera preview with Sarvam. No photo is saved. Keep private details outside the view.</string>
+    <string name="cursor_shortcut">Goldy Cursor</string>
 </resources>

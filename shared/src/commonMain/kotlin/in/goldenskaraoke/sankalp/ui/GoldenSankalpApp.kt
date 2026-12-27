@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
+import `in`.goldenskaraoke.sankalp.brain.CursorControls
 import `in`.goldenskaraoke.sankalp.brain.GoalStarter
 import `in`.goldenskaraoke.sankalp.brain.ActivityWeek
 import `in`.goldenskaraoke.sankalp.platform.AuthSessions
@@ -116,7 +117,7 @@ fun GoldenSankalpApp(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun GoldySession(
     bridge: PlatformBridge,
@@ -189,6 +190,8 @@ private fun GoldySession(
 
     var activeTab by remember { mutableStateOf("goldy") }
     var lifeSection by remember { mutableStateOf("gym") }
+    var manualCommand by remember { mutableStateOf<ManualCommand?>(null) }
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
     var isRecordingMic by remember { mutableStateOf(false) }
     var isThinking by remember { mutableStateOf(false) }
     var lastAssistantReply by remember { mutableStateOf<AssistantChatResult?>(null) }
@@ -221,6 +224,7 @@ private fun GoldySession(
 
     fun routeFromTarget(target: String) {
         when {
+            target == "sheet:cursor_practice" -> openSheet = target
             target == "goldy" -> activeTab = "goldy"
             target == "family" -> activeTab = "family"
             target == "post" -> activeTab = "post"
@@ -286,7 +290,7 @@ private fun GoldySession(
     androidx.compose.runtime.DisposableEffect(bridge) {
         onDispose {
             pendingReply?.cancel()
-            if (isRecordingMic) bridge.stopMicRecordingWav()
+            if (isRecordingMic) bridge.stopMicRecordingWav()?.fill(0)
             bridge.stopAudio()
         }
     }
@@ -296,19 +300,28 @@ private fun GoldySession(
             Conversation.clear()
             playingAudio = false
             isRecordingMic = false
+            manualCommand = null
             GoalStarter.discard()
             goalSeed = ""
-            if (openSheet in setOf("sheet:brief", "sheet:brief_say", "sheet:apps", "sheet:streaks", "sheet:discover",
+            if (openSheet in setOf("sheet:cursor_practice", "sheet:brief", "sheet:brief_say", "sheet:apps", "sheet:streaks", "sheet:discover",
                     "sheet:coach", "sheet:goal_setup", "sheet:week", "sheet:study_week") ||
                 openSheet.startsWith("coach:") || openSheet.startsWith("practice:") || openSheet.startsWith("plan:") ||
                 openSheet.startsWith("companion:") || openSheet.startsWith("discover:")) openSheet = ""
             statusNote = "Listening paused."
         }
     }
+    LaunchedEffect(window.isWindowFocused, switchingAccount, isSignedIn) {
+        if ((!window.isWindowFocused || switchingAccount || !isSignedIn) && manualCommand != null) {
+            if (isRecordingMic) bridge.stopMicRecordingWav()?.fill(0)
+            isRecordingMic = false
+            manualCommand = null
+            clearPendingReply()
+        }
+    }
     LaunchedEffect(isRecordingMic) {
         if (isRecordingMic) {
             kotlinx.coroutines.delay(60_000)
-            bridge.stopMicRecordingWav()
+            bridge.stopMicRecordingWav()?.fill(0)
             isRecordingMic = false
             statusNote = "Recording stopped after one minute. Tap the mic to try again."
         }
@@ -336,6 +349,13 @@ private fun GoldySession(
         playingAudio = false
         statusNote = null
         val local = bridge.executeLocalVoiceCommand(clean, selectedLang.code)
+        if (local?.startsWith(CursorControls.FEEDBACK) == true) {
+            val feedback = local.removePrefix(CursorControls.FEEDBACK)
+            Conversation.clear()
+            if (!spoken || activeTab == "goldy") statusNote = feedback
+            if (spoken && feedback.isNotBlank()) bridge.speakLocalAnswer(feedback)
+            return
+        }
         if (local != null && local != "__KINDLE__") {
             Conversation.clear()
             lastAssistantReply = null
@@ -383,10 +403,10 @@ private fun GoldySession(
     }
 
     LaunchedEffect(isSignedIn, switchingAccount) {
-        if (isSignedIn && !switchingAccount) Conversation.foregroundRequests.collect { (owner, question) ->
-            if (bridge.getLocalPref("auth_user_id") == owner && !isRecordingMic) {
+        if (isSignedIn && !switchingAccount) Conversation.foregroundRequests.collect { request ->
+            if (window.isWindowFocused && !isRecordingMic && request.consume(bridge)) {
                 activeTab = "goldy"
-                sendQueryToGoldy(question, spoken = true)
+                sendQueryToGoldy(request.question, spoken = true)
             }
         }
     }
@@ -413,6 +433,7 @@ private fun GoldySession(
             bridge.stopAudio()
             val started = bridge.startMicRecording()
             if (started) {
+                manualCommand = ManualCommand(bridge)
                 isRecordingMic = true
                 playingAudio = false
                 statusNote = "Listening... Speak now, then tap mic again."
@@ -422,33 +443,40 @@ private fun GoldySession(
             }
         } else {
             isRecordingMic = false
+            val ticket = manualCommand
             val wav = bridge.stopMicRecordingWav()
-            if (wav == null || wav.size < 2000) {
-                statusNote = "Too short — tap mic, speak clearly, then tap again."
+            ticket?.finish()
+            if (wav == null || wav.size < 2000 || ticket == null || !ticket.current()) {
+                wav?.fill(0)
+                manualCommand = null
+                statusNote = "Recording interrupted or too short. Tap the mic to try again."
                 return
             }
             isThinking = true
-            statusNote = "Understanding your voice..."
-            pendingReply = scope.launch {
-                if (bridge.isAndroid && !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            statusNote = "Understanding your voice…"
+            pendingReply = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                fun ready() = window.isWindowFocused && manualCommand === ticket && ticket.current()
+                if (!ready() || (bridge.isAndroid && !kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                         bridge.verifyCommandVoice(wav)
-                    }) {
+                    }) || !ready()) {
                     isThinking = false
-                    statusNote = "Voice didn’t match. Try again in a quieter place."
+                    statusNote = "I couldn’t check that recording. Try again in a quieter place."
                     return@launch
                 }
-                val transcript = consumerRepo.transcribeVoiceWav(wav, selectedLangOption.sttCode, strictLanguageLock)
+                val transcript = consumerRepo.transcribeVoiceWav(wav, selectedLangOption.sttCode, strictLanguageLock, ::ready)
                 ensureActive()
-                if (transcript.isBlank()) {
-                    isThinking = false
-                    statusNote = "Couldn't catch that clearly — tap mic and speak a little closer."
+                isThinking = false
+                if (!window.isWindowFocused || manualCommand !== ticket ||
+                    !ticket.current(dispatch = true, transcript = transcript) || transcript.isBlank()) {
+                    statusNote = "I couldn’t use that recording. Tap the mic to try again."
                     return@launch
                 }
-                // Clear the transcription job before starting the answer. Execute the command exactly once.
+                manualCommand = null
                 pendingReply = null
                 activeTab = "goldy"
                 sendQueryToGoldy(transcript, spoken = true)
-            }
+            }.also { it.invokeOnCompletion { wav.fill(0) } }
+            pendingReply?.start()
         }
     }
 
@@ -466,7 +494,8 @@ private fun GoldySession(
     fun cancelMicVoice() {
         if (isRecordingMic) {
             isRecordingMic = false
-            bridge.stopMicRecordingWav()
+            bridge.stopMicRecordingWav()?.fill(0)
+            manualCommand = null
             statusNote = "Voice input cancelled."
         }
     }
@@ -570,6 +599,10 @@ private fun GoldySession(
             else -> {
                 val layoutDir = if (selectedLang.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
+                if (bridge.isAndroid) CursorAnchors.Screen(
+                    userProfile.userId.takeIf { !showLangSheet && !showProfileSheet && openSheet.isEmpty() },
+                    "$activeTab:$voiceSection:$lifeSection"
+                )
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
                     Box(
                         modifier = Modifier
@@ -619,6 +652,7 @@ private fun GoldySession(
 
                                     "voice" -> TouchlessVoiceHubScreen(
                                         section = voiceSection,
+                                        onPractice = { openSheet = "sheet:cursor_practice" },
                                         onSection = { voiceSection = it },
                                         profile = userProfile,
                                         selectedLang = selectedLang,
@@ -772,6 +806,7 @@ private fun GoldySession(
                             }
                         }
                         when (openSheet) {
+                            "sheet:cursor_practice" -> CursorPracticeSheet(bridge, userProfile.userId) { openSheet = "" }
                             "sheet:travel", "sheet:phrases" -> OfflineAccessSheet(bridge, openSheet == "sheet:phrases") { openSheet = "" }
                             "sheet:routines" -> GoalRoutinesSheet(routineGoal, bridge, { openSheet = "" }) { target, feedback ->
                                 openSheet = ""

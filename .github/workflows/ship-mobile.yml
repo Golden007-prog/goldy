@@ -1,76 +1,181 @@
-name: Build Android APK & iOS ARM64 IPA
+name: Verify Goldy and prepare the signed Android installer
 
 on:
+  pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      candidate_commit:
+        description: Full reviewed commit SHA at the tip of protected main
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  android-apk:
-    runs-on: ubuntu-latest
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.review.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: android-actions/setup-android@v3
-      - name: Run KMP Unit Tests & Assemble Release APK
+      - name: Require a reviewed release source and a protected environment before dispatch
+        if: github.event_name == 'workflow_dispatch'
         env:
-          GCP_WEB_CLIENT_ID: ${{ secrets.GCP_WEB_CLIENT_ID }}
+          CANDIDATE: ${{ inputs.candidate_commit }}
+          PROTECTED: ${{ github.ref_protected }}
         run: |
-          chmod +x gradlew
-          ./gradlew :shared:testDebugUnitTest :androidApp:assembleRelease --no-daemon
-          cp androidApp/build/outputs/apk/release/androidApp-release.apk GoldenSankalp8x-Android.apk
-      - uses: actions/upload-artifact@v4
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Golden007-prog/goldy && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$PROTECTED" == true && "$GITHUB_SHA" == "$CANDIDATE" ]]
+          curl -fsS "https://api.github.com/repos/$GITHUB_REPOSITORY/environments/goldy-android" |
+            jq -e '.deployment_branch_policy.protected_branches == true and
+              any(.protection_rules[]; .type == "required_reviewers" and
+                .prevent_self_review and (.reviewers | length > 0))'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: GoldenSankalp8x-Android-APK
-          path: GoldenSankalp8x-Android.apk
-      - uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: GoldenSankalp8x-Android.apk
-
-  ios-ipa:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: "17"
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Build Shared Kotlin iOS ARM64 Framework
-        run: |
-          chmod +x gradlew
-          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-daemon
-      - name: Generate Xcode Project & Build ARM64 iOS IPA
-        run: |
-          cd iosApp
-          xcodegen generate
-          xcodebuild \
-            -project GoldenSankalp.xcodeproj \
-            -scheme GoldenSankalp \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/GoldenSankalp.app Payload/
-          zip -r ../GoldenSankalp8x-iOS-arm64.ipa Payload
-      - uses: actions/upload-artifact@v4
+          java-version: '17'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          name: GoldenSankalp8x-iOS-arm64-IPA
-          path: GoldenSankalp8x-iOS-arm64.ipa
-      - uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
+          node-version: '24'
+          package-manager-cache: false
+      - name: Cache dependencies only for ordinary checks
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          files: GoldenSankalp8x-iOS-arm64.ipa
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.cache/goldy
+          key: ubuntu24-jdk17-node24-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'deno.json', 'deno.lock', 'tools/cloud-setup.sh') }}
+      - run: bash tools/cloud-setup.sh
+      - run: bash tools/cloud-verify.sh
+      - name: Require release signing to fail closed without credentials
+        run: |
+          set -euo pipefail
+          source build/cloud-env.sh
+          if gradle :androidApp:requireReleaseSigning --offline --no-daemon --max-workers=2 > build/signing-check.log 2>&1; then
+            echo "Uncredentialed release signing unexpectedly succeeded" >&2
+            exit 1
+          fi
+          grep -F 'Production signing is unavailable.' build/signing-check.log
+      - name: Record the exact unsigned input for reviewer approval
+        id: review
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          apk=androidApp/build/outputs/apk/preview/androidApp-preview-unsigned.apk
+          python3 -B tools/goldy_release.py preview "$apk"
+          digest=$(sha256sum "$apk" | cut -d ' ' -f 1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "Review Goldy commit $GITHUB_SHA before signing"
+            cat release.xcconfig
+            echo "Unsigned input SHA-256 $digest"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Transfer only the unsigned APK to the signing job
+        id: upload
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-input-${{ github.run_id }}-${{ github.run_attempt }}
+          path: androidApp/build/outputs/apk/preview/androidApp-preview-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  sign:
+    needs: verify
+    if: >-
+      github.repository == 'Golden007-prog/goldy' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      inputs.candidate_commit == github.sha
+    concurrency:
+      group: goldy-android-signing
+      cancel-in-progress: false
+    environment: goldy-android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOLDY_RELEASE_CERT_SHA256: ${{ vars.GOLDY_RELEASE_CERT_SHA256 }}
+      GOLDY_LIVE_APK_SHA256: ${{ vars.GOLDY_LIVE_APK_SHA256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          merge-multiple: true
+          path: input
+      - name: Recheck the approved bytes, current release and branch without credentials
+        env:
+          DIGEST: ${{ needs.verify.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;35.0.0'
+          fi
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          echo "$DIGEST  input/androidApp-preview-unsigned.apk" | sha256sum -c -
+          python3 -B tools/goldy_release.py preview input/androidApp-preview-unsigned.apk
+          python3 -B tools/goldy_release.py previous --archive-dir "$RUNNER_TEMP/approved-history"
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          head=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
+          [[ "$head" == "$GITHUB_SHA" ]]
+      - name: Sign only the approved input using the existing Android identity
+        env:
+          GOLDY_KEYSTORE_BASE64: ${{ secrets.GOLDY_KEYSTORE_BASE64 }}
+          GOLDY_STORE_PASSWORD: ${{ secrets.GOLDY_STORE_PASSWORD }}
+          GOLDY_KEY_ALIAS: ${{ secrets.GOLDY_KEY_ALIAS }}
+          GOLDY_KEY_PASSWORD: ${{ secrets.GOLDY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${GOLDY_KEYSTORE_BASE64:?}" "${GOLDY_STORE_PASSWORD:?}" "${GOLDY_KEY_ALIAS:?}" "${GOLDY_KEY_PASSWORD:?}"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/goldy.XXXXXXXX")
+          trap 'unlink "$key"' EXIT
+          printf '%s' "$GOLDY_KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset GOLDY_KEYSTORE_BASE64
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-key-alias "$GOLDY_KEY_ALIAS" \
+            --ks-pass env:GOLDY_STORE_PASSWORD --key-pass env:GOLDY_KEY_PASSWORD \
+            --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+            --out signed.apk input/androidApp-preview-unsigned.apk
+      - name: Verify and stage the installer for controlled Vercel promotion
+        run: |
+          set -euo pipefail
+          digest=$(sha256sum signed.apk | cut -d ' ' -f 1)
+          python3 -B tools/goldy_release.py stage signed.apk --sha256 "$digest" \
+            --archive-dir "$RUNNER_TEMP/approved-history" --commit "$GITHUB_SHA" --manifest goldy-release.json
+          (
+            cd vercel-portal
+            tar -czf ../goldy-portal.tar.gz vercel.json api/og.js public/.well-known/{assetlinks.json,apple-app-site-association} \
+              public/assets/{font-license.txt,g.svg,grotesk.woff2,reach.webp} public/{auth/callback/,get/,}index.html \
+              public/goldy.{css,js} public/downloads/goldy-*.{apk,sha256}
+          )
+          sha256sum goldy-portal.tar.gz goldy-release.json | tee goldy-portal.sha256 >> "$GITHUB_STEP_SUMMARY"
+          echo "Signed APK size $(stat -c '%s' signed.apk) bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "Signed APK SHA-256 $digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-portal-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            goldy-portal.tar.gz
+            goldy-portal.sha256
+            goldy-release.json
+          if-no-files-found: error
+          compression-level: 0
+          # Use repository retention for the immutable release bundle.
+          retention-days: 0

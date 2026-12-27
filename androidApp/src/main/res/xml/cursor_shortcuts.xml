@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="cursor" android:icon="@drawable/ic_cursor"
+        android:shortcutShortLabel="@string/cursor_shortcut">
+        <intent android:action="in.goldenskaraoke.sankalp.CURSOR_SETTINGS"
+            android:targetPackage="in.goldenskaraoke.sankalp"
+            android:targetClass="in.goldenskaraoke.sankalp.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -2,6 +2,7 @@ package `in`.goldenskaraoke.sankalp.platform
 
 import `in`.goldenskaraoke.sankalp.brain.CommandSafety
 import `in`.goldenskaraoke.sankalp.brain.VoiceLevel
+import `in`.goldenskaraoke.sankalp.brain.VoiceTrial
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -23,7 +24,6 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Base64
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -56,6 +56,8 @@ interface AndroidNativeHost {
     fun refreshOwnerVoice(): Boolean
     fun verifyWakeSample(wav: ByteArray): Boolean
     fun verifyCommandVoice(wav: ByteArray): Boolean
+    fun verifyTrialCommand(wav: ByteArray, onOverlap: () -> Unit): Boolean
+    fun manualCaptureAllowed(): Boolean
     fun isOwnerVoiceEnrolled(): Boolean
     fun isOwnerVoiceLockEnabled(): Boolean
     fun setOwnerVoiceOnlyLock(enabled: Boolean)
@@ -101,6 +103,13 @@ object AndroidAudioCoordinator {
 
     @Volatile
     var isManualRecording: Boolean = false
+        private set
+
+    // All increments are made under this coordinator's monitor. An interruption
+    // invalidates pending audio even if it ends before the next state snapshot.
+    @Volatile
+    var interruptionEpoch: Long = 0
+        private set
 
     @Volatile
     var lastPlaybackEndedAtMs: Long = 0L
@@ -148,7 +157,7 @@ object AndroidAudioCoordinator {
     private var activeTones = 0
     private var recorder: AudioRecord? = null
     private var recordingThread: Thread? = null
-    private var pcmBuffer = ByteArrayOutputStream()
+    private var capture: ManualCapture? = null
 
     fun initContext(ctx: Context) {
         appContext = ctx.applicationContext
@@ -156,6 +165,8 @@ object AndroidAudioCoordinator {
 
     @Synchronized
     fun playWakeAckTone() {
+        if (isManualRecording) return
+        interruptionEpoch++
         val now = System.currentTimeMillis()
         muteVadUntilMs = now + 420L
         activeTones++
@@ -184,6 +195,7 @@ object AndroidAudioCoordinator {
     private fun speakLocal(text: String, onComplete: (() -> Unit)?) {
         if (text.isBlank() || isManualRecording || mediaPlayer != null) return
         val ctx = resolveContext()?.applicationContext ?: return
+        interruptionEpoch++
         cancelLocalReply()
         val id = "goldy_" + ++replySequence
         localReply = LocalReply(id, text, onComplete)
@@ -424,6 +436,7 @@ object AndroidAudioCoordinator {
     private fun playWav(base64Wav: String, onError: () -> Unit, onComplete: (() -> Unit)?) {
         val ctx = resolveContext() ?: return onError()
         if (base64Wav.length < 100 || base64Wav == "null") return onError()
+        interruptionEpoch++
         fun playbackFailed(failed: MediaPlayer) {
             val current = synchronized(this@AndroidAudioCoordinator) {
                 (mediaPlayer === failed).also { ownsPlayer ->
@@ -512,98 +525,139 @@ object AndroidAudioCoordinator {
         lastActionSummary = "Stopped speaking — still ready for 'Hey Goldy'."
     }
 
+    @Synchronized
+    fun invalidateCapturedAudio() { interruptionEpoch++ }
+
+    internal fun canUseManualCommand() = !isManualRecording && !isPlayingAudio &&
+        resolveContext()?.let(::canCapture) == true
+
+    private fun canCapture(ctx: Context): Boolean = runCatching {
+        val audio = ctx.getSystemService(AudioManager::class.java) ?: return false
+        ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            !audio.isMicrophoneMute && audio.mode == AudioManager.MODE_NORMAL &&
+            AndroidBridgeHolder.host?.manualCaptureAllowed() == true
+    }.getOrDefault(false)
+
+    fun startManualRecording(): Boolean = beginRecording(null) != null
+
+    /** Separate from normal manual stops, including after cancellation or a later retry. */
+    @Synchronized
+    internal fun startPrivateTrial(): VoiceTrial.Recording? {
+        val host = AndroidBridgeHolder.host ?: return null
+        if (host.isTouchlessAlwaysListening() || isBackgroundVadRunning || isPlayingAudio ||
+            !host.isOwnerVoiceLockEnabled() || !host.isOwnerVoiceEnrolled()) return null
+        val token = Any()
+        val active = beginRecording(token) ?: return null
+        return VoiceTrial.Recording(
+            current = {
+                !active.failed && active.epoch == interruptionEpoch && AndroidBridgeHolder.host === host &&
+                    !isBackgroundVadRunning && !isPlayingAudio && canCapture(host.getContext())
+            },
+            finish = { endRecording(token, keep = true) },
+            cancel = { endRecording(token, keep = false) },
+            matchWake = host::verifyWakeSample,
+            matchCommand = host::verifyTrialCommand
+        )
+    }
+
     @Suppress("MissingPermission")
     @Synchronized
-    fun startManualRecording(): Boolean {
-        if (isManualRecording) return false
-        val ctx = resolveContext() ?: return false
-        // Never override mute set by a call, the device owner or the user.
-        if ((ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isMicrophoneMute == true) return false
-        return runCatching {
+    private fun beginRecording(token: Any?): ManualCapture? {
+        if (isManualRecording || activeTones > 0) return null
+        val ctx = resolveContext() ?: return null
+        if (!canCapture(ctx)) return null
+        val sink = ManualCapture(token, ++interruptionEpoch)
+        capture = sink
+        isManualRecording = true
+        return try {
             stopAudioInternal()
-            // Release continuous background VAD mic synchronously so there is zero hardware contention
             onPauseBackgroundVoice?.invoke()
-
+            check(!isBackgroundVadRunning)
             val sampleRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
+                sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
-            if (minBuf <= 0) {
-                onResumeBackgroundVoice?.invoke()
-                return false
-            }
+            check(minBuf > 0)
             val rec = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2
+                MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, minBuf * 2
             )
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
-                rec.release()
-                onResumeBackgroundVoice?.invoke()
-                return false
-            }
-            val sink = ByteArrayOutputStream()
-            pcmBuffer = sink
             recorder = rec
-            isManualRecording = true
+            check(rec.state == AudioRecord.STATE_INITIALIZED)
             rec.startRecording()
+            check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             recordingThread = Thread {
                 val buf = ByteArray(minBuf)
-                while (isManualRecording) {
-                    val read = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
-                    if (read > 0) {
+                var nextCheck = 0L
+                try {
+                    while (sink.reading) {
+                        val read = runCatching { rec.read(buf, 0, buf.size) }.getOrDefault(-1)
+                        if (!sink.reading) break
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now >= nextCheck) {
+                            if (!canCapture(ctx)) break
+                            nextCheck = now + 100L
+                        }
+                        if (sink.epoch != interruptionEpoch || !sink.append(buf, read)) break
                         VoiceLevel.pcm16(buf, read)
-                        sink.write(buf, 0, read)
-                    } else if (read < 0) {
-                        break
                     }
+                } finally {
+                    buf.fill(0)
+                    if (sink.reading) sink.interrupt()
+                    runCatching { rec.stop() }
                 }
             }.apply { name = "GoldyManualMic" }.also { it.start() }
-            true
-        }.getOrElse {
-            stopManualRecordingInternal()
-            onResumeBackgroundVoice?.invoke()
-            false
+            sink
+        } catch (_: Exception) {
+            endRecording(token, keep = false)
+            null
         }
     }
 
+    fun stopManualRecordingWav(): ByteArray? = endRecording(null, keep = true)
+
     @Synchronized
-    fun stopManualRecordingWav(): ByteArray? {
-        val pcm = stopManualRecordingInternal()
-        onResumeBackgroundVoice?.invoke()
-        if (pcm.isEmpty()) return null
-        return wrapPcmAsWav(pcm, sampleRate = 16000, channels = 1, bitsPerSample = 16)
+    private fun endRecording(token: Any?, keep: Boolean): ByteArray? {
+        val sink = capture?.takeIf { it.belongsTo(token) } ?: return null
+        val pcm = releaseRecording(sink, token, keep)
+        return try {
+            if (token == null) onResumeBackgroundVoice?.invoke()
+            pcm?.let { wrapPcmAsWav(it, sampleRate = 16000, channels = 1, bitsPerSample = 16) }
+        } finally {
+            pcm?.fill(0)
+        }
     }
 
-    private fun stopManualRecordingInternal(): ByteArray {
-        isManualRecording = false
+    private fun releaseRecording(sink: ManualCapture, token: Any?, keep: Boolean): ByteArray? {
+        sink.stopReading()
         val t = recordingThread
         recordingThread = null
         val rec = recorder
         recorder = null
-        if (rec != null) {
-            runCatching { rec.stop() }
-            runCatching { t?.join(450) }
-            runCatching { rec.release() }
-        }
+        capture = null
+        runCatching { rec?.stop() }
+        runCatching { t?.join(450) }
+        runCatching { rec?.release() }
+        isManualRecording = false
         VoiceLevel.reset()
-        val out = pcmBuffer.toByteArray()
-        pcmBuffer = ByteArrayOutputStream()
-        return out
+        val complete = keep && t != null && !t.isAlive && !isPlayingAudio && resolveContext()?.let(::canCapture) == true
+        return sink.finish(token, interruptionEpoch, complete)
+    }
+
+    /** Service Stop must abort any manual lease before telling UI owners to drop their flags. */
+    @Synchronized
+    fun abortCapture() {
+        interruptionEpoch++
+        capture?.let { sink ->
+            sink.interrupt()
+            releaseRecording(sink, token = null, keep = false)
+        }
     }
 
     fun stopAllVoiceNow() {
+        abortCapture()
         VoiceLevel.stops.tryEmit(Unit)
         stopAudio()
-        synchronized(this) {
-            if (isManualRecording) {
-                stopManualRecordingInternal()
-            }
-        }
         resolveContext()?.let { ctx ->
             ctx.getSharedPreferences("goldy_v4_voice_bio", Context.MODE_PRIVATE)
                 .edit()
@@ -701,6 +755,9 @@ actual class PlatformBridge actual constructor() {
     actual fun pushOverlayInk(jsonOps: String) {
         AndroidBridgeHolder.host?.pushInkToOverlay(jsonOps)
     }
+
+    actual fun canUseManualCommand() = AndroidAudioCoordinator.canUseManualCommand()
+    actual fun voiceInterruptionEpoch(): Long = AndroidAudioCoordinator.interruptionEpoch
 
     actual fun startMicRecording(): Boolean = AndroidAudioCoordinator.startManualRecording()
 
@@ -925,3 +982,5 @@ actual class PlatformBridge actual constructor() {
 }
 
 internal actual fun privateRandomBytes(count: Int): ByteArray = ByteArray(count).also(java.security.SecureRandom()::nextBytes)
+
+internal actual fun startPrivateVoiceTrial(): VoiceTrial.Recording? = AndroidAudioCoordinator.startPrivateTrial()

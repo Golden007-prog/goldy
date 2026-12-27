@@ -70,7 +70,8 @@ private fun PracticeControls(bridge: PlatformBridge, owner: String, connection: 
     var caption by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var session by remember { mutableStateOf<Job?>(null) }
-    var turns by remember { mutableStateOf<Channel<ByteArray>?>(null) }
+    var turns by remember { mutableStateOf<Channel<PracticeTurn.Submission>?>(null) }
+    var command by remember { mutableStateOf<ManualCommand?>(null) }
 
     fun current() = view.hasWindowFocus() && audio?.mode == AudioManager.MODE_NORMAL &&
         bridge.getLocalPref("auth_user_id") == owner && bridge.getLocalPref("auth_access_token").isNotBlank() &&
@@ -83,6 +84,7 @@ private fun PracticeControls(bridge: PlatformBridge, owner: String, connection: 
         turns = null
         if (recording) bridge.stopMicRecordingWav()?.fill(0)
         recording = false
+        command = null
         clip?.fill(0)
         clip = null
         if (caption.isNotEmpty()) bridge.stopAudio()
@@ -95,6 +97,7 @@ private fun PracticeControls(bridge: PlatformBridge, owner: String, connection: 
         if (!recording) return
         recording = false
         clip = bridge.stopMicRecordingWav()
+        command?.finish()
         if (clip == null) note = "No voice recorded. Try again."
     }
 
@@ -120,26 +123,37 @@ private fun PracticeControls(bridge: PlatformBridge, owner: String, connection: 
     LaunchedEffect(pending) {
         if (!pending) return@LaunchedEffect
         val wav = clip ?: return@LaunchedEffect
+        val ticket = command
+        fun ready(dispatch: Boolean = false) = pending && command === ticket && current() &&
+            ticket?.current(dispatch) == true
         clip = null
+        var verified: ByteArray? = null
         try {
-            val pcm = try {
-                withContext(Dispatchers.Default) { PracticeTurn.verifiedPcm(wav, bridge::verifyCommandVoice) }
-            } finally { wav.fill(0) }
+            if (!ready()) {
+                end("That clip expired. Record a new sentence.")
+                return@LaunchedEffect
+            }
+            withContext(Dispatchers.Default) {
+                verified = PracticeTurn.verifiedPcm(wav, bridge::verifyCommandVoice)
+            }
             ensureActive()
+            val pcm = verified
             if (pcm == null) {
                 pending = false
                 note = "I couldn’t match your voice. Record a clear sentence and try again."
                 return@LaunchedEffect
             }
-            if (!pending || !current()) { pcm.fill(0); end(); return@LaunchedEffect }
-            val queue = turns ?: Channel<ByteArray>(1, onUndeliveredElement = { it.fill(0) }).also { turns = it }
-            if (!queue.trySend(pcm).isSuccess) { pcm.fill(0); end(); return@LaunchedEffect }
+            if (!ready()) { end("Recording interrupted. Try again."); return@LaunchedEffect }
+            val queue = turns ?: Channel<PracticeTurn.Submission>(1, onUndeliveredElement = { it.wipe() }).also { turns = it }
+            if (!queue.trySend(PracticeTurn.Submission(pcm, ::ready)).isSuccess) { end(); return@LaunchedEffect }
+            verified = null // The channel now owns the PCM.
+            wav.fill(0)
             if (session == null) session = scope.launch {
                 var message = "Practice ended."
                 try {
                     val token = AuthSessions.accessToken(bridge, owner) ?: error("Sign in")
                     ensureActive()
-                    check(current())
+                    check(ready() && token == bridge.getLocalPref("auth_access_token"))
                     connection.converse(token, queue, ::current) { text, audioWav ->
                         check(pending && !AndroidAudioCoordinator.isManualRecording)
                         caption = text
@@ -160,6 +174,9 @@ private fun PracticeControls(bridge: PlatformBridge, owner: String, connection: 
             throw cancel
         } catch (_: Exception) {
             if (isActive) end("Practice paused. Please try again.")
+        } finally {
+            verified?.fill(0)
+            wav.fill(0)
         }
     }
 
@@ -180,7 +197,11 @@ private fun PracticeControls(bridge: PlatformBridge, owner: String, connection: 
                         !current() -> end("Finish any call and check voice matching first.")
                         recording -> finishClip()
                         clip != null -> pending = true
-                        bridge.startMicRecording() -> { caption = ""; recording = true }
+                        bridge.startMicRecording() -> {
+                            command = ManualCommand(bridge)
+                            caption = ""
+                            recording = true
+                        }
                         else -> {
                             if (bridge.getPermissionChecklist().any { it.first.equals("Microphone", true) && !it.second })
                                 bridge.requestFeaturePermission("microphone")
