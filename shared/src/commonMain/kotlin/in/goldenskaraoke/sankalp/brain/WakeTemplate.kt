@@ -34,13 +34,18 @@ class WakeTemplate private constructor(
         }
     }
 
-    fun matches(wav: ByteArray): Boolean {
+    fun matches(wav: ByteArray): Boolean = matches(wav, null)
+
+    /** Rehearsal can surface the reason for an unusable take without trying a different match. */
+    internal fun matches(wav: ByteArray, quality: ((Setup.Retry) -> Unit)?): Boolean {
         val second = alternate
         if (second == null) {
             val probe = features(wav) ?: return false
             return try { distance(shape, probe) <= MAX_DISTANCE } finally { probe.fill(0) }
         }
-        val probe = (sample(wav) as? Setup.First)?.shape ?: return false
+        val take = sample(wav)
+        if (take is Setup.Retry) quality?.invoke(take)
+        val probe = (take as? Setup.First)?.shape ?: return false
         return try {
             if (firstContour != null && secondContour != null) {
                 val candidate = contour(probe)
@@ -201,7 +206,8 @@ class WakeTemplate private constructor(
             return ((b.toLong() shl 16) + a).toString(16)
         }
 
-        private fun pcm(wav: ByteArray, limit: Int): ShortArray? {
+        /** Only accepts our recorder's 16 kHz mono PCM format. Caller must clear the result. */
+        internal fun pcm(wav: ByteArray, limit: Int): ShortArray? {
             if (wav.size !in (44 + FRAME * 2)..limit || wav.size % 2 != 0) return null
             fun short(i: Int) = (wav[i].toInt() and 255) or (wav[i + 1].toInt() shl 8)
             fun int(i: Int) = (short(i) and 65535) or (short(i + 2) shl 16)

@@ -50,6 +50,8 @@ expect class PlatformBridge() {
     fun toggleSystemSkydiveOverlay(active: Boolean, locale: String): Boolean
     fun updateOverlayStatus(summary: String, closedRings: Int)
     fun pushOverlayInk(jsonOps: String)
+    fun canUseManualCommand(): Boolean
+    fun voiceInterruptionEpoch(): Long
     fun startMicRecording(): Boolean
     fun stopMicRecordingWav(): ByteArray?
     fun playBase64Wav(base64Wav: String)
@@ -105,3 +107,5 @@ expect class PlatformBridge() {
 }
 
 internal expect fun privateRandomBytes(count: Int): ByteArray
+
+internal expect fun startPrivateVoiceTrial(): `in`.goldenskaraoke.sankalp.brain.VoiceTrial.Recording?
