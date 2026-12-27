@@ -4,14 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import `in`.goldenskaraoke.sankalp.model.CrossAppStepResult
-import `in`.goldenskaraoke.sankalp.workflow.WorkflowEngine
 
-/**
- * Flagship Engine B (W-0521 BookMyShow, W-0261 Swiggy Surge Guard, IRCTC, Namma Yatri, DigiLocker).
- * Launches partner Android apps (or official mobile web fallback when not installed),
- * renders a 350ms cyan touch ripple before guarded taps, and HARD-STOPS with a warm gold
- * ring whenever PAYMENT_GUARD_STOP triggers or Prism safe_to_click noul < 0.90.
- */
+/** Partner shortcuts can launch a named app. Model suggestions are advisory only. */
 object CrossAppActionAgent {
 
     data class PartnerTarget(val packageName: String, val webUrl: String, val label: String)
@@ -28,7 +22,7 @@ object CrossAppActionAgent {
     )
 
     fun launchPartner(context: Context, appKey: String): Boolean {
-        val target = PARTNERS[appKey.lowercase()] ?: PARTNERS["bookmyshow"]!!
+        val target = PARTNERS[appKey.lowercase()] ?: return false
         return runCatching {
             val launch = context.packageManager.getLaunchIntentForPackage(target.packageName)
             if (launch != null) {
@@ -43,35 +37,8 @@ object CrossAppActionAgent {
         }.getOrDefault(false)
     }
 
-    fun executeGuardedStep(
-        step: CrossAppStepResult,
-        screenText: String
-    ): String {
-        val overlay = SkydiveOverlayService.instance
-        val a11y = SankalpAccessibilityService.instance
-        val allowTap = !step.isPaymentGuard &&
-            step.actionType == "TAP" &&
-            WorkflowEngine.shouldAllowAutoTap(null, screenText, step.targetLabel, step.prismNoulProb)
-
-        if (!allowTap) {
-            overlay?.showAmbientCapsule(
-                title = "Action paused",
-                subtitle = "Check the details and confirm personally.",
-                mode = "payment_guard",
-                targetX = step.targetX,
-                targetY = step.targetY
-            )
-            return "payment_guard_stopped"
-        }
-
-        overlay?.showAmbientCapsule(
-            title = "Co-Pilot · ${step.targetLabel}",
-            subtitle = step.englishSummary,
-            mode = "ripple",
-            targetX = step.targetX,
-            targetY = step.targetY
-        )
-        val tapped = a11y?.performGuardedTap(step.targetX, step.targetY, step.prismNoulProb) ?: false
-        return if (tapped) "tapped" else "guided_only"
-    }
+    // No accessibility handle, gesture dispatch or coordinates. Do not echo model text in a capsule.
+    fun executeGuardedStep(step: CrossAppStepResult, screenText: String): String =
+        NativeActionPolicy.advisory(step.ok, step.isPaymentGuard, step.actionType, step.targetLabel,
+            screenText, step.prismNoulProb)
 }

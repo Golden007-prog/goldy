@@ -24,7 +24,7 @@ object CommandSafety {
             """one time (?:password|passcode|code)|card (?:number|expiry|details)|""" +
             """(?:security|verification|verification pin|login|auth|access|confirmation) code|""" +
             """otp(?:field|input|code|edittext|view)|pin(?:code|field|input|edittext)|""" +
-            """upi ?pin|ओटीपी|पिन|पासवर्ड|ओ टी पी|ওটিপি|পিন|ஓடிபி|ఓటీపీ|ઓટીપી|ಒಟಿಪಿ|ഒടിപി|ਓਟੀਪੀ|ଓଟିପି) """
+            """upi ?pin|ओटीपी|पिन|पासवर्ड|पासकोड|ओ टी पी|ওটিপি|ও টি পি|পাসওয়ার্ড|পাসওয়ার্ড|পাসকোড|পিন|ஓடிபி|ఓటీపీ|ઓટીપી|ಒಟಿಪಿ|ഒടിപി|ਓਟੀਪੀ|ଓଟିପି) """
     )
     private val payment = Regex(
         """ (?:p ?a ?y|pay(?:ment|ments|now|bill|tm)|u ?p ?i|check ?out|""" +
@@ -39,7 +39,14 @@ object CommandSafety {
             """paste|read|copy|tell|send|share|speak|show|repeat|confirm|transfer|""" +
             """टैप|क्लिक|दबाओ|दबाएं|লিখো|চাপুন|அழுத்து|నొక్కు|દબાવો|ಒತ್ತಿ|അമർത്തുക|ਦਬਾਓ|ଦବାନ୍ତୁ) """
     )
-    private val otpContext = Regex(""" (?:code|kyc|verify|verification|banking|authentication|secure|validation|bank|upi|login) """)
+    private val otpContext = Regex(
+        """ (?:code|kyc|verify|verification|banking|authentication|secure|validation|bank|upi|login|""" +
+            """कोड|बैंक|কোড|ব্যাঙ্ক|ব্যাংক|பின்|குறியீடு|కోడ్|ಕೋಡ್|કોડ|കോഡ്|ਕੋਡ|କୋଡ୍|کوڈ) """
+    )
+    // A distant noun ("reading type") must not turn the time of a weekly plan into a code.
+    // Retain unrestricted masking for credentials, banks, clipboard and direct entry requests.
+    private val entry = Regex(""" clipboard |^ (?:please )?(?:type|enter|paste|dictate|likho|लिखो|লিখো) """)
+    private val nearEntry = Regex("""(?:^|[^\p{L}])(?:type|enter|paste|dictate|likho|लिखो|লিখো)\b(?:\s+\p{L}+){0,3}[^\p{L}]*\p{Nd}""", RegexOption.IGNORE_CASE)
 
     private fun words(text: String): String {
         val visible = text.replace(invisible, "")
@@ -69,7 +76,7 @@ object CommandSafety {
     }
 
     /**
-     * Mask a code before truncation, speech, clipboard fallback or upload. Codes can
+     * Mask a code before truncation, speech, display or upload. Codes can
      * be split by dictation and can use non-ASCII digits. A clipboard consisting
      * solely of a short code has no surrounding bank or verification keywords.
      */
@@ -78,7 +85,8 @@ object CommandSafety {
         val tokens = words(text)
         val credential = credentials.containsMatchIn(tokens)
         if (tokens.isNotBlank() && !credential &&
-            !otpContext.containsMatchIn(tokens) && !payment.containsMatchIn(tokens)
+            !otpContext.containsMatchIn(tokens) && !payment.containsMatchIn(tokens) && !entry.containsMatchIn(tokens) &&
+            !nearEntry.containsMatchIn(text.replace(invisible, ""))
         ) return text to false
         val masked = StringBuilder()
         var cursor = 0
