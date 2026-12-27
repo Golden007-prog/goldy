@@ -8,9 +8,11 @@ import `in`.goldenskaraoke.sankalp.brain.SpeechBacklog
 import `in`.goldenskaraoke.sankalp.brain.SpeechSegmenter
 import `in`.goldenskaraoke.sankalp.brain.VoiceTurn
 import android.annotation.SuppressLint
+import `in`.goldenskaraoke.sankalp.brain.PracticeHost
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
@@ -81,12 +83,21 @@ class GoldyTouchlessVoiceEngine(
     @Volatile private var loopRunning = false
     @Volatile private var transcribing = false
     private var localWakeBusy = false
+    private val recent = RecentCommands()
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+    @Volatile private var cursorTurn: VoiceTurn? = null
+
     private class Capture(
-        val wav: ByteArray, val owner: String, val generation: Long, val capturedAt: Long, val stopOnly: Boolean,
-        val endedAt: Long, val callSession: Long?, val dictation: VoiceTurn?, val camera: VoiceTurn?,
-        val reference: String, val earlyWake: Boolean, val privateAtOnset: Boolean,
-        val silentFrames: Int
-    )
+        val wav: ByteArray, val state: CommandCapture, val capturedAt: Long, val stopOnly: Boolean,
+        val endedAt: Long, val earlyWake: Boolean, val silentFrames: Int,
+        val matchedWake: Boolean
+    ) {
+        val owner get() = state.owner
+        val callSession get() = state.call
+        val camera get() = state.camera
+        val dictation get() = state.dictation
+        val privateAtOnset get() = state.privateMode
+    }
     @Volatile private var generation = 0L
     @Volatile private var activeOwner: String? = null
     @Volatile private var inFlight: HttpURLConnection? = null
@@ -123,6 +134,16 @@ class GoldyTouchlessVoiceEngine(
         return true
     }
 
+    private fun armCursorFollowUp() {
+        val owner = activeOwner ?: return
+        if (!(GoldyCursor.active || PracticeHost.waiting(owner)) || !desiredActive || pausedTemporarily || !armed() ||
+            owner != ReminderReceiver.currentOwner(context) || GoldyClonedCallAutopilot.activeSession() != null) return
+        val now = SystemClock.elapsedRealtime()
+        val turn = VoiceTurn(owner, now, now + 10_000L)
+        cursorTurn = turn
+        followUp = turn
+    }
+
     fun armDictationWindow(durationMs: Long = 15_000L) {
         val owner = activeOwner ?: return
         if (!desiredActive || pausedTemporarily || !armed() || owner != ReminderReceiver.currentOwner(context) ||
@@ -130,11 +151,13 @@ class GoldyTouchlessVoiceEngine(
         val now = SystemClock.elapsedRealtime()
         followUp = null
         clearCameraFollowUp()
+        GoldyCursor.clear()
         dictation = VoiceTurn(owner, now, now + durationMs.coerceIn(1L, 15_000L))
         AndroidAudioCoordinator.lastActionSummary = "Typing mode ready — speak now!"
     }
 
     private fun clearTurns() {
+        cursorTurn = null
         followUp = null
         dictation = null
         clearCameraFollowUp()
@@ -172,6 +195,8 @@ class GoldyTouchlessVoiceEngine(
         desiredActive = false
         pausedTemporarily = false
         activeOwner = null
+        recent.clear()
+        GoldyCursor.clear()
         abandonCommands()
         stopWorkerAndRelease()
         AndroidAudioCoordinator.isBackgroundVadRunning = false
@@ -283,43 +308,42 @@ class GoldyTouchlessVoiceEngine(
         }.getOrNull()
         runCatching { echo?.setEnabled(true) }
 
-        var ownerAtOnset: String? = null
-        var ownerPrintAtOnset = ""
-        var privateAtOnset = false
+        lateinit var onsetState: CommandCapture
+        var matchedWake = false
         var registeredWake: String? = null
         var matcher: WakeTemplate? = null
-        var epoch = 0L
-        var callSession: Long? = null
-        var dictationAtOnset: VoiceTurn? = null
-        var cameraAtOnset: VoiceTurn? = null
+        var registeredStop: String? = null
+        var stopMatcher: WakeTemplate? = null
         lateinit var stream: SpeechSegmenter
         stream = SpeechSegmenter { onset ->
             val owner = activeOwner.orEmpty()
-            ownerAtOnset = owner
-            privateAtOnset = prefs.getString("wake_first_$owner", "") == "yes"
+            matchedWake = false
+            onsetState = snapshot(onset)
             val sample = prefs.getString("wake_template_v1_$owner", null)
             if (sample != registeredWake) {
                 registeredWake = sample
                 matcher = sample?.takeIf(WakeTemplate::isPaired)?.let(WakeTemplate::parse)
             }
-            stream.earlyWakeEnabled = matcher != null
-            stream.wakeFirst = privateAtOnset && followUp?.covers(owner, onset) != true
-            ownerPrintAtOnset = VoiceIdentityVerifier.getOwnerPrintJson(context)
-            epoch = generation
-            callSession = GoldyClonedCallAutopilot.activeSession()
-            dictationAtOnset = dictation?.takeIf { it.covers(owner, onset) }
-            cameraAtOnset = cameraWindow?.takeIf { it.covers(owner, onset) && UniversalCameraHudController.previewActive() }
+            val stop = prefs.getString("stop_template_v1_$owner", null)
+            if (stop != registeredStop) {
+                registeredStop = stop
+                stopMatcher = stop?.takeIf(WakeTemplate::isPaired)?.let(WakeTemplate::parse)
+            }
+            stream.earlyWakeEnabled = matcher != null || stopMatcher != null
+            stream.wakeFirst = onsetState.privateMode && onsetState.wake == null
             HandsFreePolicy.endSilenceFrames(
                 prefs.getString("voice_long_pauses", "false") == "true",
-                followUp?.covers(owner, onset) == true || dictationAtOnset != null || cameraAtOnset != null
+                onsetState.wake != null || onsetState.dictation != null || onsetState.camera != null
             )
         }
         stream.earlyWakeMatch = early@{ pcm ->
-            val match = matcher ?: return@early false
-            if (callSession != null || dictationAtOnset != null || cameraAtOnset != null ||
+            if (onsetState.call != null || onsetState.dictation != null || onsetState.camera != null ||
                 AndroidAudioCoordinator.isPlayingAudio) return@early false
             val wave = AndroidAudioCoordinator.wrapPcmAsWav(pcm, SAMPLE_RATE, 1, 16)
-            try { match.matches(wave) } finally { wave.fill(0) }
+            try {
+                matchedWake = matcher?.matches(wave) == true
+                matchedWake || stopMatcher?.matches(wave) == true
+            } finally { wave.fill(0) }
         }
         try {
             rec.startRecording()
@@ -351,9 +375,13 @@ class GoldyTouchlessVoiceEngine(
                     val pcm = segment.pcm
                     val wav = try { AndroidAudioCoordinator.wrapPcmAsWav(pcm, SAMPLE_RATE, 1, 16) }
                         finally { pcm.fill(0) }
-                    dispatchUtterance(Capture(wav, ownerAtOnset.orEmpty(), epoch, segment.onsetMs,
-                        segment.stopOnly, SystemClock.elapsedRealtime(), callSession, dictationAtOnset,
-                        cameraAtOnset, ownerPrintAtOnset, segment.earlyWake, privateAtOnset, segment.silentFrames))
+                    // Never make a paired stop wait behind a stalled upload. This hint only
+                    // restricts processing. The worker must still recheck the pair and speaker.
+                    val localStop = inFlight != null && wav.size <= WakeTemplate.MAX_WAKE_BYTES &&
+                        stopMatcher?.matches(wav) == true
+                    dispatchUtterance(Capture(wav, onsetState, segment.onsetMs, segment.stopOnly || localStop,
+                        SystemClock.elapsedRealtime(), segment.earlyWake, segment.silentFrames,
+                        segment.earlyWake && matchedWake && registeredWake == prefs.getString("wake_template_v1_${onsetState.owner}", null)))
                 }
             }
         } catch (t: Throwable) {
@@ -381,10 +409,41 @@ class GoldyTouchlessVoiceEngine(
         }
     }
 
+    private fun snapshot(onset: Long): CommandCapture {
+        val owner = activeOwner.orEmpty()
+        // Include a replacement turn that starts after the clip. covers() must fail in that case.
+        val wake = followUp?.takeIf {
+            onset < it.untilMs && (it !== cursorTurn || GoldyCursor.active || PracticeHost.waiting(owner))
+        }
+        return CommandCapture(
+            owner, generation, AndroidAudioCoordinator.interruptionEpoch, GoldyClonedCallAutopilot.activeSession(),
+            wake, dictation?.takeIf { onset < it.untilMs }, cameraWindow?.takeIf { onset < it.untilMs },
+            wake != null && wake === cursorTurn, GoldyCursor.revision,
+            prefs.getString("wake_first_$owner", "") == "yes", prefs.getString("voice_overlap_$owner", "") != "off",
+            VoiceIdentityVerifier.getOwnerPrintJson(context),
+            prefs.getString("wake_template_v1_$owner", null), prefs.getString("stop_template_v1_$owner", null),
+            PracticeHost.active(owner)
+        )
+    }
+
     private fun current(clip: Capture): Boolean =
-        desiredActive && !pausedTemporarily && clip.generation == generation && activeOwner == clip.owner &&
+        desiredActive && !pausedTemporarily && !AndroidAudioCoordinator.isManualRecording &&
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
             clip.owner == ReminderReceiver.currentOwner(context) && armed() &&
-            clip.reference.isNotBlank() && clip.reference == VoiceIdentityVerifier.getOwnerPrintJson(context)
+            clip.state.sameListener(snapshot(clip.capturedAt))
+
+    private fun available(clip: Capture): Boolean {
+        val audio = audioManager ?: return false
+        val wall = System.currentTimeMillis()
+        return !audio.isMicrophoneMute && (audio.mode == AudioManager.MODE_NORMAL || clip.callSession != null) &&
+            !AndroidAudioCoordinator.isPlayingAudio && wall >= AndroidAudioCoordinator.muteVadUntilMs &&
+            wall - AndroidAudioCoordinator.lastPlaybackEndedAtMs >= HandsFreePolicy.COOLDOWN_MS
+    }
+
+    private fun permits(clip: Capture, dispatch: Boolean = false): Boolean =
+        current(clip) && clip.state.canProceed(snapshot(clip.capturedAt), clip.capturedAt, clip.endedAt,
+            SystemClock.elapsedRealtime(), dispatch, available(clip),
+            clip.camera == null || UniversalCameraHudController.previewActive(), GoldyCursor.active || PracticeHost.waiting(clip.owner))
 
     @Synchronized
     private fun dispatchUtterance(first: Capture) {
@@ -393,7 +452,9 @@ class GoldyTouchlessVoiceEngine(
             return
         }
         if (transcribing) {
-            val priority = HandsFreePolicy.priorityWake(
+            // Interrupted/truncated audio may only pause locally. It never competes for STT.
+            val localStop = first.stopOnly && inFlight != null && !localWakeBusy
+            val priority = localStop || HandsFreePolicy.priorityWake(
                 first.earlyWake, inFlight != null, localWakeBusy,
                 first.dictation != null || first.camera != null || followUp?.covers(first.owner, first.capturedAt) == true,
                 first.stopOnly, first.callSession != null, AndroidAudioCoordinator.isPlayingAudio
@@ -402,8 +463,7 @@ class GoldyTouchlessVoiceEngine(
                 pending.add(first)
                 return
             }
-            // One outstanding local check at most. Never cancel a potential stop
-            // transcript. The UI discards superseded commands after a verified wake.
+            // One outstanding local check. A short candidate cannot fall through to STT.
             localWakeBusy = true
             scope.launch {
                 try {
@@ -439,6 +499,9 @@ class GoldyTouchlessVoiceEngine(
 
     private fun acknowledgeWake(clip: Capture) {
         if (!armWakeFollowUp(clip.endedAt)) return
+        // A new verified wake invalidates the previous turn. Free the single network
+        // worker now, before the new command expires in the queue behind the old one.
+        inFlight?.let { stale -> scope.launch { runCatching { stale.disconnect() } } }
         // A late chime would erase a follow-up already arriving in the recorder.
         if (HandsFreePolicy.canChime(clip.capturedAt, lastSpeechAt, AndroidAudioCoordinator.isPlayingAudio)) {
             AndroidAudioCoordinator.playWakeAckTone()
@@ -453,6 +516,20 @@ class GoldyTouchlessVoiceEngine(
             clip.capturedAt < (cameraWindow?.fromMs ?: 0L)
 
     private suspend fun processSingleWav(clip: Capture) {
+        try {
+            evaluate(clip)
+        } finally {
+            // Each short turn buys at most one attempt, even if verification, upload, or
+            // parsing fails. Do not let a late result revoke a newer wake or dictation.
+            withContext(Dispatchers.Main.immediate) {
+                if (clip.state.wake != null && followUp === clip.state.wake) followUp = null
+                if (clip.dictation != null && dictation === clip.dictation) dictation = null
+                if (clip.camera != null && cameraWindow === clip.camera) clearCameraFollowUp()
+            }
+        }
+    }
+
+    private suspend fun evaluate(clip: Capture) {
         if (!current(clip)) return
         val key = "wake_template_v1_" + clip.owner
         val template = if (clip.wav.size <= WakeTemplate.MAX_WAKE_BYTES) prefs.getString(key, null) else null
@@ -462,8 +539,8 @@ class GoldyTouchlessVoiceEngine(
         }
         fun callActive() = clip.callSession != null || GoldyClonedCallAutopilot.activeSession() != null
         fun permitsTranscription(): Boolean {
-            if (!clip.stopOnly && superseded(clip)) return false
-            val ownerTurn = followUp?.covers(clip.owner, clip.capturedAt) == true ||
+            if (clip.stopOnly || !permits(clip)) return false
+            val ownerTurn = clip.state.wake?.covers(clip.owner, clip.capturedAt) == true ||
                 (clip.dictation != null && clip.dictation === dictation) ||
                 (clip.camera != null && clip.camera === cameraWindow && UniversalCameraHudController.previewActive())
             return HandsFreePolicy.allowTranscription(
@@ -478,23 +555,28 @@ class GoldyTouchlessVoiceEngine(
             val stopKey = "stop_template_v1_" + clip.owner
             val pattern = prefs.getString(stopKey, null)
             if (pattern != null && WakeTemplate.isPaired(pattern) &&
-                WakeTemplate.parse(pattern)?.matches(clip.wav) == true &&
-                VoiceIdentityVerifier.verifyStopOnly(context, clip.wav)) {
-                mainHandler.postAtFrontOfQueue {
-                    if (current(clip) && pattern == prefs.getString(stopKey, null)) emergencyStop()
+                WakeTemplate.parse(pattern)?.matches(clip.wav) == true) {
+                if (VoiceIdentityVerifier.verifyStopOnly(context, clip.wav)) withContext(Dispatchers.Main.immediate) {
+                    if (current(clip) && pattern == prefs.getString(stopKey, null) &&
+                        SystemClock.elapsedRealtime() - clip.endedAt in 0L..3500L) emergencyStop()
                 }
                 return
             }
         }
+        if (clip.stopOnly || !permits(clip)) return
         var overlapped = false
         val destination = HandsFreePolicy.destination(
-            eligibleForWake = !template.isNullOrBlank() && !clip.stopOnly && !dictationActive() &&
+            eligibleForWake = !template.isNullOrBlank() && clip.camera == null && !dictationActive() &&
                 !callActive() && !AndroidAudioCoordinator.isPlayingAudio,
             paired = WakeTemplate.isPaired(template.orEmpty()),
-            matches = { template?.let { WakeTemplate.parse(it) }?.matches(clip.wav) == true },
+            // The early segment is the exact buffer that passed the local phrase test.
+            // sameListener rechecks the serialized pattern. Always verify the speaker here.
+            matches = { clip.matchedWake || template?.let { WakeTemplate.parse(it) }?.matches(clip.wav) == true },
             verifyWakeOnly = { VoiceIdentityVerifier.verifyWakeOnly(context, clip.wav) },
             verifyCommand = {
-                permitsTranscription() && VoiceIdentityVerifier.verifyIsOwner(context, clip.wav) {
+                permitsTranscription() && VoiceIdentityVerifier.verifyActiveCommand(
+                    context, clip.wav, stillCurrent = { permitsTranscription() }
+                ) {
                     overlapped = true
                 }.first
             }
@@ -505,7 +587,7 @@ class GoldyTouchlessVoiceEngine(
             // Revoke the old turn before the next queued clip can reach transcription.
             withContext(Dispatchers.Main.immediate) {
                 if (!current(clip)) return@withContext
-                if (followUp?.covers(clip.owner, clip.capturedAt) == true) {
+                if (clip.state.wake != null && followUp === clip.state.wake) {
                     followUp = null
                     if (overlapped && !callActive() && !AndroidAudioCoordinator.isPlayingAudio) onOverlap?.invoke()
                 }
@@ -519,7 +601,7 @@ class GoldyTouchlessVoiceEngine(
             // A changed context discards the result and cannot fall through to STT.
             withContext(Dispatchers.Main.immediate) {
                 if (!current(clip)) return@withContext
-                if (superseded(clip) || SystemClock.elapsedRealtime() - clip.endedAt !in 0L..3500L) return@withContext
+                if (superseded(clip) || !permits(clip)) return@withContext
                 val route = HandsFreePolicy.localWakeRoute(
                     verified = destination == HandsFreePolicy.Destination.ACKNOWLEDGE,
                     stopOnly = clip.stopOnly, dictating = dictationActive(),
@@ -534,29 +616,36 @@ class GoldyTouchlessVoiceEngine(
         }
         val verified = destination == HandsFreePolicy.Destination.TRANSCRIBE
         if (!verified || !permitsTranscription() || clip.callSession != GoldyClonedCallAutopilot.activeSession()) return
+        if (!recent.claim(clip.wav, SystemClock.elapsedRealtime())) return
         val transcript = callSaarasTranscribe(clip, localeTag, strictLanguage, ::permitsTranscription)
-        if (transcript.isBlank() || !current(clip)) return
+        if (transcript.isBlank() || !permits(clip, dispatch = true)) return
         if (BasicActions90kEngine.isEmergencyStop(transcript)) {
             // A verified stop supersedes queued requests, including late network results.
             synchronized(this) { if (current(clip)) pending.clear() }
-            mainHandler.postAtFrontOfQueue {
-                if (current(clip)) emergencyStop()
+            withContext(Dispatchers.Main.immediate) {
+                if (permits(clip, dispatch = true)) emergencyStop()
             }
             return
         }
         withContext(Dispatchers.Main.immediate) {
             if (!current(clip)) return@withContext
             val now = SystemClock.elapsedRealtime()
-            if (superseded(clip) || now - clip.endedAt !in 0L..8000L) return@withContext
+            if (superseded(clip) || !permits(clip, dispatch = true)) return@withContext
+            val practice = PracticeHost.active(clip.owner)
+            val cursor = practice || GoldyCursor.recognizes(transcript)
+            if (clip.state.cursorOnly && !cursor) return@withContext
+            if (clip.state.cursorRevision != GoldyCursor.revision &&
+                (cursor || NativeActionPolicy.move(transcript) != null || clip.dictation != null)) return@withContext
             // Never reinterpret a previously recorded dictation as a command, or the reverse.
             if (clip.dictation != null && clip.dictation !== dictation) return@withContext
             val camera = clip.camera != null && cameraWindow?.acceptsCamera(
                 clip.camera, clip.owner, clip.capturedAt, now, UniversalCameraHudController.isSceneFollowUp(transcript)
             ) == true
+            if (clip.camera != null && !camera) return@withContext
             val route = HandsFreePolicy.route(
                 transcript, verified = verified, stopOnly = clip.stopOnly,
                 dictating = onDictationText != null && clip.dictation != null,
-                followUp = if (clip.camera != null) camera else followUp?.covers(clip.owner, clip.capturedAt) == true,
+                followUp = if (clip.camera != null) camera else clip.state.wake?.covers(clip.owner, clip.capturedAt) == true,
                 callActive = clip.callSession != null
             )
             if (route == HandsFreePolicy.Route.IGNORE) return@withContext
@@ -566,6 +655,12 @@ class GoldyTouchlessVoiceEngine(
             }
             // A delayed transcript cannot answer a different call or a newly arrived call.
             if (clip.callSession != GoldyClonedCallAutopilot.activeSession()) return@withContext
+            if (practice && route != HandsFreePolicy.Route.WAKE) {
+                if (route != HandsFreePolicy.Route.COMMAND) return@withContext
+                clearTurns()
+                if (PracticeHost.deliver(clip.owner, transcript)) armCursorFollowUp()
+                return@withContext
+            }
             AndroidAudioCoordinator.lastHeardTranscript =
                 if (CommandSafety.blocksCommand(transcript) || CommandSafety.isSensitiveField(transcript)) "Private command"
                 else CommandSafety.redactOtp(transcript).first
@@ -583,7 +678,9 @@ class GoldyTouchlessVoiceEngine(
                 }
                 HandsFreePolicy.Route.COMMAND -> {
                     clearTurns()
+                    if (!cursor) GoldyCursor.clear()
                     onCommand(transcript)
+                    if (cursor) armCursorFollowUp()
                 }
                 else -> Unit
             }
@@ -607,8 +704,9 @@ class GoldyTouchlessVoiceEngine(
             val conn = (URL("${SankalpConfig.SUPABASE_URL}/functions/v1/media-doc-worker").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 instanceFollowRedirects = false
-                connectTimeout = 8_000
-                readTimeout = 18_000
+                // No response can be dispatched more than eight seconds after capture.
+                connectTimeout = 3_500
+                readTimeout = 8_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer ${SankalpConfig.SUPABASE_REALTIME_JWT}")
@@ -630,8 +728,17 @@ class GoldyTouchlessVoiceEngine(
                 if (!current(clip) || !allowed()) return ""
                 conn.outputStream.use {
                     if (!current(clip) || !allowed()) return ""
-                    it.write(payload)
+                    var offset = 0
+                    while (offset < payload.size) {
+                        if (!allowed()) return ""
+                        val length = minOf(32 * 1024, payload.size - offset)
+                        it.write(payload, offset, length)
+                        offset += length
+                    }
                 }
+                val remaining = 8_000L - (SystemClock.elapsedRealtime() - clip.endedAt)
+                if (remaining !in 1..8_000L) return ""
+                conn.readTimeout = remaining.toInt()
                 conn.inputStream.bufferedReader().use { it.readText() }
             } finally {
                 payload.fill(0)

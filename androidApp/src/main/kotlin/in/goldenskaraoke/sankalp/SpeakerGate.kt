@@ -175,7 +175,9 @@ internal object SpeakerGate {
             val span = spans[if (requestFirst) 1 - index else index]
             val window = extract(pcm, span.start, span.end, infer) ?: return false
             val match = score(ref, window)
-            if (match < .40f || (previous != null && score(previous, window) < .35f)) return false
+            // Even a perfect earlier match must never compensate for a request
+            // that would fail the acceptance floor as a separate command.
+            if (match < .575f || (previous != null && score(previous, window) < .35f)) return false
             total += match
             previous = window
         }

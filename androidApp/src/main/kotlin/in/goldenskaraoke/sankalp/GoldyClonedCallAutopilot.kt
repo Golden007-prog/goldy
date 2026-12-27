@@ -116,6 +116,8 @@ object GoldyClonedCallAutopilot {
         }
 
         val app = context.applicationContext
+        GoldyCursor.clear()
+        AndroidAudioCoordinator.invalidateCapturedAudio()
         val id = ++session
         activeCallSource = source
         activeCallerName = CommandSafety.redactOtp(callerName).first.ifBlank { "Caller" }
@@ -248,6 +250,8 @@ object GoldyClonedCallAutopilot {
     @Synchronized
     fun stop(context: Context, showMicLive: Boolean = false) {
         if (!isCallTakeoverActive && lease == null) return
+        GoldyCursor.clear()
+        AndroidAudioCoordinator.invalidateCapturedAudio()
         val id = ++session
         isCallTakeoverActive = false
         awaitingPickup = false

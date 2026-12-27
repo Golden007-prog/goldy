@@ -1,6 +1,7 @@
 package `in`.goldenskaraoke.sankalp
 
 import android.content.Context
+import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import android.util.Base64
 import `in`.goldenskaraoke.sankalp.brain.HandsFreePolicy
 import `in`.goldenskaraoke.sankalp.brain.WakeTemplate
@@ -44,6 +45,7 @@ object VoiceIdentityVerifier {
 
     fun setOwnerLockEnabled(context: Context, enabled: Boolean) {
         val slot = accountSlot(context) ?: return
+        if (isOwnerLockEnabled(context) != enabled) AndroidAudioCoordinator.invalidateCapturedAudio()
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_LOCK + slot, enabled).apply()
     }
 
@@ -125,6 +127,7 @@ object VoiceIdentityVerifier {
                       expectedOwner: String?, expectedPrint: String?): FloatArray? {
         val owner = ReminderReceiver.currentOwner(context) ?: return null
         val slot = accountSlot(context) ?: return null
+        val epoch = AndroidAudioCoordinator.interruptionEpoch
         val pcm = wavToPcm16(wavBytes) ?: return null
         val vec: FloatArray
         val speaker: FloatArray
@@ -141,10 +144,11 @@ object VoiceIdentityVerifier {
         speaker.forEach { bytes.putFloat(it) }
         val serialized = vec.joinToString(",") { "%.5f".format(Locale.ROOT, it) }
         if (Thread.currentThread().isInterrupted || accountSlot(context) != slot ||
-            ReminderReceiver.currentOwner(context) != owner) return null
+            ReminderReceiver.currentOwner(context) != owner || epoch != AndroidAudioCoordinator.interruptionEpoch) return null
         if (expectedPrint != null && (getOwnerPrintJson(context) != expectedPrint || !canRefresh(context))) return null
         // A legacy 20-value print alone cannot authorize uploads or commands. Replace the two
         // representations atomically after the whole enrollment passed consistency checks.
+        AndroidAudioCoordinator.invalidateCapturedAudio()
         val saved = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_PRINT + slot, "[$serialized]")
             .putString(KEY_SPEAKER + slot, Base64.encodeToString(bytes.array(), Base64.NO_WRAP))
@@ -172,9 +176,14 @@ object VoiceIdentityVerifier {
     fun verifyIsOwner(context: Context, wavBytes: ByteArray, onOverlap: () -> Unit = {}): Pair<Boolean, Float> =
         verify(context, wavBytes, acknowledgementOnly = false, onOverlap = onOverlap)
 
+    internal fun verifyActiveCommand(
+        context: Context, wavBytes: ByteArray, stillCurrent: () -> Boolean, onOverlap: () -> Unit
+    ): Pair<Boolean, Float> =
+        verify(context, wavBytes, acknowledgementOnly = false, stillCurrent = stillCurrent, onOverlap = onOverlap)
+
     private fun verify(
         context: Context, wavBytes: ByteArray, acknowledgementOnly: Boolean, stopOnly: Boolean = false,
-        onOverlap: () -> Unit = {}
+        stillCurrent: () -> Boolean = { true }, onOverlap: () -> Unit = {}
     ): Pair<Boolean, Float> {
         val owner = ReminderReceiver.currentOwner(context) ?: return false to 0f
         val slot = accountSlot(context) ?: return false to 0f
@@ -194,9 +203,11 @@ object VoiceIdentityVerifier {
                     WakeSpeaker.accepts(speaker, pcm, sim) { SpeakerEncoder.encode(context, it) }
                 acknowledgementOnly -> WakeSpeaker.accepts(speaker, pcm, sim) { SpeakerEncoder.encode(context, it) }
                 sim < HandsFreePolicy.MIN_SIMILARITY -> false
-                else -> SpeakerGate.accepts(speaker, pcm) { SpeakerEncoder.encode(context, it) }
+                else -> SpeakerGate.accepts(speaker, pcm) { samples ->
+                    if (!stillCurrent()) null else SpeakerEncoder.encode(context, samples)?.takeIf { stillCurrent() }
+                }
             }
-            if (!accepted) return false to sim
+            if (!accepted || !stillCurrent()) return false to sim
             if (!acknowledgementOnly &&
                 context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
                     .getString("voice_overlap_$owner", "") != "off" && ConcurrentSpeech.suspected(pcm)) {
