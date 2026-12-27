@@ -48,43 +48,14 @@ impl Editor {
         self.pending = Some((field, slot.clone()));
         let ctx = ctx.clone();
         self.app.run_on_java_main_thread(Box::new(move || {
-            let mut state=slot.lock().unwrap_or_else(|e|e.into_inner());
-            if !matches!(*state,State::Waiting){return;}
-            *state=attached(&app,|env,activity|{
-                if env.call_method(activity,"isFinishing","()Z",&[])?.z()? ||
-                    !env.call_method(activity,"hasWindowFocus","()Z",&[])?.z()?{
-                    return Ok(State::Failed)
-                }
-                let input=env.new_object("android/widget/EditText","(Landroid/content/Context;)V",&[JValue::Object(activity)])?;
-                let single=field!=Field::Draft;
-                env.call_method(&input,"setSingleLine","(Z)V",&[JValue::Bool(single.into())])?;
-                env.call_method(&input,"setImportantForAutofill","(I)V",&[JValue::Int(8)])?;
-                env.call_method(&input,"setSaveEnabled","(Z)V",&[JValue::Bool(0)])?;
-                // IME_FLAG_NO_PERSONALIZED_LEARNING and IME_FLAG_NO_EXTRACT_UI.
-                env.call_method(&input,"setImeOptions","(I)V",&[JValue::Int(0x12000000 | if single{6}else{1})])?;
-                let filter=env.new_object("android/text/InputFilter$LengthFilter","(I)V",&[JValue::Int(field.limit() as i32)])?;
-                let filters=env.new_object_array(1,"android/text/InputFilter",&filter)?;
-                env.call_method(&input,"setFilters","([Landroid/text/InputFilter;)V",&[JValue::Object(&filters)])?;
-                let initial=env.new_string(initial)?;
-                env.call_method(&input,"setText","(Ljava/lang/CharSequence;)V",&[JValue::Object(&initial)])?;
-                let end=env.call_method(&input,"length","()I",&[])?.i()?;
-                env.call_method(&input,"setSelection","(I)V",&[JValue::Int(end)])?;
-                let builder=env.new_object("android/app/AlertDialog$Builder","(Landroid/content/Context;)V",&[JValue::Object(activity)])?;
-                let title=env.new_string(match field {Field::Query=>"Ask Goldy",Field::Filter=>"Search",Field::Draft=>"Edit draft"})?;
-                env.call_method(&builder,"setTitle","(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;",&[JValue::Object(&title)])?;
-                env.call_method(&builder,"setView","(Landroid/view/View;)Landroid/app/AlertDialog$Builder;",&[JValue::Object(&input)])?;
-                let done=env.new_string("Done")?;
-                env.call_method(&builder,"setPositiveButton","(Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;",&[JValue::Object(&done),JValue::Object(&JObject::null())])?;
-                let dialog=env.call_method(&builder,"create","()Landroid/app/AlertDialog;",&[])?.l()?;
-                let window=env.call_method(&dialog,"getWindow","()Landroid/view/Window;",&[])?.l()?;
-                if window.is_null(){return Ok(State::Failed);}
-                env.call_method(&window,"addFlags","(I)V",&[JValue::Int(0x2000)])?; // FLAG_SECURE
-                env.call_method(&window,"setSoftInputMode","(I)V",&[JValue::Int(0x15)])?;
-                env.call_method(&input,"requestFocus","()Z",&[])?;
-                let handles=Dialog{dialog:env.new_global_ref(&dialog)?,text:env.new_global_ref(&input)?};
-                env.call_method(&dialog,"show","()V",&[])?;
-                Ok(State::Open(handles))
-            }).unwrap_or(State::Failed);
+            let mut state = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if !matches!(*state, State::Waiting) {
+                return;
+            }
+            *state = attached(&app, |env, activity| {
+                build_dialog(env, activity, field, initial)
+            })
+            .unwrap_or(State::Failed);
             ctx.request_repaint_after(Duration::from_millis(125));
         }));
     }
@@ -166,4 +137,103 @@ impl Drop for Editor {
     fn drop(&mut self) {
         self.cancel();
     }
+}
+
+fn build_dialog(
+    env: &mut jni::JNIEnv<'_>,
+    activity: &JObject<'_>,
+    field: Field,
+    initial: String,
+) -> super::mic::Check<State> {
+    if env.call_method(activity, "isFinishing", "()Z", &[])?.z()?
+        || !env
+            .call_method(activity, "hasWindowFocus", "()Z", &[])?
+            .z()?
+    {
+        return Ok(State::Failed);
+    }
+    let input = env.new_object(
+        "android/widget/EditText",
+        "(Landroid/content/Context;)V",
+        &[JValue::Object(activity)],
+    )?;
+    let single = field != Field::Draft;
+    env.call_method(
+        &input,
+        "setSingleLine",
+        "(Z)V",
+        &[JValue::Bool(single.into())],
+    )?;
+    env.call_method(&input, "setImportantForAutofill", "(I)V", &[JValue::Int(8)])?;
+    env.call_method(&input, "setSaveEnabled", "(Z)V", &[JValue::Bool(0)])?;
+    // IME_FLAG_NO_PERSONALIZED_LEARNING and IME_FLAG_NO_EXTRACT_UI.
+    env.call_method(
+        &input,
+        "setImeOptions",
+        "(I)V",
+        &[JValue::Int(0x12000000 | if single { 6 } else { 1 })],
+    )?;
+    let filter = env.new_object(
+        "android/text/InputFilter$LengthFilter",
+        "(I)V",
+        &[JValue::Int(field.limit() as i32)],
+    )?;
+    let filters = env.new_object_array(1, "android/text/InputFilter", &filter)?;
+    env.call_method(
+        &input,
+        "setFilters",
+        "([Landroid/text/InputFilter;)V",
+        &[JValue::Object(&filters)],
+    )?;
+    let initial = env.new_string(initial)?;
+    env.call_method(
+        &input,
+        "setText",
+        "(Ljava/lang/CharSequence;)V",
+        &[JValue::Object(&initial)],
+    )?;
+    let end = env.call_method(&input, "length", "()I", &[])?.i()?;
+    env.call_method(&input, "setSelection", "(I)V", &[JValue::Int(end)])?;
+    let builder = env.new_object(
+        "android/app/AlertDialog$Builder",
+        "(Landroid/content/Context;)V",
+        &[JValue::Object(activity)],
+    )?;
+    let title = env.new_string(match field {
+        Field::Query => "Ask Goldy",
+        Field::Filter => "Search",
+        Field::Draft => "Edit draft",
+    })?;
+    env.call_method(
+        &builder,
+        "setTitle",
+        "(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;",
+        &[JValue::Object(&title)],
+    )?;
+    env.call_method(
+        &builder,
+        "setView",
+        "(Landroid/view/View;)Landroid/app/AlertDialog$Builder;",
+        &[JValue::Object(&input)],
+    )?;
+    let done = env.new_string("Done")?;
+    env.call_method(&builder,"setPositiveButton","(Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;",&[JValue::Object(&done),JValue::Object(&JObject::null())])?;
+    let dialog = env
+        .call_method(&builder, "create", "()Landroid/app/AlertDialog;", &[])?
+        .l()?;
+    let window = env
+        .call_method(&dialog, "getWindow", "()Landroid/view/Window;", &[])?
+        .l()?;
+    if window.is_null() {
+        return Ok(State::Failed);
+    }
+    env.call_method(&window, "addFlags", "(I)V", &[JValue::Int(0x2000)])?; // FLAG_SECURE
+    env.call_method(&window, "setSoftInputMode", "(I)V", &[JValue::Int(0x15)])?;
+    env.call_method(&input, "requestFocus", "()Z", &[])?;
+    let handles = Dialog {
+        dialog: env.new_global_ref(&dialog)?,
+        text: env.new_global_ref(&input)?,
+    };
+    env.call_method(&dialog, "show", "()V", &[])?;
+    Ok(State::Open(handles))
 }

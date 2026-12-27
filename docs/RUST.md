@@ -73,3 +73,17 @@ printf '%s' '{"op":"practice","owner":"demo","commands":["Point to Search","The 
 ```
 
 The ordinary server has no upstream access. Explicit `--existing-backend` allows a narrowly validated request with a user bearer to the configured Goldy project. It accepts no arbitrary destinations or credentials in a body. The app's hosted Supabase functions and Vercel deployment are not replaced. The Rust server has no right to authenticate accounts, issue quota approvals, sign APKs or perform device actions.
+
+## Standalone source distribution
+
+To build a source ZIP containing the Rust edition and its Android preview without the old mobile projects, run these commands from the full repository. The exporter reads the committed HEAD only and requires a new output path. It retains the native model, licenses, static web assets and 490 data rows for service parity. It leaves the production signing pipeline in the full repository.
+
+```bash
+python3 -B tools/export_goldy_rust.py Goldy-Rust.zip
+unzip -q Goldy-Rust.zip -d review
+cd review/Goldy
+cargo test --locked --workspace
+gradle :rustApp:assembleDebug --no-daemon --max-workers=2
+```
+
+The Android preview opens an Android EditText from Rust for each input field. It keeps the result as an unsent draft. Recording starts only once the audio source is ready. Android uses the system time zone per request unless you explicitly override it in Settings.
