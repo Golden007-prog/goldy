@@ -171,3 +171,29 @@ fn local_protocol_never_accepts_live_authority_or_returns_free_text() {
     assert_eq!(canonical("थोड़ा दाएं"), "A little right");
     assert_eq!(canonical("I’ll take over"), "I’ll take over");
 }
+
+#[test]
+fn opening_from_home_accepts_only_a_whole_local_navigation_command() {
+    for (s, id) in [
+        ("Hey Goldy, explore tasks", 0),
+        ("Try task 1", 1),
+        ("Open exercise #62370", 62370),
+        ("अभ्यास १२", 12),
+        ("অনুশীলন ৭", 7),
+    ] {
+        assert_eq!(destination(s), Some(id), "{s}");
+    }
+    for s in [
+        "Do not open task 2",
+        "Open task 0",
+        "Try task 62371",
+        "Try task 002",
+        "Type try task 3",
+        "Try task 3 and tap it",
+        "Tap Pay",
+        "Goldy stop",
+        "try task 4\nstop",
+    ] {
+        assert!(destination(s).is_none(), "{s}");
+    }
+}

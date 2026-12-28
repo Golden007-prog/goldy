@@ -4,6 +4,9 @@ use super::*;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Version,
+    ExerciseLink {
+        text: String,
+    },
     Exercises {
         #[serde(default)]
         query: String,
@@ -65,6 +68,7 @@ enum Request {
 
 fn dispatch(req: Request) -> Result<Value, &'static str> {
     match req {
+        Request::ExerciseLink { text } => Ok(json!(exercises::destination(&text))),
         Request::Exercises {
             query,
             group,

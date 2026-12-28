@@ -250,6 +250,11 @@ impl Pair {
         let first = sides[which];
         let second = sides[1 - which];
         let (a, b, x, y) = (first.name, second.name, first.detail, second.detail);
+        let y = if x == y && self.group < TRACKS.len() {
+            "What mistake might someone make, and how would you spot it?"
+        } else {
+            y
+        };
         let body = match self.kind() {
             "Two flashcards" => format!(
                 "Front 1 · {a}\nBack · Define it in your own words.\n{x}\n\nFront 2 · {b}\nBack · Give a real example.\n{y}"
@@ -509,4 +514,53 @@ pub fn play(id: usize, commands: &[String]) -> Option<Frame> {
         }
     }
     Some(frame)
+}
+
+/// Zero opens the browser. A positive ID always opens an unselected pair.
+pub fn destination(raw: &str) -> Option<usize> {
+    if raw.len() > 160 || raw.chars().any(char::is_control) || policy::decision(raw) != "allow" {
+        return None;
+    }
+    let value = crate::assistant::strip_wake(raw)
+        .trim_end_matches(['.', '!', '।'])
+        .trim()
+        .to_lowercase();
+    if matches!(
+        value.as_str(),
+        "explore tasks"
+            | "show practice tasks"
+            | "open cursor practice"
+            | "अभ्यास दिखाओ"
+            | "অনুশীলন দেখাও"
+    ) {
+        return Some(0);
+    }
+    let digits = [
+        "try task ",
+        "open task ",
+        "open exercise ",
+        "try exercise ",
+        "अभ्यास ",
+        "অনুশীলন ",
+    ]
+    .iter()
+    .find_map(|p| value.strip_prefix(p))?;
+    let digits = digits.strip_prefix('#').unwrap_or(digits);
+    let mut n = 0usize;
+    if !(1..=5).contains(&digits.chars().count()) {
+        return None;
+    }
+    for c in digits.chars() {
+        let d = match c {
+            '0'..='9' => c as u32 - '0' as u32,
+            '०'..='९' => c as u32 - '०' as u32,
+            '০'..='৯' => c as u32 - '০' as u32,
+            _ => return None,
+        };
+        if n == 0 && d == 0 {
+            return None;
+        }
+        n = n * 10 + d as usize;
+    }
+    (n <= TOTAL).then_some(n)
 }
