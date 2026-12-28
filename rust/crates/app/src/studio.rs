@@ -72,6 +72,10 @@ impl Studio {
             mode: Mode::Reading,
         }
     }
+    #[cfg(all(test, not(target_os = "android")))]
+    pub(super) fn microphone_attempts(&self) -> u32 {
+        self.mic.attempts
+    }
     #[cfg(target_os = "android")]
     pub(super) fn device_offset(&self, now_ms: i64) -> Option<i32> {
         self.mic.device_offset(now_ms)

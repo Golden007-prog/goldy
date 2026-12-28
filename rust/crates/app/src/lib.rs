@@ -22,6 +22,8 @@ mod mic;
 mod storage;
 #[cfg(any(test, target_os = "android"))]
 mod studio;
+mod tasks;
+const TASKS: usize = 10;
 const PHRASES: usize = 9;
 const STUDY: usize = 6;
 const WORKSHOP: usize = 7;
@@ -101,6 +103,7 @@ struct Client {
     activity: usize,
     travel: usize,
     lesson: Lesson,
+    tasks: tasks::Explorer,
     workshop: cursor::workshop::Workshop,
     mode: Mode,
     selection: Option<Selection>,
@@ -144,6 +147,7 @@ impl Client {
             activity: 0,
             travel: 1,
             lesson: Lesson::default(),
+            tasks: tasks::Explorer::default(),
             workshop: cursor::workshop::Workshop::new(cursor::workshop::Topic::Message),
             mode,
             selection: None,
@@ -172,6 +176,9 @@ impl Client {
         if page != PRACTICE {
             self.session.leave_practice();
             self.lesson = Lesson::default()
+        }
+        if self.page == TASKS || page == TASKS {
+            self.tasks = tasks::Explorer::default();
         }
         self.page = page;
     }
@@ -307,6 +314,11 @@ impl Client {
         }
     }
     fn submit(&mut self, text: &str, ctx: &egui::Context) {
+        // Task commands are confined to the in-memory practice screen.
+        if self.page == TASKS {
+            self.submit_task(text);
+            return;
+        }
         if text.trim().is_empty() {
             return;
         }
@@ -607,7 +619,15 @@ impl Client {
     }
 
     fn practice(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Cursor practice");
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("Cursor practice");
+            if ui.button("Explore tasks").clicked() {
+                self.change_page(TASKS);
+            }
+        });
+        if self.page != PRACTICE {
+            return;
+        }
         ui.label("Only sample items change. Nothing is sent.");
         ui.add_space(10.);
         for (i, target) in [
@@ -856,14 +876,14 @@ impl Client {
                 ui.add_space(8.);
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 80.).max(64.);
-                    let hint = if self.page == PRACTICE {
-                        "Practice command"
-                    } else {
-                        "Ask Goldy"
+                    let (hint, action) = match self.page {
+                        TASKS if !self.tasks.playing() => ("Search tasks or #ID", "Find"),
+                        TASKS | PRACTICE => ("Practice command", "Try"),
+                        _ => ("Ask Goldy", "Ask"),
                     };
                     let ask = self.input_field(ui, Field::Query, hint, width);
                     self.register(Label::Search, &ask);
-                    send = ui.add_sized([68., 50.], Button::new("Ask")).clicked()
+                    send = ui.add_sized([68., 50.], Button::new(action)).clicked()
                         || (!cfg!(target_os = "android")
                             && ask.lost_focus()
                             && ui.input(|i| i.key_pressed(egui::Key::Enter)));
@@ -898,33 +918,36 @@ impl Client {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(16).fill(background))
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt(self.page)
-                    .show(ui, |ui| {
-                        if !self.message.is_empty() {
-                            egui::Frame::new()
-                                .fill(soft)
-                                .inner_margin(16)
-                                .corner_radius(16)
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new(&self.message).size(17.));
-                                });
-                            ui.add_space(12.);
-                        }
-                        match self.page {
-                            HOME => self.home(ui),
-                            GOALS => self.goals(ui),
-                            VOICE => self.voice(ui),
-                            PRACTICE => self.practice(ui),
-                            SETTINGS => self.settings(ui),
-                            DRAFTS => self.drafts(ui),
-                            STUDY => self.library(ui),
-                            WORKSHOP => self.workshop(ui),
-                            PROGRESS => self.progress(ui),
-                            PHRASES => self.phrasebook(ui),
-                            _ => self.stop(),
-                        }
-                    });
+                let mut area = egui::ScrollArea::vertical().id_salt(self.page);
+                if self.page == TASKS && self.tasks.take_scroll_reset() {
+                    area = area.vertical_scroll_offset(0.);
+                }
+                area.show(ui, |ui| {
+                    if !self.message.is_empty() {
+                        egui::Frame::new()
+                            .fill(soft)
+                            .inner_margin(16)
+                            .corner_radius(16)
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(&self.message).size(17.));
+                            });
+                        ui.add_space(12.);
+                    }
+                    match self.page {
+                        HOME => self.home(ui),
+                        GOALS => self.goals(ui),
+                        VOICE => self.voice(ui),
+                        PRACTICE => self.practice(ui),
+                        TASKS => self.explore(ui),
+                        SETTINGS => self.settings(ui),
+                        DRAFTS => self.drafts(ui),
+                        STUDY => self.library(ui),
+                        WORKSHOP => self.workshop(ui),
+                        PROGRESS => self.progress(ui),
+                        PHRASES => self.phrasebook(ui),
+                        _ => self.stop(),
+                    }
+                });
             });
         self.tip(ctx);
     }

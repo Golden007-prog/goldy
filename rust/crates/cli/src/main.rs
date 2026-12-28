@@ -76,6 +76,48 @@ fn run() -> Result<(), String> {
                 }
             }
         }
+        "tasks" => {
+            let query = args.collect::<Vec<_>>().join(" ");
+            let page = goldy_core::exercises::browse(&query, None, 0, 12);
+            println!("{} matching exercises", page.total);
+            for c in page.items {
+                println!("#{}  {} · {}", c.id, c.kind, c.title);
+            }
+        }
+        "task" => {
+            let id = args
+                .next()
+                .and_then(|v| v.parse::<usize>().ok())
+                .ok_or("Choose a number with tasks.")?;
+            let mut steps: Vec<_> = args.collect();
+            if steps.is_empty() {
+                steps = [
+                    "Hey Goldy, point to Search",
+                    "A little left",
+                    "Tap that",
+                    "Create draft",
+                ]
+                .map(String::from)
+                .into();
+            }
+            if steps.len() > 48 {
+                return Err("Use at most 48 steps.".into());
+            }
+            for n in 0..steps.len() {
+                let state = goldy_core::exercises::play(id, &steps[..=n])
+                    .ok_or("Unknown exercise or invalid command.")?;
+                if n == 0 {
+                    println!("{} · {}", state.card.kind, state.card.title);
+                }
+                println!("{}", state.feedback);
+                if !state.output.is_empty() && n + 1 == steps.len() {
+                    println!("\n{}", state.output);
+                }
+                if state.stopped {
+                    break;
+                }
+            }
+        }
         "json" | "cursor" => {
             let mut text = String::new();
             io::stdin()
@@ -114,7 +156,7 @@ fn run() -> Result<(), String> {
             println!("{}", goldy_core::catalog::search(&category, &query)?);
         }
         "help" | "--help" | "-h" => println!(
-            "Goldy {} (build {})\n\nask TEXT     One offline question\nchat         In-memory local session; /quit to finish\npractice     A local cursor lesson, or pass one quoted request per step\ncoach        Check the no-enrollment path with synthetic silence\ncheck-voice  Check two local WAVs with --temporary-enrollment READING.wav CHECK.wav\ncompare      Compare three supplied rupee amounts\ncatalog      Search languages, voices, topics, apps, lessons or routines\njson         Read a single JSON request on stdin\ncursor       Read a cursor operation on stdin\n\nThe clock defaults to UTC. Set GOLDY_UTC_OFFSET_MINUTES to use a local offset.",
+            "Goldy {} (build {})\n\nask TEXT     One offline question\nchat         In-memory local session; /quit to finish\ntasks QUERY  Browse paired activities by name or #ID\ntask ID      Replay an exercise with optional quoted commands\npractice     A local cursor lesson, or pass one quoted request per step\ncoach        Check the no-enrollment path with synthetic silence\ncheck-voice  Check two local WAVs with --temporary-enrollment READING.wav CHECK.wav\ncompare      Compare three supplied rupee amounts\ncatalog      Search languages, voices, topics, apps, lessons or routines\njson         Read a single JSON request on stdin\ncursor       Read a cursor operation on stdin\n\nThe clock defaults to UTC. Set GOLDY_UTC_OFFSET_MINUTES to use a local offset.",
             goldy_core::VERSION,
             goldy_core::build_number()
         ),

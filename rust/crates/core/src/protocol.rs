@@ -4,6 +4,22 @@ use super::*;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Version,
+    Exercises {
+        #[serde(default)]
+        query: String,
+        group: Option<usize>,
+        #[serde(default)]
+        offset: usize,
+        limit: Option<usize>,
+    },
+    Exercise {
+        id: usize,
+        #[serde(default)]
+        commands: Vec<String>,
+    },
+    ExerciseStep {
+        text: String,
+    },
     Preflight {
         text: String,
     },
@@ -49,6 +65,29 @@ enum Request {
 
 fn dispatch(req: Request) -> Result<Value, &'static str> {
     match req {
+        Request::Exercises {
+            query,
+            group,
+            offset,
+            limit,
+        } => {
+            if query.chars().count() > 80
+                || query.chars().any(char::is_control)
+                || group.is_some_and(|g| g >= exercises::GROUPS.len())
+                || limit.is_some_and(|n| !(1..=12).contains(&n))
+            {
+                return Err("Invalid task search.");
+            }
+            let page = exercises::browse(&query, group, offset, limit.unwrap_or(8));
+            Ok(
+                json!({"groups":exercises::GROUPS,"available":exercises::TOTAL,"total":page.total,"items":page.items}),
+            )
+        }
+        Request::Exercise { id, commands } => {
+            let frame = exercises::play(id, &commands).ok_or("Invalid task or too many steps.")?;
+            Ok(json!(frame))
+        }
+        Request::ExerciseStep { text } => Ok(json!(exercises::canonical(&text))),
         Request::Version => Ok(json!({"version": VERSION, "build": build_number()})),
         Request::Local {
             text,

@@ -8,6 +8,7 @@ pub use goldy_voice as voice;
 pub mod audio;
 pub mod catalog;
 pub mod draft;
+pub mod exercises;
 pub mod policy;
 mod protocol;
 use assistant::{Kind, Safety, Session, State};

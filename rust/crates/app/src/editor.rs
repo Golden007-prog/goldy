@@ -27,6 +27,9 @@ impl Editor {
     pub fn new(app: AndroidApp) -> Self {
         Self { app, pending: None }
     }
+    pub fn is_open(&self) -> bool {
+        self.pending.is_some()
+    }
     pub fn cancel(&mut self) {
         if let Some((_, slot)) = self.pending.take() {
             let app = self.app.clone();

@@ -68,7 +68,13 @@ impl Canvas {
     }
 }
 
-fn frame(page: usize, dark: bool, width: usize, height: usize) -> Canvas {
+fn frame(
+    page: usize,
+    dark: bool,
+    width: usize,
+    height: usize,
+    task_steps: Option<&[&str]>,
+) -> Canvas {
     let ctx = egui::Context::default();
     let mut client = Client::new(None);
     #[cfg(not(target_os = "android"))]
@@ -77,6 +83,12 @@ fn frame(page: usize, dark: bool, width: usize, height: usize) -> Canvas {
     }
     client.session.account.assistant.settings.dark_mode = dark;
     client.change_page(page);
+    if let Some(commands) = task_steps {
+        client.tasks.begin(1);
+        for step in commands {
+            client.submit_task(step);
+        }
+    }
     let mut textures: HashMap<TextureId, ColorImage> = HashMap::new();
     let mut canvas = Canvas {
         width,
@@ -139,7 +151,7 @@ fn native_frames_have_contrast_and_controls_in_both_palettes() {
             (VOICE, "voice"),
             (GOALS, "goals"),
         ] {
-            let image = frame(page, dark, 390, 844);
+            let image = frame(page, dark, 390, 844, None);
             let bright = image.pixels.iter().filter(|p| **p >= 210).count();
             let dark_pixels = image.pixels.iter().filter(|p| **p <= 50).count();
             assert!(bright > 1000 && dark_pixels > 1000, "{name} dark={dark}");
@@ -150,6 +162,50 @@ fn native_frames_have_contrast_and_controls_in_both_palettes() {
                     if dark { "dark" } else { "light" }
                 )));
             }
+        }
+    }
+}
+
+#[test]
+fn task_browser_point_and_draft_are_distinct_in_both_palettes() {
+    let out = std::env::var_os("GOLDY_SCREENSHOTS").map(PathBuf::from);
+    let commands = [
+        "Hey Goldy, point to Search",
+        "A little left",
+        "Tap that",
+        "Create draft",
+    ];
+    for dark in [false, true] {
+        let mut previous: Option<Canvas> = None;
+        for (name, steps) in [
+            ("tasks", None),
+            ("task", Some(&commands[..2])),
+            ("task-draft", Some(&commands[..])),
+        ] {
+            let image = frame(TASKS, dark, 390, 844, steps);
+            let contrasting = image
+                .pixels
+                .chunks_exact(3)
+                .filter(|p| if dark { p[0] > 200 } else { p[0] < 50 })
+                .count();
+            assert!(contrasting > 1200, "{name} dark={dark} contrast");
+            if let Some(prev) = previous {
+                let changes = image
+                    .pixels
+                    .iter()
+                    .zip(&prev.pixels)
+                    .filter(|(a, b)| a.abs_diff(**b) > 100)
+                    .count();
+                assert!(changes > 2000, "{name} dark={dark} differs");
+            }
+            if let Some(dir) = &out {
+                std::fs::create_dir_all(dir).unwrap();
+                image.save(&dir.join(format!(
+                    "{name}-{}.png",
+                    if dark { "dark" } else { "light" }
+                )));
+            }
+            previous = Some(image);
         }
     }
 }

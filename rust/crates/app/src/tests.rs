@@ -7,7 +7,7 @@ fn renders_each_surface_at_narrow_and_wide_sizes() {
         let mut client = Client::new(None);
         for dark in [false, true] {
             client.session.account.assistant.settings.dark_mode = dark;
-            for page in HOME..=PHRASES {
+            for page in HOME..=TASKS {
                 client.change_page(page);
                 let output = ctx.run(
                     egui::RawInput {
