@@ -174,3 +174,35 @@ fn command_hint(pcm: &[i16]) -> Verdict {
         Verdict::Retry
     }
 }
+
+/// Signal quality only. A usable level is never speaker verification.
+/// This flow has no enrollment, upload, action, or transcript capability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Level {
+    Interrupted = 0,
+    Quiet = 1,
+    Clipped = 2,
+    Short = 3,
+    Noisy = 4,
+    Usable = 5,
+    Overlap = 6,
+}
+
+pub fn microphone_level(samples: &[i16]) -> Level {
+    if samples.is_empty() || samples.len() > 9 * crate::RATE {
+        return Level::Interrupted;
+    }
+    if samples.len() < 5_120 {
+        return Level::Short;
+    }
+    match command_hint(samples) {
+        Verdict::Quiet | Verdict::Silent => Level::Quiet,
+        Verdict::Clipped => Level::Clipped,
+        Verdict::Short | Verdict::Start | Verdict::End => Level::Short,
+        Verdict::Noisy => Level::Noisy,
+        Verdict::Retry if crate::concurrent_speech(samples) => Level::Overlap,
+        Verdict::Retry => Level::Usable,
+        _ => Level::Interrupted,
+    }
+}

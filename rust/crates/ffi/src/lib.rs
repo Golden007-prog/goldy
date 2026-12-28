@@ -15,6 +15,22 @@ fn dispatch(bytes: &[u8]) -> String {
         .unwrap_or_else(|| DENIED.to_owned())
 }
 
+/// Local level feedback for the iOS recorder. Has no account or network input.
+///
+/// # Safety
+/// The caller grants exclusive access to a valid aligned array of `count`
+/// signed PCM16 samples. Lengths above nine seconds are never dereferenced.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn goldy_microphone_check(pcm: *mut i16, count: usize) -> i32 {
+    if pcm.is_null() || count == 0 || count > 144_000 {
+        return 0;
+    }
+    let samples = unsafe { slice::from_raw_parts_mut(pcm, count) };
+    let verdict = catch_unwind(|| goldy_voice::microphone_level(samples) as i32).unwrap_or(0);
+    samples.zeroize();
+    verdict
+}
+
 /// Allocate an input/output span in the module's memory (also used from Deno/Wasm).
 #[unsafe(no_mangle)]
 pub extern "C" fn goldy_alloc(size: usize) -> *mut u8 {
@@ -62,6 +78,28 @@ pub unsafe extern "C" fn goldy_dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_input_check_wipes_valid_buffers_without_authorizing_any_command() {
+        let mut signal = vec![0i16; 32000];
+        for (i, v) in signal[8000..24000].iter_mut().enumerate() {
+            *v = (6200. * (std::f64::consts::TAU * 165. * i as f64 / 16000.).sin()) as i16;
+        }
+        for (mut pcm, expected) in [
+            (vec![1i16; 8000], 1),
+            (vec![i16::MAX; 10000], 2),
+            (vec![72i16; 480], 3),
+            (vec![1100i16; 8000], 4),
+            (signal, 5),
+        ] {
+            assert_eq!(
+                unsafe { goldy_microphone_check(pcm.as_mut_ptr(), pcm.len()) },
+                expected
+            );
+            assert!(pcm.iter().all(|x| *x == 0));
+        }
+        assert_eq!(unsafe { goldy_microphone_check(ptr::null_mut(), 10) }, 0);
+    }
+
     #[test]
     fn c_abi_respects_capacity_and_rejects_invalid_utf8() {
         let input = br#"{"op":"version"}"#;

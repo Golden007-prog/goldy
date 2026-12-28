@@ -23,7 +23,7 @@ pub use speaker::{
     verify_wake,
 };
 pub use stream::{COOLDOWN_MS, CaptureState, Clip, FRAME, SpeechSegmenter};
-pub use trial::{TrialMode, Verdict, rehearsal, rehearsal_while};
+pub use trial::{Level, TrialMode, Verdict, microphone_level, rehearsal, rehearsal_while};
 pub use wake::{Calibration, WakeTemplate};
 
 // Zeroizing drops the backing allocation even when a verifier returns early.
