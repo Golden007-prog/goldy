@@ -32,6 +32,11 @@ import kotlin.time.TimeSource
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun CursorPracticeSheet(bridge: PlatformBridge, owner: String, close: () -> Unit) {
+    var exploring by remember(owner) { mutableStateOf(false) }
+    if (exploring) {
+        ExerciseSheet(bridge, owner, back = { exploring = false }, close = close)
+        return
+    }
     val palette = LocalGoldyPalette.current
     val lesson = remember(owner) { CursorPractice(owner) }
     var state by remember(lesson) { mutableStateOf(lesson.state) }
@@ -89,6 +94,10 @@ internal fun CursorPracticeSheet(bridge: PlatformBridge, owner: String, close: (
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Try the next step or type your own. Only these sample items can change. No microphone needed.",
                     color = palette.muted, fontSize = 16.sp, lineHeight = 22.sp)
+                OutlinedButton(
+                    onClick = { CursorControls.invalidate(); exploring = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) { Text("Explore tasks", color = palette.text) }
                 LessonBoard(state, ::submit)
                 Text(state.feedback, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     fontSize = 16.sp, color = palette.text, lineHeight = 22.sp)

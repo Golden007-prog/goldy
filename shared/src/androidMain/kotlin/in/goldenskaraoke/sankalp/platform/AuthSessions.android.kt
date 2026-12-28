@@ -164,13 +164,13 @@ actual object AuthSessions {
     }
 }
 
-private object SessionVault {
+internal object SessionVault {
     private const val KEYSTORE = "AndroidKeyStore"
     private const val ALIAS = "goldy.auth.renewal.v1"
     private const val IV_BYTES = 12
     private const val TRANSFORM = "AES/GCM/NoPadding"
 
-    private fun key(create: Boolean): SecretKey {
+    @Synchronized private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
         check(create)

@@ -62,3 +62,23 @@ internal object Renewal {
         return Tokens(access, refresh)
     }
 }
+
+/** A single Keychain record prevents pairing an access token with another owner's refresh token. */
+internal class DeviceSession private constructor(val owner: String, val access: String, val refresh: String) {
+    fun encode() = "$owner\n$access\n$refresh"
+    companion object {
+        fun of(owner: String, access: String, refresh: String): DeviceSession? {
+            if (owner.length !in 1..128 || !Renewal.validValue(owner) ||
+                (refresh.isNotEmpty() && !Renewal.validValue(refresh)) ||
+                Renewal.status(access, owner, 0L) == Renewal.Status.INVALID) return null
+            return DeviceSession(owner, access, refresh)
+        }
+
+        fun restore(record: String, owner: String): DeviceSession? {
+            if (record.length > 33_000) return null
+            val parts = record.split('\n', limit = 4)
+            if (parts.size != 3 || owner != parts[0]) return null
+            return of(owner, parts[1], parts[2])
+        }
+    }
+}

@@ -9,6 +9,8 @@ import `in`.goldenskaraoke.sankalp.brain.CursorAppearance
 import `in`.goldenskaraoke.sankalp.brain.GoalStarter
 import `in`.goldenskaraoke.sankalp.brain.ActivityWeek
 import `in`.goldenskaraoke.sankalp.platform.AuthSessions
+import `in`.goldenskaraoke.sankalp.platform.GoogleBrowser
+import `in`.goldenskaraoke.sankalp.platform.Renewal
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -131,12 +133,17 @@ private fun GoldySession(
     val json = remember { Json { ignoreUnknownKeys = true } }
 
     // Restore persisted session & profile
-    val restoredToken = remember { bridge.getLocalPref("auth_access_token", "") }
     val restoredUserId = remember { bridge.getLocalPref("auth_user_id", "") }
+    val restoredToken = remember {
+        bridge.getLocalPref("auth_access_token").takeIf {
+            Renewal.status(it, restoredUserId, kotlinx.datetime.Clock.System.now().epochSeconds) != Renewal.Status.INVALID
+        }.orEmpty()
+    }
     val restoredEmail = remember { bridge.getLocalPref("auth_email", "") }
     val restoredProfile = remember {
         val raw = bridge.getLocalPref("user_profile_json", "")
-        if (raw.isNotBlank()) runCatching { json.decodeFromString(UserOnboardingProfile.serializer(), raw) }.getOrNull()
+        if (raw.isNotBlank()) runCatching { json.decodeFromString(UserOnboardingProfile.serializer(), raw) }
+            .getOrNull()?.takeIf { it.userId == restoredUserId && restoredToken.isNotBlank() }
         else null
     }
 
@@ -146,12 +153,6 @@ private fun GoldySession(
             consumerRepo.currentUserId = restoredUserId.ifBlank { null }
             legacyRepo.userAccessToken = restoredToken
             legacyRepo.signedInEmail = restoredEmail.ifBlank { null }
-            val renewed = AuthSessions.accessToken(bridge, restoredUserId)
-            if (!renewed.isNullOrBlank() && restoredUserId == bridge.getLocalPref("auth_user_id", "") &&
-                renewed == bridge.getLocalPref("auth_access_token", "")) {
-                consumerRepo.accessToken = renewed
-                legacyRepo.userAccessToken = renewed
-            }
         }
     }
 
@@ -201,6 +202,32 @@ private fun GoldySession(
     var showLangSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
     var switchingAccount by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // Resume an explicitly initiated account switch after a process restart.
+        if (restoredToken.isNotBlank() && GoogleBrowser.resume(restoredUserId) != null &&
+            bridge.getLocalPref("auth_user_id") == restoredUserId) switchingAccount = true
+    }
+
+    // Keep foreground repositories aligned when a background worker rotates the
+    // token. Stop promptly on account switch, sign-out or loss of window focus.
+    LaunchedEffect(window.isWindowFocused, isSignedIn, switchingAccount, userProfile.userId) {
+        val owner = userProfile.userId
+        if (!isSignedIn || switchingAccount || !window.isWindowFocused || owner.isBlank()) return@LaunchedEffect
+        var notified = false
+        while (owner == bridge.getLocalPref("auth_user_id")) {
+            val renewed = AuthSessions.accessToken(bridge, owner)
+            if (owner != bridge.getLocalPref("auth_user_id")) return@LaunchedEffect
+            if (renewed != null && renewed == bridge.getLocalPref("auth_access_token")) {
+                consumerRepo.accessToken = renewed
+                legacyRepo.userAccessToken = renewed
+                notified = false
+            } else if (!notified) {
+                statusNote = "Couldn’t reconnect. Check your connection or sign in again from Profile."
+                notified = true
+            }
+            kotlinx.coroutines.delay(60_000L)
+        }
+    }
 
     LaunchedEffect(statusNote) {
         if (statusNote != null && !isRecordingMic) {
@@ -291,6 +318,8 @@ private fun GoldySession(
     androidx.compose.runtime.DisposableEffect(bridge) {
         onDispose {
             pendingReply?.cancel()
+            consumerRepo.close()
+            legacyRepo.close()
             if (isRecordingMic) bridge.stopMicRecordingWav()?.fill(0)
             bridge.stopAudio()
         }
@@ -510,7 +539,11 @@ private fun GoldySession(
             !isSignedIn || switchingAccount -> {
                 // Do not replace the current session until the new identity is verified.
                 val loginRepo = if (switchingAccount) remember { ConsumerRepository() } else consumerRepo
+                if (loginRepo !== consumerRepo) androidx.compose.runtime.DisposableEffect(loginRepo) {
+                    onDispose { loginRepo.close() }
+                }
                 GoogleSignInScreen(
+                    bridge = bridge,
                     repo = loginRepo,
                     onCancelSwitch = if (switchingAccount) ({ draftOwner = null; switchingAccount = false }) else null,
                     onRequestNativeGoogleSignIn = onRequestNativeGoogleSignIn,
@@ -547,7 +580,10 @@ private fun GoldySession(
                         legacyRepo.userAccessToken = auth.access_token
                         legacyRepo.signedInEmail = auth.email
                         if (cloudProfile != null && cloudProfile.onboardingCompleted) {
-                            if (switchingAccount) userProfile = cloudProfile else persistProfile(cloudProfile)
+                            // A successful sign-in is a read. Do not overwrite the remote profile on every login.
+                            userProfile = cloudProfile
+                            selectedLang = IndicLanguage.byCode(cloudProfile.preferredLocale)
+                            bridge.setLocalPref("user_profile_json", json.encodeToString(userProfile))
                             showOnboarding = false
                         } else {
                             userProfile = UserOnboardingProfile(

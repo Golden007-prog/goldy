@@ -5,6 +5,12 @@ import SankalpShared
 struct ComposeHostView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         MainViewControllerKt.installRustLocal(handler: GoldyRust.local)
+        MainViewControllerKt.installRustExercises(handler: GoldyRust.exercise)
+        MainViewControllerKt.installGoogleLogin(
+            create: GoogleLoginStorage.create,
+            read: GoogleLoginStorage.read,
+            store: GoogleLoginStorage.store
+        )
         return MainViewControllerKt.MainViewController()
     }
 

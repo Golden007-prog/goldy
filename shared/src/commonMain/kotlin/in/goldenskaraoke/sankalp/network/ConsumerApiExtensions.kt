@@ -9,6 +9,9 @@ import `in`.goldenskaraoke.sankalp.model.RoleGoalNextStepResult
 import `in`.goldenskaraoke.sankalp.model.SmartBuyAdviceResult
 import `in`.goldenskaraoke.sankalp.model.UserOnboardingProfile
 import `in`.goldenskaraoke.sankalp.model.VoiceCloneCreateResult
+import `in`.goldenskaraoke.sankalp.platform.GooglePkce
+import `in`.goldenskaraoke.sankalp.platform.Renewal
+import kotlinx.datetime.Clock
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -100,6 +103,7 @@ class ConsumerRepository {
     }
 
     internal val client = HttpClient {
+        followRedirects = false
         install(ContentNegotiation) { json(json) }
         install(HttpTimeout) {
             requestTimeoutMillis = 45_000
@@ -141,6 +145,27 @@ class ConsumerRepository {
             throw cancelled
         } catch (_: Exception) {
             AuthSessionResult(ok = false) to null
+        }
+    }
+
+    internal suspend fun exchangeGoogle(grant: GooglePkce.Exchange): Pair<AuthSessionResult, UserOnboardingProfile?> {
+        fun failure() = AuthSessionResult(ok = false) to null
+        return try {
+            val response = client.post("${SankalpConfig.SUPABASE_URL}/auth/v1/token?grant_type=pkce") {
+                header("apikey", SankalpConfig.SUPABASE_PUBLISHABLE_KEY)
+                contentType(ContentType.Application.Json)
+                setBody(HostedGoogle.body(grant).toString())
+            }
+            val account = HostedGoogle.session(response.status.value, response.bodyAsText(),
+                Clock.System.now().epochSeconds) ?: return failure()
+            // An unreadable profile must not overwrite an existing account with new onboarding.
+            val profile = loadProfile(account.access_token, account.userId)?.copy(email = account.email)
+            currentCoroutineContext().ensureActive()
+            account to profile
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failure()
         }
     }
 
@@ -198,8 +223,11 @@ class ConsumerRepository {
             avatarUrl = obj["avatarUrl"]?.jsonPrimitive?.content.orEmpty(),
             error = obj["error"]?.jsonPrimitive?.content
         )
-        if (!res.ok || res.access_token.isBlank() || res.userId.isBlank() || res.email.isBlank())
-            return AuthSessionResult(ok = false) to null
+        if (!res.ok || "error" in obj || !EmailSignIn.validEmail(res.email) ||
+            !Renewal.validValue(res.refresh_token) ||
+            Renewal.status(res.access_token, res.userId, Clock.System.now().epochSeconds) !in
+                setOf(Renewal.Status.CURRENT, Renewal.Status.EXPIRING)
+        ) return AuthSessionResult(ok = false) to null
         val profEl = obj["existingProfile"]
         val profile = if (profEl is JsonObject) {
             UserOnboardingProfile(
@@ -221,8 +249,6 @@ class ConsumerRepository {
             )
         } else null
         if (profile != null && profile.userId != res.userId) return AuthSessionResult(ok = false) to null
-        accessToken = res.access_token
-        currentUserId = res.userId
         return res to profile?.copy(email = res.email)
     }
 

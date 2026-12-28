@@ -1,6 +1,23 @@
 import Foundation
 
 enum GoldyRust {
+    // Only the local exercise protocol is exposed to the practice surface.
+    static func exercise(_ request: String) -> String? {
+        let data = Data(request.utf8)
+        guard data.count <= 8192,
+              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let op = body["op"] as? String,
+              ["exercises", "exercise", "exercise_step"].contains(op) else { return nil }
+        var buffer = [UInt8](repeating: 0, count: 32_768)
+        let count = data.withUnsafeBytes { src in
+            buffer.withUnsafeMutableBufferPointer { dst in
+                goldy_dispatch(src.bindMemory(to: UInt8.self).baseAddress, src.count, dst.baseAddress, dst.count)
+            }
+        }
+        guard count > 0, count <= buffer.count else { return nil }
+        return String(bytes: buffer.prefix(count), encoding: .utf8)
+    }
+
     static func local(_ text: String, _ locale: String) -> String? {
         let now = Date()
         let body: [String: Any] = [

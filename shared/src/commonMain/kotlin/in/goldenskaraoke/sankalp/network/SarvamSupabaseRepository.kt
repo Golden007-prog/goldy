@@ -65,18 +65,6 @@ private data class ArenaBattleWire(
     val right: `in`.goldenskaraoke.sankalp.model.BlindSlot = `in`.goldenskaraoke.sankalp.model.BlindSlot()
 )
 
-@Serializable
-private data class AuthTokenResponse(
-    val access_token: String = "",
-    val user: AuthUserWire? = null
-)
-
-@Serializable
-private data class AuthUserWire(
-    val id: String = "",
-    val email: String? = null
-)
-
 /**
  * Unified Ktor + Supabase Edge/PostgREST/Realtime repository shared across Android and iOS.
  * Zero master API keys live in this client binary; all Sarvam calls route through Supabase Vault.
@@ -422,46 +410,8 @@ class SarvamSupabaseRepository {
         }.getOrDefault(false)
     }
 
-    suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String? = null): Boolean = runCatching {
-        val body = buildJsonObject {
-            put("provider", "google")
-            put("id_token", idToken)
-            if (!rawNonce.isNullOrBlank()) put("nonce", rawNonce)
-        }
-        val raw = client.post("${SankalpConfig.SUPABASE_URL}/auth/v1/token?grant_type=id_token") {
-            header("apikey", SankalpConfig.SUPABASE_PUBLISHABLE_KEY)
-            contentType(ContentType.Application.Json)
-            setBody(body.toString())
-        }.bodyAsText()
-        val parsed = json.decodeFromString(AuthTokenResponse.serializer(), raw)
-        if (parsed.access_token.isNotBlank()) {
-            userAccessToken = parsed.access_token
-            signedInEmail = parsed.user?.email ?: "Google User"
-            true
-        } else false
-    }.getOrDefault(false)
-
-    fun buildGoogleOAuthUrl(includeDriveScope: Boolean = false): String {
-        val scopes = if (includeDriveScope) {
-            "openid%20email%20profile%20https://www.googleapis.com/auth/drive.file"
-        } else {
-            "openid%20email%20profile"
-        }
-        return "${SankalpConfig.SUPABASE_URL}/auth/v1/authorize?provider=google&scopes=$scopes&redirect_to=${SankalpConfig.OAUTH_CALLBACK_WEB}"
-    }
-
-    fun handleOAuthDeepLink(url: String): Boolean {
-        val fragment = url.substringAfter("#", "")
-        val query = url.substringAfter("?", "").substringBefore("#")
-        val combined = "$fragment&$query"
-        val token = combined.split("&").firstOrNull { it.startsWith("access_token=") }?.substringAfter("=")
-        if (!token.isNullOrBlank()) {
-            userAccessToken = token
-            signedInEmail = "Signed in via Google"
-            return true
-        }
-        return false
-    }
+    // All account sessions must be installed by the shared sign-in flow.
+    fun close() = client.close()
 
     /**
      * Supabase Realtime WebSocket stream with 20s heartbeat (Jio/Airtel 5G NAT64 safe, Chapter 13).

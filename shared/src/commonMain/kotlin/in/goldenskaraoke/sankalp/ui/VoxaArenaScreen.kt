@@ -47,7 +47,6 @@ import `in`.goldenskaraoke.sankalp.model.IndicLanguage
 import `in`.goldenskaraoke.sankalp.model.PrismInvarianceResult
 import `in`.goldenskaraoke.sankalp.model.SmokeMatrixResult
 import `in`.goldenskaraoke.sankalp.model.SocialDraftResult
-import `in`.goldenskaraoke.sankalp.network.SankalpConfig
 import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import kotlinx.coroutines.launch
@@ -312,41 +311,13 @@ fun VoxaArenaScreen(
             }
         }
 
-        // Google Sign-In (goldy-518810) & Supabase Vault BYOK
+        // Account changes belong to the session owner. A raw ID token is never enough.
         SmokedGlassCard {
-            Text("Google Sign-In (${SankalpConfig.GCP_PROJECT_ID}) & Vault", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
+            Text("Account and personal key", fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                color = GoldyTokens.TextPrimary)
             Spacer(Modifier.height(4.dp))
-            Text(
-                repo.signedInEmail ?: "Judge Sandbox mode active (zero login required).",
-                fontSize = 12.sp,
-                color = if (repo.signedInEmail != null) GoldyTokens.PrismEmerald else GoldyTokens.TextMuted
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    if (onRequestNativeGoogleSignIn != null) {
-                        onRequestNativeGoogleSignIn { idToken ->
-                            if (idToken != null) {
-                                scope.launch {
-                                    val ok = repo.signInWithGoogleIdToken(idToken)
-                                    infoMsg = if (ok) "Signed in with Google!" else "Token exchange pending OAuth client ID setup."
-                                }
-                            } else {
-                                bridge.openExternalUrl(repo.buildGoogleOAuthUrl())
-                            }
-                        }
-                    } else {
-                        bridge.openExternalUrl(repo.buildGoogleOAuthUrl())
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = GoldyTokens.AuraCobalt),
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(999.dp)
-            ) {
-                Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Sign in with Google", color = Color.White, fontWeight = FontWeight.SemiBold)
-            }
+            Text(repo.signedInEmail ?: "Use Continue with Google on the sign-in screen.",
+                fontSize = 12.sp, color = GoldyTokens.TextMuted)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = byokKey,

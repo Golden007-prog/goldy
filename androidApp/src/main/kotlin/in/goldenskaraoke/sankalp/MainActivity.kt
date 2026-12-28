@@ -24,6 +24,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.lifecycle.lifecycleScope
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import `in`.goldenskaraoke.sankalp.network.GoogleAssertion
+import `in`.goldenskaraoke.sankalp.platform.GoogleBrowser
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import `in`.goldenskaraoke.sankalp.platform.AndroidAudioCoordinator
 import `in`.goldenskaraoke.sankalp.platform.AndroidBridgeHolder
@@ -82,15 +83,15 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
         AndroidAudioCoordinator.initContext(applicationContext)
         bridge = PlatformBridge()
         AndroidBridgeHolder.host = this
-        intent?.dataString?.let { AndroidBridgeHolder.onOAuthDeepLink?.invoke(it) }
-        deliverGoal(intent)
+        `in`.goldenskaraoke.sankalp.brain.PracticeRuntime.install(GoldyRust::dispatch)
+        if (!receiveGoogle(intent)) deliverGoal(intent)
         ensureHandsFreeListenerActive("en-IN")
         ReminderReceiver.restoreAsync(applicationContext)
 
         setContent {
             GoldenSankalpApp(
                 bridge = bridge,
-                onRequestNativeGoogleSignIn = if (BuildConfig.GCP_WEB_CLIENT_ID.isNotBlank())
+                onRequestNativeGoogleSignIn = if (BuildConfig.BUILD_TYPE != "review" && BuildConfig.GCP_WEB_CLIENT_ID.isNotBlank())
                     ::launchGoogleCredentialManager else null
             )
         }
@@ -202,8 +203,16 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        deliverGoal(intent)
-        intent.dataString?.let { AndroidBridgeHolder.onOAuthDeepLink?.invoke(it) }
+        if (!receiveGoogle(intent)) deliverGoal(intent)
+    }
+
+    private fun receiveGoogle(source: Intent?): Boolean {
+        if (source?.action != Intent.ACTION_VIEW) return false
+        val url = source.dataString ?: return false
+        if (!GoogleBrowser.receive(url)) return false
+        // Do not replay the result on activity recreation or process it as a goal.
+        source.data = null
+        return true
     }
 
     private fun launchGoogleCredentialManager(callback: (GoogleAssertion?) -> Unit) {
@@ -218,6 +227,8 @@ class MainActivity : ComponentActivity(), AndroidNativeHost {
                 val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
                 val credential = CredentialManager.create(this@MainActivity)
                     .getCredential(this@MainActivity, request).credential
+                check(credential is androidx.credentials.CustomCredential &&
+                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
                 val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 GoogleAssertion(token, nonce)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {

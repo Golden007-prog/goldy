@@ -75,6 +75,14 @@ android {
             // AGP rejects incomplete signing configurations. Never substitute a debug key.
             signingConfig = signingConfigs.getByName("release")
         }
+        // Browser OAuth works without registering a temporary Android signing identity.
+        // Keep this test-only package completely separate from the public release.
+        create("review") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".review"
+            versionNameSuffix = "-review"
+            matchingFallbacks += listOf("debug")
+        }
         create("preview") {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
@@ -84,7 +92,7 @@ android {
     }
 
     // The test app editor and its ACTION_SET_TEXT adapter exist only in debug builds.
-    listOf("release", "preview").forEach { variant ->
+    listOf("release", "preview", "review").forEach { variant ->
         sourceSets.getByName(variant).java.srcDir("src/production/kotlin")
     }
 

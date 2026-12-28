@@ -45,7 +45,9 @@ data class AuthSessionResult(
     val fullName: String = "",
     val avatarUrl: String = "",
     val error: String? = null
-)
+) {
+    override fun toString() = "AuthSessionResult(ok=$ok)"
+}
 
 @Serializable
 data class AssistantChatResult(
