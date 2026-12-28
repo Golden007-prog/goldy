@@ -28,7 +28,7 @@ import kotlin.time.TimeSource
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal fun ExerciseSheet(bridge: PlatformBridge, owner: String, back: () -> Unit, close: () -> Unit) {
+internal fun ExerciseSheet(bridge: PlatformBridge, owner: String, back: () -> Unit, close: () -> Unit, initialId: Int = 0) {
     val palette = LocalGoldyPalette.current
     val session = remember(owner) { TaskSession(owner) }
     val clock = remember(session) { TimeSource.Monotonic.markNow() }
@@ -67,6 +67,9 @@ internal fun ExerciseSheet(bridge: PlatformBridge, owner: String, back: () -> Un
         val state = session.step(owner, raw, now()) ?: return exit()
         current = state
         PracticeHost.offerFollowUp(owner, !state.paused && (state.choosing || state.target != null))
+    }
+    LaunchedEffect(session, initialId) {
+        if (initialId > 0) start(initialId)
     }
     ModalBottomSheet(onDismissRequest = ::exit, containerColor = palette.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

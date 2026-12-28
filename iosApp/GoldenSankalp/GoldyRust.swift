@@ -7,7 +7,7 @@ enum GoldyRust {
         guard data.count <= 8192,
               let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let op = body["op"] as? String,
-              ["exercises", "exercise", "exercise_step"].contains(op) else { return nil }
+              ["exercises", "exercise", "exercise_step", "exercise_link"].contains(op) else { return nil }
         var buffer = [UInt8](repeating: 0, count: 32_768)
         let count = data.withUnsafeBytes { src in
             buffer.withUnsafeMutableBufferPointer { dst in

@@ -3,8 +3,8 @@ package `in`.goldenskaraoke.sankalp.platform
 import `in`.goldenskaraoke.sankalp.network.SankalpConfig
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -41,12 +41,17 @@ internal object GooglePkce {
             .takeIf { it.remaining(now) > 0 }
     }
 
+    // Claim only this inbound reply. Until the remote exchange validates the code,
+    // its URL cannot identify the browser attempt that produced it.
     fun claim(stored: String?, owner: String, now: Long, challenge: String,
-              reply: Reply, erase: () -> Boolean): Exchange? {
+              reply: Reply, takeReply: () -> Boolean): Exchange? {
         val pending = decode(stored, owner, now) ?: return null
-        if (challenge != pending.challenge || reply.received !in pending.started..now || !erase()) return null
+        if (challenge != pending.challenge || reply.received !in pending.started..now || !takeReply()) return null
         return Exchange(reply.authCode ?: return null, pending.verifier)
     }
+
+    fun complete(stored: String?, owner: String, now: Long, challenge: String, erase: () -> Boolean): Boolean =
+        decode(stored, owner, now)?.challenge == challenge && erase()
 
     fun authorize(challenge: String): String {
         require(randomValue.matches(challenge))
@@ -69,23 +74,27 @@ internal object GooglePkce {
 
 /** Single active browser attempt. Platform URL callbacks can arrive before Compose mounts. */
 object GoogleBrowser {
-    private val replies = MutableStateFlow<GooglePkce.Reply?>(null)
+    // A late callback cannot overwrite the latest matching one while its predecessor is exchanged.
+    private val replies = Channel<GooglePkce.Reply>(8, BufferOverflow.DROP_OLDEST)
+    private fun discardReplies() { while (replies.tryReceive().isSuccess) Unit }
     private val lock = Mutex()
     private fun now() = Clock.System.now().toEpochMilliseconds()
 
     fun receive(url: String): Boolean {
         val reply = GooglePkce.reply(url, now()) ?: return false
-        replies.value = reply
-        return true
+        return replies.trySend(reply).isSuccess
     }
 
-    internal class Attempt(val challenge: String, val remainingMillis: Long)
+    internal class Attempt(val challenge: String, val remainingMillis: Long) {
+        private val submitted = mutableSetOf<String>()
+        fun reserve(code: String): Boolean = submitted.size < 16 && submitted.add(code)
+    }
     private suspend fun <T> storage(operation: () -> T): T = withContext(Dispatchers.Default) {
         lock.withLock { operation() }
     }
 
     internal suspend fun begin(owner: String): Attempt? = storage {
-        replies.value = null
+        discardReplies()
         val pair = GoogleSecrets.create() ?: return@storage null
         val value = GooglePkce.Pending(owner, now(), pair.first, pair.second).encode()
         val p = GooglePkce.decode(value, owner, now()) ?: return@storage null
@@ -101,17 +110,24 @@ object GoogleBrowser {
         val stored = GoogleSecrets.read()
         val fields = stored?.split('|', limit = 5)
         if (stored == null || (fields?.getOrNull(1) == owner && fields.getOrNull(3) == attempt.challenge)) {
-            replies.value = null
+            discardReplies()
             GoogleSecrets.replace(null)
         }
     }
 
     internal suspend fun await(owner: String, attempt: Attempt): GooglePkce.Exchange? {
-        val reply = replies.first { it != null } ?: return null
+        val reply = replies.receive()
         return storage {
             GooglePkce.claim(GoogleSecrets.read(), owner, now(), attempt.challenge, reply) {
-                replies.compareAndSet(reply, null) && GoogleSecrets.replace(null)
+                reply.authCode?.let(attempt::reserve) == true
             }
+        }
+    }
+
+    internal suspend fun complete(owner: String, attempt: Attempt): Boolean = storage {
+        GooglePkce.complete(GoogleSecrets.read(), owner, now(), attempt.challenge) {
+            discardReplies()
+            GoogleSecrets.replace(null)
         }
     }
 }

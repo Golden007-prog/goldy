@@ -80,6 +80,7 @@ android {
         create("review") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".review"
+            isDebuggable = false
             versionNameSuffix = "-review"
             matchingFallbacks += listOf("debug")
         }

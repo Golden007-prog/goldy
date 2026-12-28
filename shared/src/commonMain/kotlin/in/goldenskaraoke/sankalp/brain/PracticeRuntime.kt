@@ -9,6 +9,17 @@ object PracticeRuntime {
     fun install(handler: (String) -> String?) { invoke = handler }
 
     internal fun dispatch(request: String): String? = invoke?.invoke(request)
+
+    internal fun destination(text: String): Int? {
+        if (text.length > 160) return null
+        return runCatching {
+            val request = buildJsonObject { put("op", "exercise_link"); put("text", text) }
+            val data = dispatch(request.toString()) ?: return null
+            val result = Json.parseToJsonElement(data).jsonObject
+            if (result["ok"]?.jsonPrimitive?.booleanOrNull != true) return null
+            result["result"]?.jsonPrimitive?.intOrNull?.takeIf { it >= 0 }
+        }.getOrNull()
+    }
 }
 
 @Serializable

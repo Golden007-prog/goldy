@@ -105,6 +105,7 @@ fun GoogleSignInScreen(
     onRequestNativeGoogleSignIn: (((GoogleAssertion?) -> Unit) -> Unit)?,
     onToggleTheme: () -> Unit,
     onCancelSwitch: (() -> Unit)? = null,
+    reconnect: (() -> Unit)? = null,
     onSignedIn: (AuthSessionResult, UserOnboardingProfile?) -> Unit
 ) {
     val p = LocalGoldyPalette.current
@@ -124,22 +125,30 @@ fun GoogleSignInScreen(
 
     LaunchedEffect(pending) {
         val attempt = pending ?: return@LaunchedEffect
-        val grant = withTimeoutOrNull(attempt.remainingMillis) { GoogleBrowser.await(owner, attempt) }
-        if (pending !== attempt || !current()) return@LaunchedEffect
-        if (grant == null) {
-            GoogleBrowser.cancel(owner, attempt)
-            googleMessage = "Sign-in was cancelled or expired. Try Google again."
-        } else {
-            val (result, profile) = repo.exchangeGoogle(grant)
-            if (pending !== attempt || !current()) return@LaunchedEffect
-            if (result.ok) {
-                onSignedIn(result, profile)
-                return@LaunchedEffect
+        val finished = withTimeoutOrNull(attempt.remainingMillis) {
+            while (pending === attempt && current()) {
+                val grant = GoogleBrowser.await(owner, attempt)
+                if (pending !== attempt || !current()) return@withTimeoutOrNull false
+                if (grant != null) {
+                    val (result, profile) = repo.exchangeGoogle(grant)
+                    if (pending !== attempt || !current()) return@withTimeoutOrNull false
+                    if (result.ok && GoogleBrowser.complete(owner, attempt)) {
+                        if (pending === attempt && current()) onSignedIn(result, profile)
+                        return@withTimeoutOrNull true
+                    }
+                }
+                // An older browser tab may return after a new attempt was started.
+                // Keep waiting for the current link without replaying the previous code.
+                googleMessage = "That sign-in didn’t finish. Return to the latest Google tab or cancel and try again."
             }
-            googleMessage = "Couldn’t finish signing in. Check your connection and try Google again."
+            false
         }
-        pending = null
-        isBusy = false
+        if (finished == null && pending === attempt) {
+            GoogleBrowser.cancel(owner, attempt)
+            pending = null
+            isBusy = false
+            googleMessage = "Sign-in expired. Try Google again."
+        }
     }
 
     fun startBrowser() {
@@ -248,6 +257,11 @@ fun GoogleSignInScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (reconnect != null && !isBusy && !showAccountSheet) {
+                    Text("Couldn’t reconnect. Your saved items are still on this device.",
+                        color = p.muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    TextButton(onClick = reconnect) { Text("Try reconnecting", color = p.text) }
+                }
                 if (googleMessage.isNotBlank()) Text(googleMessage, fontSize = 13.sp, color = p.muted)
                 Button(
                     onClick = { startGoogleSignIn() },

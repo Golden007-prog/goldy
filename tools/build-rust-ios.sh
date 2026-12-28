@@ -30,5 +30,9 @@ grep -Fx '_goldy_dispatch' "$work/symbols" >/dev/null || {
     echo 'The Rust archive does not export goldy_dispatch.' >&2
     exit 1
 }
+grep -Fx '_goldy_microphone_check' "$work/symbols" >/dev/null || {
+    echo 'The Rust archive does not export goldy_microphone_check.' >&2
+    exit 1
+}
 mkdir -p "$BUILT_PRODUCTS_DIR/goldy-rust"
 cp "$library" "$BUILT_PRODUCTS_DIR/goldy-rust/"

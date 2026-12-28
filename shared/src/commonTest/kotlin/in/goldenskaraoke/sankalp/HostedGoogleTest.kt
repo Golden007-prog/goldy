@@ -54,7 +54,7 @@ class HostedGoogleTest {
         }
     }
 
-    @Test fun rejectedReturnDiscardsGrantWithoutShowingProviderText() {
+    @Test fun rejectedReturnDiscardsReplyWithoutShowingProviderText() {
         val reply = assertNotNull(GooglePkce.reply("$scheme?error=access_denied&error_description=private", 101))
         assertNull(reply.authCode)
         assertFalse("private" in reply.toString())
@@ -76,10 +76,11 @@ class HostedGoogleTest {
         assertNull(GooglePkce.claim(issued.encode(), owner, 101, challenge, reply) { false })
     }
 
-    @Test fun grantIsConsumedBeforeTheOnlyExchange() {
-        var stored: String? = issued.encode()
+    @Test fun eachReplyCanBeExchangedOnlyOnce() {
+        val stored = issued.encode()
+        val attempt = `in`.goldenskaraoke.sankalp.platform.GoogleBrowser.Attempt(challenge, 1200)
         val reply = assertNotNull(GooglePkce.reply("$callback?code=$code", 102))
-        fun claim() = GooglePkce.claim(stored, owner, 103, challenge, reply) { stored = null; true }
+        fun claim() = GooglePkce.claim(stored, owner, 103, challenge, reply) { attempt.reserve(code) }
         val grant = assertNotNull(claim())
         assertNull(claim())
         val request = HostedGoogle.body(grant)
@@ -87,6 +88,21 @@ class HostedGoogleTest {
         assertEquals(code, request.getValue("auth_code").jsonPrimitive.content)
         assertEquals(verifier, request.getValue("code_verifier").jsonPrimitive.content)
         assertFalse(verifier in grant.toString())
+    }
+
+    @Test fun staleBrowserReplyDoesNotDestroyTheNewVerifier() {
+        var stored: String? = issued.encode()
+        val attempt = `in`.goldenskaraoke.sankalp.platform.GoogleBrowser.Attempt(challenge, 1200)
+        fun grant(value: String) = GooglePkce.claim(stored, owner, 120, challenge,
+            GooglePkce.Reply(value, 115)) { attempt.reserve(value) }
+        assertNotNull(grant("older-grant-that-will-fail"))
+        assertNull(grant("older-grant-that-will-fail"))
+        // A rejected grant never reaches complete(). The second tab can still succeed.
+        assertNotNull(grant(code))
+        assertFalse(GooglePkce.complete(stored, owner, 121, "other") { error("wrong attempt") })
+        assertFalse(GooglePkce.complete(stored, "other", 121, challenge) { error("wrong account") })
+        assertTrue(GooglePkce.complete(stored, owner, 121, challenge) { stored = null; true })
+        assertNull(grant("new-attempt-after-completion"))
     }
 
     @Test fun initialInstallCanReturnWithoutAnOwner() {

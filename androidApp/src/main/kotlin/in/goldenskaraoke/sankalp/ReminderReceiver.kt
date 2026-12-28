@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import `in`.goldenskaraoke.sankalp.brain.ReminderPolicy
+import `in`.goldenskaraoke.sankalp.platform.AuthSessions
 import org.json.JSONObject
 import java.util.UUID
 
@@ -51,11 +52,7 @@ class ReminderReceiver : BroadcastReceiver() {
         private const val STORE = "goldy_pending_alerts"
         const val ROUTE = "goldy_goal_route"
 
-        fun currentOwner(context: Context): String? {
-            val prefs = context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
-            if (prefs.getString("auth_access_token", null).isNullOrBlank()) return null
-            return prefs.getString("auth_user_id", null)?.takeIf { it.isNotBlank() }
-        }
+        fun currentOwner(context: Context): String? = AuthSessions.currentOwner(context)
 
         private fun decode(raw: String?): Appointment? = runCatching {
             val obj = JSONObject(raw ?: return null)
@@ -131,7 +128,9 @@ class ReminderReceiver : BroadcastReceiver() {
             val prefs = app.getSharedPreferences(STORE, Context.MODE_PRIVATE)
             val old = decode(prefs.getString(item.key, null))
             // Arm first. A rejected replacement must leave the original reminder in place.
-            if (!arm(app, item)) return false
+            if (!arm(app, item)) {
+                return false
+            }
             if (!ReminderPolicy.canDeliver(owner, currentOwner(app)) ||
                 !prefs.edit().putString(item.key, item.encode()).commit()) {
                 disarm(app, item)

@@ -368,6 +368,7 @@ actual class PlatformBridge actual constructor() {
     }
 
     actual fun stopAllVoiceNow() {
+        PrivateLevelCheck.stop()
         runCatching { audioRecorder?.stop() }
         audioRecorder = null
         recordedUrl?.let { platform.Foundation.NSFileManager.defaultManager.removeItemAtURL(it, error = null) }

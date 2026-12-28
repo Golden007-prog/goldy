@@ -80,7 +80,15 @@ actual object AuthSessions {
                     Renewal.Status.INVALID -> return@withLock null
                     else -> Unit
                 }
-                val next = if (saved.refresh.isBlank()) null else exchange(saved)
+                val next = try {
+                    if (saved.refresh.isBlank()) null else exchange(saved)
+                } catch (_: Renewal.Rejected) {
+                    if (current()) {
+                        clear(bridge)
+                        Renewal.rejected.value++
+                    }
+                    return@withLock null
+                }
                 // Sign-out or account replacement can proceed immediately while Ktor is suspended.
                 if (!current()) return@withLock null
                 if (next != null) {
@@ -101,9 +109,14 @@ actual object AuthSessions {
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject { put("refresh_token", session.refresh) }.toString())
             }
-            if (response.status.value !in 200..299) return null
-            val updated = Renewal.parse(response.bodyAsText(), session.owner, now()) ?: return null
+            val status = response.status.value
+            val raw = response.bodyAsText()
+            if (Renewal.definitiveRejection(status, raw)) throw Renewal.Rejected()
+            if (status !in 200..299) return null
+            val updated = Renewal.parse(raw, session.owner, now()) ?: return null
             DeviceSession.of(session.owner, updated.access, updated.refresh)
+        } catch (rejected: Renewal.Rejected) {
+            throw rejected
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

@@ -100,8 +100,7 @@ actual object NoticeAccess {
     }
 
     private fun owner(bridge: PlatformBridge): String? =
-        bridge.getLocalPref("auth_user_id").takeIf { it.isNotBlank() &&
-            bridge.getLocalPref("auth_access_token").isNotBlank() }
+        app()?.let(AuthSessions::currentOwner)?.takeIf { it == bridge.getLocalPref("auth_user_id") }
 
     private fun key(account: String) = "notice_rules_v1_$account"
 

@@ -37,3 +37,7 @@ fun installRustLocal(handler: (String, String) -> String?) {
 fun installRustExercises(handler: (String) -> String?) {
     `in`.goldenskaraoke.sankalp.brain.PracticeRuntime.install(handler)
 }
+
+fun installPrivateCheck(handler: (String) -> String) {
+    `in`.goldenskaraoke.sankalp.platform.PrivateLevelCheck.install(handler)
+}
