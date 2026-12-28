@@ -15,9 +15,25 @@ jobs:
   ios:
     # Use only the standard public-repository Apple Silicon runner. No signing environment.
     if: github.repository == 'Golden007-prog/goldy' && github.event.repository.private == false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: iphoneos
+            triple: arm64-apple-ios16.2
+            target: iosArm64
+            task: linkReleaseFrameworkIosArm64
+          - sdk: iphonesimulator
+            triple: arm64-apple-ios16.2-simulator
+            target: iosSimulatorArm64
+            task: linkReleaseFrameworkIosSimulatorArm64
     runs-on: macos-15
     timeout-minutes: 90
     env:
+      GOLDY_SDK: ${{ matrix.sdk }}
+      GOLDY_APPLE_TARGET: ${{ matrix.target }}
+      GOLDY_LINK_TASK: ${{ matrix.task }}
+      GOLDY_TRIPLE: ${{ matrix.triple }}
       # Kotlin/Native 2.1.0 ships Apple bindings built with Xcode 16.0 / iOS 18.0.
       DEVELOPER_DIR: /Applications/Xcode_16.0.app/Contents/Developer
       SIMULATOR_DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -64,17 +80,24 @@ jobs:
           )
           bash tools/rust-setup.sh
 
-      - name: Link both Kotlin frameworks for ARM64
+      - name: Type-check the native login, Rust ABI and microphone sheet
+        run: |
+          set -euo pipefail
+          xcrun swiftc -typecheck -swift-version 5 -target "$GOLDY_TRIPLE" \
+            -sdk "$(xcrun --sdk "$GOLDY_SDK" --show-sdk-path)" \
+            -import-objc-header rust/goldy.h \
+            iosApp/GoldenSankalp/{GoldyRust,PrivateMicCheck,GoogleLoginStorage}.swift
+
+      - name: Link the Kotlin framework for this ARM64 destination
         id: frameworks
         run: |
           set -euo pipefail
           "$GOLDY_TOOLS/gradle-8.12/bin/gradle" --no-daemon --no-parallel --max-workers=1 \
-            :shared:linkReleaseFrameworkIosArm64 :shared:linkReleaseFrameworkIosSimulatorArm64
-          for target in iosArm64 iosSimulatorArm64; do
-            xcrun lipo "shared/build/bin/$target/releaseFramework/SankalpShared.framework/SankalpShared" -verify_arch arm64
-          done
+            ":shared:$GOLDY_LINK_TASK"
+          xcrun lipo "shared/build/bin/$GOLDY_APPLE_TARGET/releaseFramework/SankalpShared.framework/SankalpShared" -verify_arch arm64
 
       - name: Run the Kotlin tests on an installed iOS 18 simulator
+        if: matrix.sdk == 'iphonesimulator'
         run: |
           set -euo pipefail
           # The macos-15 image includes an iOS 18.5 or 18.6 runtime, not an 18.0 runtime.
@@ -120,27 +143,26 @@ jobs:
               sys.exit("No successful iOS simulator run.")
           PY
 
-      - name: Verify unsigned device and simulator apps with their extensions
+      - name: Verify the unsigned app and its extensions
         if: ${{ !cancelled() && steps.frameworks.outcome == 'success' }}
         env:
           CARGO_NET_OFFLINE: 'true'
         run: |
           set -euo pipefail
           cd iosApp
-          for sdk in iphoneos iphonesimulator; do
-            if [[ "$sdk" == iphonesimulator ]]; then
-              destination="generic/platform=iOS Simulator"
-              sed 's@bin/iosArm64/@bin/iosSimulatorArm64/@g' project.yml > project-check.yml
-            else
-              destination="generic/platform=iOS"
-              cp project.yml project-check.yml
-            fi
-            "$GOLDY_TOOLS/xcodegen/bin/xcodegen" generate --spec project-check.yml
-            git diff --exit-code -- '*/Info.plist' project.yml
-            xcodebuild -project GoldenSankalp.xcodeproj -scheme GoldenSankalp -configuration Release \
-              -sdk "$sdk" -destination "$destination" -derivedDataPath "$RUNNER_TEMP/build-$sdk" \
-              ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
-            app="$RUNNER_TEMP/build-$sdk/Build/Products/Release-$sdk/GoldenSankalp.app"
-            python3 -B ../tools/goldy_release.py verify-ios "$app"
-            xcrun lipo "$app/GoldenSankalp" -verify_arch arm64
-          done
+          sdk="$GOLDY_SDK"
+          if [[ "$sdk" == iphonesimulator ]]; then
+            destination="generic/platform=iOS Simulator"
+            sed 's@bin/iosArm64/@bin/iosSimulatorArm64/@g' project.yml > project-check.yml
+          else
+            destination="generic/platform=iOS"
+            cp project.yml project-check.yml
+          fi
+          "$GOLDY_TOOLS/xcodegen/bin/xcodegen" generate --spec project-check.yml
+          git diff --exit-code -- '*/Info.plist' project.yml
+          xcodebuild -project GoldenSankalp.xcodeproj -scheme GoldenSankalp -configuration Release \
+            -sdk "$sdk" -destination "$destination" -derivedDataPath "$RUNNER_TEMP/build-$sdk" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$RUNNER_TEMP/build-$sdk/Build/Products/Release-$sdk/GoldenSankalp.app"
+          python3 -B ../tools/goldy_release.py verify-ios "$app"
+          xcrun lipo "$app/GoldenSankalp" -verify_arch arm64
