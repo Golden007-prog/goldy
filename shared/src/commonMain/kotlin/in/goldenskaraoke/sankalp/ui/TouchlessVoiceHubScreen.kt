@@ -211,7 +211,7 @@ fun TouchlessVoiceHubScreen(
         cloneBusy = true
         enrollmentJob = scope.launch {
             try {
-                val enrolled = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.Default) {
+                val enrolled = runVoiceCheck {
                     current(false) && bridge.enrollOwnerVoice(wav, reading.share)
                 }
                 ensureActive()
@@ -665,7 +665,7 @@ fun TouchlessVoiceHubScreen(
                     cloneStatus = "Checking the saved reading on this phone…"
                     enrollmentJob = scope.launch {
                         try {
-                            val ready = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.Default) {
+                            val ready = runVoiceCheck {
                                 bridge.getLocalPref("auth_user_id") == owner && bridge.refreshOwnerVoice()
                             }
                             ensureActive()
