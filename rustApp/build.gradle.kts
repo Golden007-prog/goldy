@@ -20,6 +20,15 @@ android {
         versionName = releaseMetadata.getProperty("MARKETING_VERSION")
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
+    // Separate test package. The offline preview cannot access the network.
+    buildTypes {
+        create("connected") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".connected"
+            versionNameSuffix = "-review"
+            isDebuggable = false
+        }
+    }
     sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("rust-jni"))
     packaging { jniLibs.useLegacyPackaging = true }
 }

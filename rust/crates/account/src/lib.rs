@@ -1,6 +1,8 @@
 //! Device-local authorization-code flow. Never consume credentials from a link.
 //! Only the pinned Supabase HTTPS endpoint can supply a new or renewed session.
 #![forbid(unsafe_code)]
+mod answer;
+pub mod flow;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
@@ -254,6 +256,7 @@ fn client() -> Result<reqwest::Client, Failure> {
     }
     reqwest::Client::builder()
         .https_only(true)
+        .retry(reqwest::retry::never())
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(18))
         .connect_timeout(Duration::from_secs(8))
@@ -274,9 +277,14 @@ impl Grant {
         }
     }
     /// Run on a worker thread. There is no caller-provided URL or authorization header.
-    pub fn exchange(mut self, now: u64) -> Result<Session, Failure> {
-        runtime()?.block_on(async {
-            let mut response = client()?
+    pub fn exchange(mut self, now: u64, valid: impl Fn() -> bool) -> Result<Session, Failure> {
+        let rt = runtime()?;
+        let result = rt.block_on(cancel_on_change(&valid, async {
+            let client = client()?;
+            if !valid() {
+                return Err(Failure::Cancelled);
+            }
+            let mut response = client
                 .post(format!("{PROJECT}{}", self.path()))
                 .header("apikey", PUBLIC.trim())
                 .header("Content-Type", "application/json")
@@ -299,8 +307,27 @@ impl Grant {
                 reply.extend_from_slice(&data);
             }
             parse_reply(&reply, self.expected.as_deref(), now)
-        })
+        }));
+        rt.shutdown_timeout(Duration::from_millis(25));
+        result
     }
+}
+
+// Poll the same future throughout. A timeout tick must never resend an OAuth grant.
+async fn cancel_on_change<T>(
+    valid: impl Fn() -> bool,
+    task: impl std::future::Future<Output = Result<T, Failure>>,
+) -> Result<T, Failure> {
+    let mut task = std::pin::pin!(task);
+    while valid() {
+        if let Ok(result) = tokio::time::timeout(Duration::from_millis(40), task.as_mut()).await {
+            if valid() {
+                return result;
+            }
+            break;
+        }
+    }
+    Err(Failure::Cancelled)
 }
 impl Session {
     /// Device logout clears local state before requesting revocation. Other

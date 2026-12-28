@@ -85,3 +85,27 @@ fn closing_the_system_editor_only_updates_the_active_draft() {
     app.stop();
     assert!(app.query.is_empty());
 }
+
+#[test]
+fn guest_and_two_google_users_cannot_read_one_anothers_snapshots() {
+    let dir = std::env::temp_dir().join(format!(
+        "goldy-rust-account-{}-{}",
+        std::process::id(),
+        unix_ms()
+    ));
+    let a = "20a9c822-3921-4455-b745-fbf05c66b3a4";
+    let b = "438623b1-72ad-46de-b897-e96ca8da1a47";
+    let mut alice = Client::for_owner(Some(dir.clone()), a);
+    alice.session.account.cursor.enabled = true;
+    alice.session.account.assistant.settings.dark_mode = true;
+    alice.save().unwrap();
+    assert!(storage::load_for(&dir, b).is_none());
+    assert!(storage::load_for(&dir, OWNER).is_none());
+    let reopened = Client::for_owner(Some(dir.clone()), a);
+    assert_eq!(reopened.session.owner(), a);
+    assert!(reopened.session.account.cursor.enabled);
+    assert_eq!(reopened.mode, Mode::Guide);
+    assert!(reopened.selection.is_none());
+    std::fs::remove_file(dir.join("goldy.json")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

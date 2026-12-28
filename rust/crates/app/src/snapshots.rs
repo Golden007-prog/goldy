@@ -107,6 +107,15 @@ fn frame(
                 ..Default::default()
             },
             |ctx| {
+                if page == usize::MAX {
+                    ctx.set_visuals(if dark {
+                        egui::Visuals::dark()
+                    } else {
+                        egui::Visuals::light()
+                    });
+                    login::show(ctx, login::Phase::Welcome, "");
+                    return;
+                }
                 client.render(ctx);
                 if index == 0 && page == PRACTICE {
                     client.submit("Point to Search", ctx)
@@ -206,6 +215,28 @@ fn task_browser_point_and_draft_are_distinct_in_both_palettes() {
                 )));
             }
             previous = Some(image);
+        }
+    }
+}
+
+#[test]
+fn private_google_entry_matches_native_mobile_size() {
+    let out = std::env::var_os("GOLDY_SCREENSHOTS").map(PathBuf::from);
+    for dark in [false, true] {
+        let image = frame(usize::MAX, dark, 390, 844, None);
+        let contrast = image
+            .pixels
+            .chunks_exact(3)
+            .filter(|p| if dark { p[0] > 200 } else { p[0] < 50 })
+            .count();
+        assert!(contrast > 1000);
+        if let Some(dir) = &out {
+            std::fs::create_dir_all(dir).unwrap();
+            image.save(&dir.join(if dark {
+                "login-dark.png"
+            } else {
+                "login-light.png"
+            }));
         }
     }
 }

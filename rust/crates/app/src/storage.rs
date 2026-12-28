@@ -1,6 +1,8 @@
 //! One private, atomically replaced snapshot. Keep the automatic zone dynamic:
 //! a saved UTC offset means the user explicitly selected a fixed offset.
-use super::{Goldy, OWNER};
+use super::Goldy;
+#[cfg(test)]
+use super::OWNER;
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read, Write},
@@ -23,7 +25,11 @@ pub(super) fn resolve_offset(
         .filter(|n| OFFSET_RANGE.contains(n))
 }
 
-pub(super) fn load(dir: &Path) -> Option<(Goldy, Option<i32>)> {
+#[cfg(test)]
+fn load(dir: &Path) -> Option<(Goldy, Option<i32>)> {
+    load_for(dir, OWNER)
+}
+pub(super) fn load_for(dir: &Path, owner: &str) -> Option<(Goldy, Option<i32>)> {
     // Leave bounded room for the optional local field above the core's limit.
     const LIMIT: usize = goldy_core::MAX_REQUEST + 64;
     let mut data = String::new();
@@ -39,13 +45,13 @@ pub(super) fn load(dir: &Path) -> Option<(Goldy, Option<i32>)> {
     // Strip only the local UI setting. The core still validates the account,
     // schema, owner and bounds, including legacy snapshots without this key.
     let Some(raw) = document.as_object_mut()?.remove(OVERRIDE) else {
-        return Some((Goldy::restore(OWNER, &data).ok()?, None));
+        return Some((Goldy::restore(owner, &data).ok()?, None));
     };
     let offset = raw
         .as_i64()
         .and_then(|n| i32::try_from(n).ok())
         .filter(|n| OFFSET_RANGE.contains(n));
-    Some((Goldy::restore(OWNER, &document.to_string()).ok()?, offset))
+    Some((Goldy::restore(owner, &document.to_string()).ok()?, offset))
 }
 
 pub(super) fn save(dir: &Path, session: &Goldy, manual: Option<i32>) -> Result<(), &'static str> {

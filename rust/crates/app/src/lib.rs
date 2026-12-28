@@ -11,14 +11,24 @@ use std::{
 };
 
 #[cfg(target_os = "android")]
+mod account_device;
+#[cfg(target_os = "android")]
+mod connected;
+#[cfg(target_os = "android")]
 mod editor;
 mod fonts;
 mod library;
+#[cfg(any(target_os = "android", test))]
+mod login;
 #[cfg(target_os = "android")]
 mod mic;
 #[cfg(all(test, not(target_os = "android")))]
 #[path = "test_mic.rs"]
 mod mic;
+#[cfg(any(test, target_os = "android"))]
+mod question;
+#[cfg(any(test, target_os = "android"))]
+use question::Question;
 mod storage;
 #[cfg(any(test, target_os = "android"))]
 mod studio;
@@ -66,10 +76,7 @@ pub fn android_main(app: android_activity::AndroidApp) {
         options,
         Box::new(move |cc| {
             fonts::load(&cc.egui_ctx);
-            let mut client = Client::new(directory);
-            client.editor = Some(editor::Editor::new(app.clone()));
-            client.studio = Some(studio::Studio::new(mic::Mic::new(app)));
-            Ok(Box::new(client))
+            Ok(Box::new(connected::AndroidHost::new(app, directory)))
         }),
     );
 }
@@ -91,10 +98,16 @@ impl Field {
 }
 struct Client {
     #[cfg(target_os = "android")]
+    login_caption: Option<String>,
+    #[cfg(target_os = "android")]
+    account_requested: bool,
+    #[cfg(target_os = "android")]
     editor: Option<editor::Editor>,
     #[cfg(any(test, target_os = "android"))]
     studio: Option<studio::Studio>,
     session: Goldy,
+    #[cfg(any(test, target_os = "android"))]
+    question: Question,
     page: usize,
     since: Instant,
     query: String,
@@ -122,10 +135,13 @@ fn unix_ms() -> i64 {
 
 impl Client {
     fn new(directory: Option<PathBuf>) -> Self {
+        Self::for_owner(directory, OWNER)
+    }
+    fn for_owner(directory: Option<PathBuf>, owner: &str) -> Self {
         let (mut session, clock_override) = directory
             .as_deref()
-            .and_then(storage::load)
-            .unwrap_or_else(|| (Goldy::new(OWNER).expect("stable local identity"), None));
+            .and_then(|path| storage::load_for(path, owner))
+            .unwrap_or_else(|| (Goldy::new(owner).expect("stable local identity"), None));
         let mode = if session.account.cursor.enabled {
             Mode::Guide
         } else {
@@ -137,8 +153,14 @@ impl Client {
             #[cfg(any(test, target_os = "android"))]
             studio: None,
             #[cfg(target_os = "android")]
+            login_caption: None,
+            #[cfg(target_os = "android")]
+            account_requested: false,
+            #[cfg(target_os = "android")]
             editor: None,
             session,
+            #[cfg(any(test, target_os = "android"))]
+            question: Question::Idle,
             page: HOME,
             since: Instant::now(),
             query: String::new(),
@@ -161,6 +183,10 @@ impl Client {
         self.since.elapsed().as_millis() as u64
     }
     fn change_page(&mut self, page: usize) {
+        #[cfg(any(test, target_os = "android"))]
+        {
+            self.question = Question::Idle;
+        }
         #[cfg(target_os = "android")]
         if let Some(editor) = self.editor.as_mut() {
             editor.cancel();
@@ -299,7 +325,7 @@ impl Client {
     }
     fn screen(&self, full: egui::Rect) -> cursor::Screen {
         cursor::Screen {
-            owner: OWNER.into(),
+            owner: self.session.owner().into(),
             app: cursor::App::Goldy,
             mode: self.mode,
             window_id: 1,
@@ -314,6 +340,10 @@ impl Client {
         }
     }
     fn submit(&mut self, text: &str, ctx: &egui::Context) {
+        #[cfg(any(test, target_os = "android"))]
+        {
+            self.question = Question::Idle;
+        }
         // Task commands are confined to the in-memory practice screen.
         if self.page == TASKS {
             self.submit_task(text);
@@ -333,6 +363,15 @@ impl Client {
                 self.message = goldy_core::policy::MANUAL.into();
                 return;
             }
+        }
+        if self.page == HOME
+            && let Some(id) = goldy_core::exercises::destination(text)
+        {
+            self.change_page(TASKS);
+            if id != 0 {
+                self.tasks.begin(id);
+            }
+            return;
         }
         if self.page == PRACTICE
             && self.lesson.paused
@@ -439,6 +478,14 @@ impl Client {
             }
         }
         self.message = if result.kind == "unhandled" {
+            #[cfg(any(test, target_os = "android"))]
+            {
+                self.question = Question::offer(text, self.session.owner(), self.page);
+                if matches!(self.question, Question::Offer(_)) {
+                    self.message.clear();
+                    return;
+                }
+            }
             "Try a local calculation, goal or reminder.".into()
         } else {
             result.text
@@ -719,6 +766,25 @@ impl Client {
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
+        #[cfg(target_os = "android")]
+        if let Some(email) = self.login_caption.as_deref() {
+            ui.heading("Account");
+            let guest = email.is_empty();
+            ui.label(if guest { "Using Goldy offline" } else { email });
+            if row(
+                ui,
+                if guest {
+                    "Continue with Google"
+                } else {
+                    "Sign out on this phone"
+                },
+            )
+            .clicked()
+            {
+                self.account_requested = true;
+            }
+            ui.add_space(12.);
+        }
         ui.heading("Display and language");
         let settings = &mut self.session.account.assistant.settings;
         ui.checkbox(&mut settings.dark_mode, "Dark theme");
@@ -846,6 +912,10 @@ impl Client {
         self.targets.clear();
         if ctx.input(|i| !i.focused || i.key_pressed(egui::Key::Escape)) {
             self.selection = None;
+            #[cfg(any(test, target_os = "android"))]
+            {
+                self.question = Question::Idle;
+            }
         }
         egui::TopBottomPanel::top("top")
             .show_separator_line(false)
@@ -923,6 +993,8 @@ impl Client {
                     area = area.vertical_scroll_offset(0.);
                 }
                 area.show(ui, |ui| {
+                    #[cfg(any(test, target_os = "android"))]
+                    self.question_ui(ui);
                     if !self.message.is_empty() {
                         egui::Frame::new()
                             .fill(soft)

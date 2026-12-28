@@ -1,6 +1,6 @@
 use super::*;
 const ID: &str = "13ec6812-8882-4ed7-bad7-1191827f80ef";
-fn fixture() -> serde_json::Value {
+pub(super) fn fixture() -> serde_json::Value {
     json!({"access_token":"access.placeholder.signature","refresh_token":"fixture.rotate.me","token_type":"bearer","expires_in":3600,
         "user":{"id":ID,"email":"reader@example.invalid","email_confirmed_at":"2025-01-01T00:00:00Z","is_anonymous":false,
            "app_metadata":{"provider":"google","providers":["google"]}}})
@@ -80,4 +80,23 @@ fn only_confirmed_google_identity_from_a_complete_exchange() {
             "{path}"
         );
     }
+}
+
+#[test]
+fn cancelling_browser_exchange_drops_a_stalled_request_without_retry() {
+    use std::cell::Cell;
+    let checks = Cell::new(0);
+    let sends = Cell::new(0);
+    let status = runtime().unwrap().block_on(cancel_on_change(
+        || {
+            checks.set(checks.get() + 1);
+            checks.get() < 3
+        },
+        async {
+            sends.set(sends.get() + 1);
+            std::future::pending::<Result<(), Failure>>().await
+        },
+    ));
+    assert_eq!(status, Err(Failure::Cancelled));
+    assert_eq!(sends.get(), 1);
 }

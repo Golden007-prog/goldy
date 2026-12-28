@@ -3,7 +3,7 @@ val appOnly = project.name == "rustApp"
 val native = tasks.register<Exec>("compileGoldyRust") {
     val cargo = rootProject.file("rust/crates")
     inputs.files(rootProject.file("Cargo.lock"), rootProject.file("Cargo.toml"),
-        rootProject.file("release.xcconfig"), rootProject.file("tools/build_goldy_rust.py"),
+        rootProject.file("release.xcconfig"), rootProject.file("rust/public/supabase-key.txt"), rootProject.file("tools/build_goldy_rust.py"),
         rootProject.fileTree(cargo) { include("**/*.rs", "**/*.toml", "**/*.tsv", "**/*.json", "**/*.txt") })
     if (appOnly) inputs.dir(rootProject.file("androidApp/src/main/assets/speaker"))
     outputs.dir(layout.buildDirectory.dir("rust-jni"))
