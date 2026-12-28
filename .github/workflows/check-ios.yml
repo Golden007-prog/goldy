@@ -1,44 +1,146 @@
 name: Check native iOS builds without publishing
+
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: goldy-ios-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ios:
+    # Use only the standard public-repository Apple Silicon runner. No signing environment.
+    if: github.repository == 'Golden007-prog/goldy' && github.event.repository.private == false
     runs-on: macos-15
     timeout-minutes: 90
+    env:
+      # Kotlin/Native 2.1.0 ships Apple bindings built with Xcode 16.0 / iOS 18.0.
+      DEVELOPER_DIR: /Applications/Xcode_16.0.app/Contents/Developer
+      SIMULATOR_DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify tools and build Kotlin frameworks
+      - name: Verify the toolchain and prepare locked Rust dependencies
         run: |
           set -euo pipefail
-          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 https://services.gradle.org/distributions/gradle-8.12-bin.zip -o gradle.zip
-          echo '7a00d51fb93147819aab76024feece20b6b84e420694101f276be952e08bef03  gradle.zip' | shasum -a 256 -c -
-          unzip -q gradle.zip
-          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
-          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
-          unzip -q xcodegen.zip
+          [[ "$(uname -m)" == arm64 ]]
+          if [[ ! -x "$DEVELOPER_DIR/usr/bin/xcodebuild" ]]; then
+            export DEVELOPER_DIR="$(xcode-select -p)"
+            if [[ -x "$SIMULATOR_DEVELOPER_DIR/usr/bin/xcodebuild" ]]; then
+              export DEVELOPER_DIR="$SIMULATOR_DEVELOPER_DIR"
+            fi
+          fi
+          if [[ ! -x "$SIMULATOR_DEVELOPER_DIR/usr/bin/simctl" ]]; then
+            export SIMULATOR_DEVELOPER_DIR="$DEVELOPER_DIR"
+          fi
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          echo "SIMULATOR_DEVELOPER_DIR=$SIMULATOR_DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          java -version
+          # Use a clean temporary tool directory outside the untrusted checkout.
+          tools=$(mktemp -d "$RUNNER_TEMP/goldy-ios.XXXXXXXX")
+          echo "GOLDY_TOOLS=$tools" >> "$GITHUB_ENV"
+          (
+            cd "$tools"
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 https://services.gradle.org/distributions/gradle-8.12-bin.zip -o gradle.zip
+            echo '7a00d51fb93147819aab76024feece20b6b84e420694101f276be952e08bef03  gradle.zip' | shasum -a 256 -c -
+            unzip -q gradle.zip
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+            echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+            unzip -q xcodegen.zip
+            xcodegen/bin/xcodegen --version
+            gradle-8.12/bin/gradle --version
+          )
           bash tools/rust-setup.sh
-          gradle-8.12/bin/gradle :shared:linkReleaseFrameworkIosArm64 :shared:linkReleaseFrameworkIosSimulatorArm64 :shared:iosSimulatorArm64Test --no-daemon --max-workers=2
-      - name: Compile the app and extensions for device and simulator
+
+      - name: Link both Kotlin frameworks for ARM64
+        id: frameworks
+        run: |
+          set -euo pipefail
+          "$GOLDY_TOOLS/gradle-8.12/bin/gradle" --no-daemon --no-parallel --max-workers=1 \
+            :shared:linkReleaseFrameworkIosArm64 :shared:linkReleaseFrameworkIosSimulatorArm64
+          for target in iosArm64 iosSimulatorArm64; do
+            xcrun lipo "shared/build/bin/$target/releaseFramework/SankalpShared.framework/SankalpShared" -verify_arch arm64
+          done
+
+      - name: Run the Kotlin tests on an installed iOS 18 simulator
+        run: |
+          set -euo pipefail
+          # The macos-15 image includes an iOS 18.5 or 18.6 runtime, not an 18.0 runtime.
+          # Keep the compiler SDK fixed. Point only simctl at the matching runtime tools.
+          DEVELOPER_DIR="$SIMULATOR_DEVELOPER_DIR" xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          device=$(python3 - "$RUNNER_TEMP/devices.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as source:
+              devices = json.load(source)["devices"]
+          iphones = [d["udid"] for runtime in sorted(devices)
+                     if runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-18-")
+                     for d in devices[runtime] if d["name"].startswith("iPhone") and d.get("isAvailable")]
+          if not iphones:
+              sys.exit("A preinstalled iOS 18 iPhone simulator is required.")
+          print(iphones[0])
+          PY
+          )
+          export GOLDY_TEST_DEVICE="$device"
+          cat > "$RUNNER_TEMP/ios-test.gradle" <<'GROOVY'
+          gradle.beforeProject { p ->
+              if (p.path == ':shared') {
+                  p.tasks.configureEach { t ->
+                      if (t.name == 'iosSimulatorArm64Test') {
+                          t.device.set(System.getenv('GOLDY_TEST_DEVICE'))
+                          t.standalone.set(true)
+                          t.environment('DEVELOPER_DIR', System.getenv('SIMULATOR_DEVELOPER_DIR'))
+                      }
+                  }
+              }
+          }
+          GROOVY
+          "$GOLDY_TOOLS/gradle-8.12/bin/gradle" --no-daemon --no-parallel --max-workers=1 \
+            --init-script "$RUNNER_TEMP/ios-test.gradle" :shared:iosSimulatorArm64Test
+          python3 -B - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "tools")
+          from test_report import summarize
+          suites = summarize(Path("shared/build/test-results/iosSimulatorArm64Test").glob("TEST-*.xml"))
+          counts = {key: sum(s[key] for s in suites) for key in ("passed", "failed", "errored", "skipped", "timed_out")}
+          print("iOS simulator", counts)
+          if not counts["passed"] or counts["failed"] or counts["errored"] or counts["timed_out"]:
+              sys.exit("No successful iOS simulator run.")
+          PY
+
+      - name: Verify unsigned device and simulator apps with their extensions
+        if: ${{ !cancelled() && steps.frameworks.outcome == 'success' }}
+        env:
+          CARGO_NET_OFFLINE: 'true'
         run: |
           set -euo pipefail
           cd iosApp
           for sdk in iphoneos iphonesimulator; do
             if [[ "$sdk" == iphonesimulator ]]; then
-              sed -i '' 's@bin/iosArm64/@bin/iosSimulatorArm64/@g' project.yml
+              destination="generic/platform=iOS Simulator"
+              sed 's@bin/iosArm64/@bin/iosSimulatorArm64/@g' project.yml > project-check.yml
+            else
+              destination="generic/platform=iOS"
+              cp project.yml project-check.yml
             fi
-            ../xcodegen/bin/xcodegen generate
-            git diff --exit-code -- '*/Info.plist'
+            "$GOLDY_TOOLS/xcodegen/bin/xcodegen" generate --spec project-check.yml
+            git diff --exit-code -- '*/Info.plist' project.yml
             xcodebuild -project GoldenSankalp.xcodeproj -scheme GoldenSankalp -configuration Release \
-              -sdk "$sdk" -derivedDataPath "build/$sdk" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
-            python3 -B ../tools/goldy_release.py verify-ios "build/$sdk/Build/Products/Release-$sdk/GoldenSankalp.app"
+              -sdk "$sdk" -destination "$destination" -derivedDataPath "$RUNNER_TEMP/build-$sdk" \
+              ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+            app="$RUNNER_TEMP/build-$sdk/Build/Products/Release-$sdk/GoldenSankalp.app"
+            python3 -B ../tools/goldy_release.py verify-ios "$app"
+            xcrun lipo "$app/GoldenSankalp" -verify_arch arm64
           done
