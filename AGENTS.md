@@ -1,4 +1,4 @@
-# AGENTS.md — Goldy v5.5.0 candidate · Monochrome Motion AI Companion (`Golden007-prog/goldy`)
+# AGENTS.md — Goldy v5.6.0 candidate · Monochrome Motion AI Companion (`Golden007-prog/goldy`)
 
 Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 

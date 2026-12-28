@@ -9,7 +9,7 @@ import zipfile
 
 SOURCES = (
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "release.xcconfig",
-    "rust/crates", "rust/goldy.h", "rust/android.gradle.kts", "rustApp",
+    "rust/crates", "rust/public/supabase-key.txt", "rust/goldy.h", "rust/android.gradle.kts", "rustApp",
     "tools/build_goldy_rust.py", "vercel-portal/public", "androidApp/src/main/assets/speaker",
     "settings.gradle.kts", "build.gradle.kts", "gradle.properties", "rust/STANDALONE.md",
     "supabase/functions/goal-companion/documents.ts", "supabase/functions/goal-practice/routines.ts",
