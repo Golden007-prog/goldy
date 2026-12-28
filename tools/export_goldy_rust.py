@@ -10,7 +10,8 @@ import zipfile
 SOURCES = (
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "release.xcconfig",
     "rust/crates", "rust/public/supabase-key.txt", "rust/goldy.h", "rust/android.gradle.kts", "rustApp",
-    "tools/build_goldy_rust.py", "vercel-portal/public", "androidApp/src/main/assets/speaker",
+    "tools/build_goldy_rust.py", "tools/export_exercises.py", "tools/check_exercises.mjs",
+    "rust/edge/runtime.mjs", "rust/edge/exercises.html.in", "vercel-portal/public", "androidApp/src/main/assets/speaker",
     "settings.gradle.kts", "build.gradle.kts", "gradle.properties", "rust/STANDALONE.md",
     "supabase/functions/goal-companion/documents.ts", "supabase/functions/goal-practice/routines.ts",
     "docs/RUST_SERVICES.md",
@@ -45,7 +46,8 @@ def package(dest):
         timestamp = archive.infolist()[0].date_time
         files = {
             n: archive.read(n) for n in archive.namelist()
-            if not n.endswith(("/", ".java", "compare_android.sh")) and not n.startswith("supabase/")
+            if not n.endswith(("/", "compare_android.sh")) and not n.startswith("supabase/")
+            and (not n.endswith(".java") or n == "rustApp/src/connected/java/in/goldenskaraoke/goldy/rust/GoldyActivity.java")
         }
         catalogs(files, archive)
     files["settings.gradle.kts"] = (files["settings.gradle.kts"].split(b"rootProject.name")[0] +

@@ -31,7 +31,7 @@ export NO_COLOR=1
 run_check edge deno test --cached-only --frozen --node-modules-dir=none --junit-path="$out/edge.xml" "${edge[@]}"
 run_check report python3 -B tools/test_report.py "$out" --fixture
 run_check types deno check --cached-only --frozen --node-modules-dir=none supabase/functions/*/index.ts
-run_check android gradle :androidApp:lintDebug :shared:lintDebug :androidApp:assemblePreview \
+run_check android gradle :androidApp:assembleReview :androidApp:lintReview :androidApp:lintDebug :shared:lintDebug :androidApp:assemblePreview \
     :androidApp:assembleDebugAndroidTest :cursorFixture:lintDebug :cursorFixture:assembleDebugAndroidTest "${flags[@]}"
 run_check contracts python3 -B tools/check_offline_contracts.py --postgres
 run_check portal node --input-type=module --check < vercel-portal/api/og.js

@@ -22,6 +22,14 @@ CASES=[
     {"op":"practice","owner":"demo","commands":["Show the cursor","Point to Search","The second one","No, the one above","Tap it","Type photosynthesis","Replace it with plant respiration","Goldy stop"]},
     {"op":"typed","owner":"demo","text":"open wallet","verified":True,"now_ms":0,"offset_minutes":0},
     {"op":"cursor","request":{"op":"parse","text":"দ্বিতীয়টা দেখাও","active":True}},
+    {"op":"exercises","query":"#62370"},
+    {"op":"exercise","id":1,"commands":["Hey Goldy, point to Search","A little left","Tap that","Create draft"]},
+    {"op":"exercise_step","text":"একটু বামে"},
+    {"op":"exercise","id":1,"commands":["Point to Search","A little left","I’ll take over","Tap that","Goldy stop","Tap that"]},
+    {"op":"exercise","id":1,"commands":["The first one","Tap that"],"verified":True},
+    {"op":"google_auth_session","idToken":"invalid"},
+    {"op":"exercise_link","text":"Try task 1"},
+    {"op":"exercise_link","text":"Try task 1 and press send"},
 ]
 
 lib=ctypes.CDLL(str(LIB))
@@ -45,6 +53,19 @@ assert answers[6]['result']['difference_paise']==2000
 assert answers[7]['result'][-2]['draft']=='plant respiration'
 assert answers[8]['ok'] is False
 assert answers[1]['result']['answer']
+assert answers[10]['result']['available']==62370 and answers[10]['result']['items'][0]['id']==62370
+assert answers[11]['result']['effects']==2 and 'Fractions' in answers[11]['result']['output']
+assert answers[12]['result']=='A little left'
+assert answers[13]['result']['stopped'] and answers[13]['result']['effects']==0
+assert not answers[14]['ok'] and not answers[15]['ok']
+assert answers[16]["result"] == 1 and answers[17]["result"] is None
+level=lib.goldy_microphone_check
+level.argtypes=[ctypes.POINTER(ctypes.c_int16), ctypes.c_size_t]
+level.restype=ctypes.c_int32
+for sample,reason in ((1,1),(32767,2),(1500,4)):
+    pcm=(ctypes.c_int16 * 8000)(*[sample]*8000)
+    assert level(pcm,len(pcm)) == reason and not any(pcm)
+print("Local PCM feedback and clearing verified through the native Apple ABI.")
 # This JVM class has exactly the Kotlin object's binary name and argument descriptors.
 with tempfile.TemporaryDirectory() as tmp:
     file=Path(tmp)/'GoldyRust.java'
