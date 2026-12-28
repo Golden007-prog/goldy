@@ -218,16 +218,33 @@ function rejectSignIn() {
   });
 }
 
-async function googleSession(idToken: unknown, nonce: unknown, supaUrl: string, anonKey: string): Promise<Response> {
+// Always exchange as a public client. The subsequent read is scoped by the
+// returned user's bearer and RLS. A service-role credential is never a fallback.
+function signInKey(): string | undefined {
+  const keys = Deno.env.get("SUPABASE_PUBLISHABLE_KEYS");
+  if (keys?.trim()) {
+    try {
+      const key = JSON.parse(keys)?.default;
+      if (typeof key === "string" && /^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) return key;
+    } catch {
+      // Older projects expose only the original public anon key.
+    }
+  }
+  return Deno.env.get("SUPABASE_ANON_KEY")?.trim() || undefined;
+}
+
+async function googleSession(idToken: unknown, nonce: unknown, supaUrl: string): Promise<Response> {
   try {
     // Must equal the server client ID passed to Android Credential Manager.
     const audience = Deno.env.get("GCP_WEB_CLIENT_ID")?.trim();
-    if (!audience || typeof idToken !== "string" || !idToken || idToken.length > 16_384) return rejectSignIn();
+    const key = signInKey();
+    if (!audience || !key || typeof idToken !== "string" || !idToken || idToken.length > 16_384 ||
+        typeof nonce !== "string" || !/^[0-9a-fA-F]{64}$/.test(nonce)) return rejectSignIn();
     const { payload } = await jwtVerify(idToken, googleKeys, {
       algorithms: ["RS256"],
       audience,
       issuer: ["https://accounts.google.com", "accounts.google.com"],
-      requiredClaims: ["sub", "exp", "iat", "email", "email_verified"],
+      requiredClaims: ["sub", "exp", "iat", "email", "email_verified", "nonce"],
     });
     if (
       payload.aud !== audience || typeof payload.sub !== "string" || !payload.sub.trim() ||
@@ -237,23 +254,23 @@ async function googleSession(idToken: unknown, nonce: unknown, supaUrl: string, 
       typeof payload.exp !== "number" || payload.exp <= payload.iat
     ) return rejectSignIn();
 
-    // Legacy clients omit both fields. Google signs the digest, while Supabase checks the raw nonce.
-    if (nonce !== undefined || payload.nonce !== undefined) {
-      if (typeof nonce !== "string" || !/^[0-9a-fA-F]{64}$/.test(nonce)) return rejectSignIn();
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce));
-      const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-      if (payload.nonce !== hex) return rejectSignIn();
-    }
+    // Android has sent these two fields since the first google_auth_session
+    // release. Missing both must not opt out of the signed challenge.
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce));
+    const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (payload.nonce !== hex) return rejectSignIn();
 
     // Supabase binds the Google identity to the account. Do not mint access by email.
-    const client = createClient(supaUrl, anonKey, {
+    const client = createClient(supaUrl, key, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
     const { data, error } = await client.auth.signInWithIdToken({ provider: "google", token: idToken, nonce });
     const session = data.session;
     const user = data.user;
     const email = payload.email.toLowerCase();
-    if (error || !session?.access_token || !session.refresh_token || !user?.id ||
+    if (error || typeof session?.access_token !== "string" || !session.access_token.trim() ||
+        typeof session.refresh_token !== "string" || !session.refresh_token.trim() ||
+        typeof user?.id !== "string" || !user.id.trim() || user.is_anonymous === true ||
         session.user?.id !== user.id || user.email?.toLowerCase() !== email) return rejectSignIn();
 
     const { data: profile, error: profileError } = await client
@@ -283,17 +300,17 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
 
   const supaUrl = Deno.env.get("SUPABASE_URL")!;
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
 
   try {
     const body = req.method === "GET" ? {} : await req.json();
     if (body?.action === "google_email_instant_session") return rejectSignIn();
     if (body?.action === "google_auth_session") {
       if (req.method !== "POST") return rejectSignIn();
-      return googleSession(body.idToken, body.nonce, supaUrl, anonKey);
+      return googleSession(body.idToken, body.nonce, supaUrl);
     }
 
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
     const supaAdmin = createClient(supaUrl, serviceKey);
     if (req.method === "GET") {
       const { data: rings } = await supaAdmin
