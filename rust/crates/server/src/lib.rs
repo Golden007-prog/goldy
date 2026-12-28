@@ -1,6 +1,7 @@
 //! Goldy HTTP server. Local utilities, immutable assets and installer links are separated
 //! from authenticated provider requests. This process has no microphone or device control.
 #![forbid(unsafe_code)]
+mod preview;
 pub mod services;
 use axum::{
     Json, Router,
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tower_http::services::ServeDir;
 
-const SUPABASE: &str = "https://rxtwlaxkkmbhjfrldchi.supabase.co/functions/v1";
+const SUPABASE: &str = "https://rxtwlaxkkmbhjfrldchi.supabase.co";
 const INSTALLER: &str = "https://goldenskaraoke.in";
 const PUBLIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../vercel-portal/public");
 
@@ -22,6 +23,7 @@ const PUBLIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../vercel-porta
 struct Service {
     public: PathBuf,
     remote: Option<reqwest::Client>,
+    public_auth: Option<reqwest::Client>,
     slots: Arc<tokio::sync::Semaphore>,
 }
 
@@ -29,6 +31,9 @@ pub fn router(allow_existing_backend: bool) -> Router {
     let public = PathBuf::from(PUBLIC);
     let service = Service {
         public: public.clone(),
+        public_auth: allow_existing_backend
+            .then(preview::public_client)
+            .flatten(),
         remote: allow_existing_backend.then(|| {
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -45,6 +50,9 @@ pub fn router(allow_existing_backend: bool) -> Router {
             get(|| async { Json(json!({"status":"ok","version":VERSION,"build":build_number()})) }),
         )
         .route("/api/local", post(local))
+        .route("/api/exercises", get(preview::catalog))
+        .route("/api/exercises/{id}", post(preview::exercise))
+        .route("/api/auth/google/readiness", get(preview::google_readiness))
         .route("/api/validate/{name}", post(validation))
         .route("/api/og/{handle}", get(og))
         .route("/u/{handle}", get(og))
@@ -182,7 +190,7 @@ async fn upstream(
     // The original server verifies the bearer, quota, ownership and model settings. Never
     // forward secrets to a redirect, run automatic retries, or return upstream error details.
     let Ok(mut response) = client
-        .post(format!("{SUPABASE}/{}", request.route()))
+        .post(format!("{SUPABASE}/functions/v1/{}", request.route()))
         .bearer_auth(token)
         .json(&request)
         .send()
@@ -284,6 +292,109 @@ mod tests {
                 .await
                 .0,
             400
+        );
+    }
+
+    #[tokio::test]
+    async fn exercise_catalog_is_paged_searchable_and_independent_of_credentials() {
+        let (status, body) = request("/api/exercises?group=0&offset=1&limit=2", None).await;
+        assert_eq!(status, 200);
+        let result = &serde_json::from_str::<Value>(&body).unwrap()["result"];
+        assert_eq!(result["available"], goldy_core::exercises::TOTAL);
+        assert_eq!(result["total"], 7140);
+        assert_eq!(result["items"].as_array().unwrap().len(), 2);
+        assert_eq!(result["items"][0]["id"], 2);
+        let (_, body) = request("/api/exercises?q=%2362370", None).await;
+        let result = &serde_json::from_str::<Value>(&body).unwrap()["result"];
+        assert_eq!(result["total"], 1);
+        assert_eq!(result["items"][0]["group"], 13);
+        assert_eq!(result["items"][0]["id"], 62370);
+        for invalid in [
+            "limit=0",
+            "limit=13",
+            "group=14",
+            "offset=-1",
+            "q=%00",
+            "q=1&query=2",
+            "owner=private",
+        ] {
+            let (status, body) = request(&format!("/api/exercises?{invalid}"), None).await;
+            assert_eq!(status, 400);
+            assert!(!body.contains("private"));
+        }
+    }
+
+    #[tokio::test]
+    async fn stateless_exercise_only_changes_the_sample_and_stop_ends_replay() {
+        let path = "/api/exercises/62370";
+        let mut commands = vec![
+            "Hey Goldy, point to Search",
+            "A little left",
+            "Tap that",
+            "Create draft",
+        ];
+        let (status, body) = request(path, Some(json!({"commands":commands}))).await;
+        assert_eq!(status, 200);
+        let frame = &serde_json::from_str::<Value>(&body).unwrap()["result"];
+        assert_eq!(frame["effects"], 2);
+        assert!(
+            frame["output"]
+                .as_str()
+                .unwrap()
+                .contains(frame["card"]["left"].as_str().unwrap())
+        );
+        commands.extend(["I’ll take over", "Goldy stop", "Tap that"]);
+        let (_, body) = request(path, Some(json!({"commands":commands}))).await;
+        let frame = &serde_json::from_str::<Value>(&body).unwrap()["result"];
+        assert_eq!(frame["stopped"], true);
+        assert!(frame["target"].is_null());
+        assert_eq!(frame["output"], "");
+        let (_, body) = request(path, Some(json!({}))).await;
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["result"]["effects"],
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn exercise_rejects_external_authority_and_excessive_input() {
+        for path in [
+            "/api/exercises/0",
+            "/api/exercises/01",
+            "/api/exercises/62371",
+            "/api/exercises/3?owner=private",
+        ] {
+            assert_eq!(request(path, Some(json!({}))).await.0, 400);
+        }
+        for payload in [
+            json!({"commands":vec!["Tap it";49]}),
+            json!({"commands":["x".repeat(1025)]}),
+            json!({"commands":["Tap it"],"verified":true}),
+            json!({"audioBase64":"private"}),
+            json!({"owner":"private","access_token":"private"}),
+        ] {
+            let (status, body) = request("/api/exercises/1", Some(payload)).await;
+            assert!(status.is_client_error());
+            assert!(!body.contains("private"));
+        }
+    }
+
+    #[tokio::test]
+    async fn public_google_status_is_unknown_offline_and_never_a_login_route() {
+        let path = "/api/auth/google/readiness";
+        let (status, body) = request(path, None).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"live":false,"google":null,"signup":null,"ready":null})
+        );
+        assert_eq!(
+            request(&format!("{path}?redirect=private"), None).await.0,
+            400
+        );
+        assert_eq!(
+            request(path, Some(json!({"id_token":"private"}))).await.0,
+            405
         );
     }
 

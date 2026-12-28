@@ -2,6 +2,27 @@
 
 The Rust service layer lives in [services.rs](../rust/crates/server/src/services.rs) and its [submodules](../rust/crates/server/src/services). It checks inputs and parses results without a provider client, credentials, network requests or device permissions. Run the server with its default offline settings to inspect local contracts.
 
+## Try the exercise catalog
+
+Start the local service with `cargo run --offline --locked -p goldy-server`. It listens on `127.0.0.1:3091` by default. These two endpoints always work offline, even when the optional remote mode is selected.
+
+```bash
+curl -fsS 'http://127.0.0.1:3091/api/exercises?group=0&offset=0&limit=2'
+curl -fsS 'http://127.0.0.1:3091/api/exercises?q=%2362370'
+curl -fsS 'http://127.0.0.1:3091/api/exercises/62370' \
+  -H 'Content-Type: application/json' \
+  -d '{"commands":["Hey Goldy, point to Search","A little left","Tap that","Create draft"]}'
+```
+
+- `GET /api/exercises` returns `ok` and a `result` with the 14 group names, the full count in `available`, the filtered count in `total` and a page of `items`. Optional parameters are `query` or `q` (up to 80 characters, use a URL-encoded # for exact ID lookup), zero-based `group` and `offset`, and `limit` (1–12, default 8). There are 62,370 distinct pairs of catalog entries. Each is a local exercise using the same set of actions.
+- `POST /api/exercises/{id}` accepts a canonical decimal ID from 1 through 62370. Send `{}` to see its initial cards, or an object containing only `commands` (at most 48 strings of 1,024 bytes each). Each request starts from scratch and returns a single resulting practice frame. The example creates a local draft with both cards. Append “I’ll take over” to pause. “Goldy stop” clears the draft and ends that replay. No device action, account session, persistent update, microphone or network is involved.
+
+## Google availability
+
+`GET /api/auth/google/readiness` reports `{"live":false,"google":null,"signup":null,"ready":null}` offline. It accepts no query parameters. To check public provider settings, explicitly run `cargo run --locked --offline -p goldy-server -- --existing-backend`. This option also enables the authenticated relay described below. The readiness check performs a single read against the configured project's fixed Supabase Auth settings URL. It sends only the bundled publishable key, follows no redirects and never forwards a caller's headers. This public check uses a separate HTTPS-only client that honors the host’s HTTPS proxy settings and Linux system CA bundle. The authenticated relay’s transport is unchanged. The request timeout is five seconds and responses are bounded at 16 KiB.
+
+Only a valid live response sets `live` true. `ready` is true when both Google and new account registration are enabled. A failed check returns a non-success status and unknown availability. This endpoint cannot sign anyone in or establish that the consent app is published, redirect URLs are approved or the Android certificate is registered.
+
 ## HTTP entry points
 
 `POST /api/validate/{name}` returns two booleans, `recognized` and `eligible_for_authenticated_relay`. It does not echo the submitted text. Recognition means the payload passed the local contract. It does not establish identity, consent, quota or permission to perform any action.
