@@ -2,9 +2,13 @@
 
 Shared source-of-truth for Google Antigravity IDE and OpenAI Codex CLI.
 
+## Goldy 5.6.0 build 18
+
+Read [the review guide](docs/GOLDY_5_6.md) before packaging. The connected Rust APK and the full Android review APK handle browser sign-in. The offline Rust APK has no Internet permission. None can be promoted. Keep sign-in one-use, owner-scoped and restricted to the existing Supabase origin. Never send voice checks to an account or assistant endpoint. Run both mobile workflows and inspect actual reports. Count the 62,370 sample scenarios by unordered pair, separately from supported device actions.
+
 ## Rust migration
 
-The root Cargo workspace builds nine crates under `rust/crates`. Start with [Rust setup](docs/RUST.md). Run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --workspace --locked`. Use the [Cloud commands](docs/GOLDY_CLOUD.md) for Android including the NDK and real APK checks. Run `tools/check_rust_bindings.py` after building the host library and WebAssembly. Do not accept arbitrary JSON as proof of a verified utterance, a payment, a permission or an app effect.
+The root Cargo workspace builds ten crates under `rust/crates`. Start with [Rust setup](docs/RUST.md). Run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --workspace --locked`. Use the [Cloud commands](docs/GOLDY_CLOUD.md) for Android including the NDK and real APK checks. Run `tools/check_rust_bindings.py` after building the host library and WebAssembly. Do not accept arbitrary JSON as proof of a verified utterance, a payment, a permission or an app effect.
 
 Retain the KMP/native hosts for platform integration and equivalence checks while porting. A Rust NativeActivity debug preview is a separate package. Never stage that APK as Goldy. Keep the verified original signing identity and current public channel until the protected release gates pass. The Rust service defaults to offline loopback. No public provider calls are required for tests.
 

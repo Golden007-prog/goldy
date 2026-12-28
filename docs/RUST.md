@@ -2,6 +2,8 @@
 
 This branch adds a Rust workspace and integrates it with the existing Android and iOS targets. Use the [native Android release candidate](https://github.com/Golden007-prog/goldy/pull/1) as the migration baseline. The installed product and the standalone Rust preview have different scopes. This branch is for review, with no production promotion.
 
+See the [5.6.0 review instructions](GOLDY_5_6.md) for Google sign-in and the two different Rust packages.
+
 ## Run the Rust project
 
 Use Rust 1.90.0 and the checked-in lockfile. On Linux the graphics client needs an X11 or Wayland desktop with OpenGL. The CLI, HTTP server, tests and software frame renderer work without a display. No mobile SDK or service account is required for the following commands.
@@ -28,9 +30,10 @@ For a headless rendering check run `GOLDY_SCREENSHOTS="$PWD/build/rust-frames" c
 | `goldy-inference` | On-device ReDimNet2 B2 CPU inference from the original verified model | Loads the pinned ONNX Runtime locally. No hosted inference or provider key. |
 | `goldy-cursor` | Local grammar, account options, screen selection, directions, numbered choices, grid, safety, action evidence, drafts and sample exercises | The public replay uses synthetic targets. The native adapter must re-read the real target and obtain fresh permission before an effect. |
 | `goldy-assistant` | Local safety, clocks, arithmetic and offline calculators, account state, seven goals, week planning, drafts, practice, language and catalog search | Actions are proposals. Only a platform with permission can operate the phone. Catalog rows and preset combinations are data, not unique capabilities. |
+| `goldy-account` | Browser PKCE, identity checks and session renewal | Public project credentials only. Encrypted device state. No audio or device actions. |
 | `goldy-core` | Account snapshots, commands, protocol, local draft edits and short-lived voice receipts | Refuses cross-account restore, unknown fields and untrusted flags claiming voice authorization. |
 | `goldy-ffi` | C ABI, Java Native Interface and WebAssembly bytes | Caller-owned buffers with explicit lengths. No long-lived raw audio handles. |
-| `goldy-app` | Native Rust graphics client on Linux and Android NativeActivity | Local Home, Goals, Voice settings, practice, drafts and study. The standalone APK offers an optional foreground-only microphone for private voice checks. Use the integrated host for sign-in, hands-free actions and external control. |
+| `goldy-app` | Native Rust graphics client on Linux and Android NativeActivity | Local Home, Goals, Voice settings, practice, drafts and study. The standalone APK offers an optional foreground-only microphone for private voice checks. Use the connected package for Google sign-in. The integrated host provides hands-free actions and external control. |
 | `goldy-cli` | Offline commands, practice replay, catalogs and JSON stdin | No external effect executor. |
 | `goldy-server` | Installer, association and callback routes, local API, request validation and optional authenticated Supabase relay | Listens only on loopback. Never accepts test recordings for forwarding. Existing hosted auth, quota, SQL and provider integrations remain in place. |
 
@@ -40,7 +43,7 @@ A Linux host needs JDK 17, licensed Android SDK 35 with Build Tools 34.0.0 and 3
 
 ```bash
 bash tools/rust-setup.sh
-gradle -PgoldyCloud :rustApp:assembleDebug :androidApp:assembleDebug :androidApp:assemblePreview --no-daemon --max-workers=2
+gradle -PgoldyCloud :rustApp:assembleConnected :rustApp:assembleDebug :androidApp:assembleDebug :androidApp:assemblePreview --no-daemon --max-workers=2
 bash tools/rust-verify.sh
 ```
 
@@ -83,7 +86,7 @@ python3 -B tools/export_goldy_rust.py Goldy-Rust.zip
 unzip -q Goldy-Rust.zip -d review
 cd review/Goldy
 cargo test --locked --workspace
-gradle :rustApp:assembleDebug --no-daemon --max-workers=2
+gradle :rustApp:assembleConnected :rustApp:assembleDebug --no-daemon --max-workers=2
 ```
 
 The Android preview opens an Android EditText from Rust for each input field. It keeps the result as an unsent draft. Recording starts only once the audio source is ready. Android uses the system time zone per request unless you explicitly override it in Settings.

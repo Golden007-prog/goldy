@@ -11,13 +11,17 @@ cargo run --locked -p goldy-cli -- practice
 cargo run --locked -p goldy-server
 ```
 
-The Rust app supports Linux and a separate Android NativeActivity preview with an optional local microphone check. The full Android target uses the Rust library for local voice processing, speaker checks, command preflight, stateless answers and cursor decisions. The iOS target has a Rust static library bridge. Existing Kotlin/Compose and Swift platform surfaces, Supabase provider functions, database migrations and the hosted installer remain in this repository. Conversion of every screen, system integration and deployed function to Rust is incomplete. The public installer still serves the last signed release.
+## Goldy 5.6.0 build 18
+
+[Choose a build and check sign-in](docs/GOLDY_5_6.md). Goldy Rust has a Google-connected Android build and a separate offline preview. Open **Voice → Start practice → Explore tasks**. The 62,370 scenarios use pairs from 840 topics and 420 routines. Try `cargo run --locked -p goldy-cli -- task 1`. See [the provider checklist](supabase/GOOGLE_LOGIN.md).
+
+The Rust app supports Linux and Android NativeActivity with an optional local microphone check. The full Android target uses the Rust library for local voice processing, speaker checks, command preflight, stateless answers and cursor decisions. The iOS target has a Rust static library bridge. Existing Kotlin/Compose and Swift platform surfaces, Supabase provider functions, database migrations and the hosted installer remain in this repository. Conversion of every screen, system integration and deployed function to Rust is incomplete. The public installer still serves the last signed release.
 
 ## Existing mobile host
 
-Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Goldy runs on Android 8 or later. The iOS target has not been verified.
+Goldy is a native Kotlin Multiplatform phone assistant. **Home** is for asking questions, **Goals** opens seven daily activities, and **Voice** handles setup, permissions and tools. Goldy runs on Android 8 or later. Check the separate macOS workflow for unsigned device and simulator results.
 
-## In review · 5.5.0 build 17
+## Native features brought forward from build 17
 
 The download above serves the last signed release. These changes are in the candidate.
 
