@@ -13,7 +13,19 @@ if [[ "${ARCHS:-arm64}" != arm64 ]]; then
 fi
 : "${BUILT_PRODUCTS_DIR:?Missing Xcode products directory}"
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-16.2}"
-cargo rustc -p goldy-ffi --lib --crate-type staticlib --profile mobile --locked --target "$target"
+# Cargo's build scripts and proc macros are macOS executables, even when
+# Xcode exports an iOS SDKROOT. Give just the host linker the macOS sysroot.
+# Rust selects the device/simulator SDK from the explicit --target below.
+(
+    unset SDKROOT SDK_DIR SDK_NAME PLATFORM_NAME PLATFORM_DIR EFFECTIVE_PLATFORM_NAME
+    unset CC CXX LD AR CFLAGS CXXFLAGS LDFLAGS LIBRARY_PATH
+    mac_sdk=$(xcrun --sdk macosx --show-sdk-path)
+    test -f "$mac_sdk/usr/lib/libSystem.tbd"
+    export GOLDY_MAC_SDK="$mac_sdk"
+    export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$PWD/tools/rust-host-linker.sh"
+    export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER="$PWD/tools/rust-host-linker.sh"
+    cargo rustc -p goldy-ffi --lib --crate-type staticlib --profile mobile --locked --target "$target"
+)
 library="${CARGO_TARGET_DIR:-target}/$target/mobile/libgoldy_ffi.a"
 test -s "$library"
 # Read only Goldy's Mach-O objects. Older Apple LLVM tools may fail when

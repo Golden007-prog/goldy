@@ -15,6 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - sdk: kotlin-tests
           - sdk: iphoneos
             triple: arm64-apple-ios16.2
             target: iosArm64
@@ -80,7 +81,19 @@ jobs:
           )
           bash tools/rust-setup.sh
 
+      - name: Check Rust host build scripts against an iOS SDK environment
+        if: matrix.sdk != 'kotlin-tests'
+        run: |
+          set -euo pipefail
+          export PLATFORM_NAME="$GOLDY_SDK"
+          export SDKROOT="$(xcrun --sdk "$GOLDY_SDK" --show-sdk-path)"
+          export ARCHS=arm64
+          export BUILT_PRODUCTS_DIR="$RUNNER_TEMP/checked-rust"
+          export CARGO_NET_OFFLINE=true
+          bash tools/build-rust-ios.sh
+
       - name: Type-check the native login, Rust ABI and microphone sheet
+        if: matrix.sdk != 'kotlin-tests'
         run: |
           set -euo pipefail
           xcrun swiftc -typecheck -swift-version 5 -target "$GOLDY_TRIPLE" \
@@ -90,6 +103,7 @@ jobs:
 
       - name: Link the Kotlin framework for this ARM64 destination
         id: frameworks
+        if: matrix.sdk != 'kotlin-tests'
         run: |
           set -euo pipefail
           "$GOLDY_TOOLS/gradle-8.12/bin/gradle" --no-daemon --no-parallel --max-workers=1 \
@@ -130,7 +144,7 @@ jobs:
           xcrun lipo "$app/GoldenSankalp" -verify_arch arm64
 
       - name: Run the Kotlin tests on an installed iOS 18 simulator
-        if: ${{ !cancelled() && matrix.sdk == 'iphonesimulator' && steps.frameworks.outcome == 'success' }}
+        if: matrix.sdk == 'kotlin-tests'
         run: |
           set -euo pipefail
           # The macos-15 image includes an iOS 18.5 or 18.6 runtime, not an 18.0 runtime.
@@ -156,6 +170,7 @@ jobs:
                       if (t.name == 'iosSimulatorArm64Test') {
                           t.device.set(System.getenv('GOLDY_TEST_DEVICE'))
                           t.standalone.set(true)
+                          t.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
                           t.environment('DEVELOPER_DIR', System.getenv('SIMULATOR_DEVELOPER_DIR'))
                       }
                   }
