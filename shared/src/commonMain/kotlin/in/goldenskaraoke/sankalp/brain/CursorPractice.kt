@@ -65,6 +65,7 @@ class CursorPractice(val owner: String) {
         lastId = id
         expire(now)
         val text = WakeWordMatcher.commandPayload(raw).replace('’', '\'')
+        val move = CursorControls.parse(text, inSession = true) as? CursorCommand.Move
         val q = text.lowercase().trimEnd('.', '?', '!', '।')
         val s = state
         fun hint(message: String) = s.copy(feedback = message)
@@ -94,6 +95,13 @@ class CursorPractice(val owner: String) {
             q in setOf("show the cursor", "show cursor", "center", "centre") -> point(Target.Center, "Here’s the cursor.")
             q in setOf("point to search", "show me where to search for photosynthesis", "where is search") ->
                 s.copy(target = null, choosing = true, field = null, feedback = "Which one? Say “first” or “second”.")
+            move == CursorCommand.Move.Left && (s.choosing || s.target == Target.Notes) ->
+                point(Target.Library, "Search in Library.")
+            move == CursorCommand.Move.Right && (s.choosing || s.target == Target.Library) ->
+                point(Target.Notes, "Search in Notes.")
+            move == CursorCommand.Move.Left || move == CursorCommand.Move.Right ->
+                s.copy(target = null, choosing = false, field = null,
+                    feedback = "No other box there. Point to Search again.")
             s.choosing && q in setOf("2", "२", "২", "second", "the second one", "doosra wala dikhao",
                 "দ্বিতীয়টা দেখাও", "రెండోది చూపించు") -> point(Target.Notes, "Search in Notes.")
             (s.choosing && q in setOf("1", "१", "১", "first", "the first one")) ||

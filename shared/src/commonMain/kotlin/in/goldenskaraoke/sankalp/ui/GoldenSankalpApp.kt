@@ -5,9 +5,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import `in`.goldenskaraoke.sankalp.brain.LocalCommands
 import `in`.goldenskaraoke.sankalp.brain.CursorControls
+import `in`.goldenskaraoke.sankalp.brain.CursorAppearance
 import `in`.goldenskaraoke.sankalp.brain.GoalStarter
 import `in`.goldenskaraoke.sankalp.brain.ActivityWeek
 import `in`.goldenskaraoke.sankalp.platform.AuthSessions
+import `in`.goldenskaraoke.sankalp.platform.AccountLanguage
+import androidx.compose.runtime.collectAsState
+import `in`.goldenskaraoke.sankalp.platform.GoogleBrowser
+import `in`.goldenskaraoke.sankalp.platform.Renewal
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -112,7 +117,8 @@ fun GoldenSankalpApp(
     onRequestNativeGoogleSignIn: (((GoogleAssertion?) -> Unit) -> Unit)? = null
 ) {
     var session by remember { mutableStateOf(0) }
-    androidx.compose.runtime.key(session) {
+    val rejected by Renewal.rejected.collectAsState()
+    androidx.compose.runtime.key(session, rejected) {
         GoldySession(bridge, onRequestNativeGoogleSignIn, onSignedOut = { session++ })
     }
 }
@@ -130,12 +136,33 @@ private fun GoldySession(
     val json = remember { Json { ignoreUnknownKeys = true } }
 
     // Restore persisted session & profile
-    val restoredToken = remember { bridge.getLocalPref("auth_access_token", "") }
     val restoredUserId = remember { bridge.getLocalPref("auth_user_id", "") }
+    val stored = remember { bridge.getLocalPref("auth_access_token") }
+    val restoredStatus = remember {
+        Renewal.status(stored, restoredUserId, kotlinx.datetime.Clock.System.now().epochSeconds)
+    }
+    val restoredToken = if (restoredStatus == Renewal.Status.CURRENT ||
+        restoredStatus == Renewal.Status.EXPIRING) stored else ""
+    // No account UI or platform privileges are restored while an expired session is being renewed.
+    var restoring by remember { mutableStateOf(restoredStatus == Renewal.Status.EXPIRED) }
+    var reconnect by remember { mutableStateOf(false) }
+    LaunchedEffect(restoring) {
+        if (!restoring) return@LaunchedEffect
+        val token = AuthSessions.accessToken(bridge, restoredUserId)
+        if (restoredUserId == bridge.getLocalPref("auth_user_id") &&
+            token == bridge.getLocalPref("auth_access_token") && token != null &&
+            Renewal.usable(token, restoredUserId, kotlinx.datetime.Clock.System.now().epochSeconds)) {
+            onSignedOut() // Recreate every account-scoped state holder with the rotated credentials.
+        } else {
+            reconnect = bridge.getLocalPref("auth_access_token").isNotBlank()
+            restoring = false
+        }
+    }
     val restoredEmail = remember { bridge.getLocalPref("auth_email", "") }
     val restoredProfile = remember {
         val raw = bridge.getLocalPref("user_profile_json", "")
-        if (raw.isNotBlank()) runCatching { json.decodeFromString(UserOnboardingProfile.serializer(), raw) }.getOrNull()
+        if (raw.isNotBlank()) runCatching { json.decodeFromString(UserOnboardingProfile.serializer(), raw) }
+            .getOrNull()?.takeIf { it.userId == restoredUserId && restoredToken.isNotBlank() }
         else null
     }
 
@@ -145,12 +172,6 @@ private fun GoldySession(
             consumerRepo.currentUserId = restoredUserId.ifBlank { null }
             legacyRepo.userAccessToken = restoredToken
             legacyRepo.signedInEmail = restoredEmail.ifBlank { null }
-            val renewed = AuthSessions.accessToken(bridge, restoredUserId)
-            if (!renewed.isNullOrBlank() && restoredUserId == bridge.getLocalPref("auth_user_id", "") &&
-                renewed == bridge.getLocalPref("auth_access_token", "")) {
-                consumerRepo.accessToken = renewed
-                legacyRepo.userAccessToken = renewed
-            }
         }
     }
 
@@ -171,21 +192,33 @@ private fun GoldySession(
 
     val familyList = rememberFamilyList(bridge, isSignedIn)
     var selectedLangOption by remember {
-        val savedOptId = bridge.getLocalPref("selected_lang_option_id", userProfile.preferredLocale.ifBlank { "en-IN" })
-        mutableStateOf(LanguageAndVoiceCatalog.findLanguage(savedOptId))
+        mutableStateOf(AccountLanguage.resolve(restoredUserId, userProfile.preferredLocale) { key ->
+            // Migrate the old device preference only while restoring this same verified profile.
+            val fallback = if (restoredProfile != null) bridge.getLocalPref("selected_lang_option_id") else ""
+            bridge.getLocalPref(key, fallback)
+        })
     }
     var selectedLang by remember { mutableStateOf(IndicLanguage.byCode(selectedLangOption.sttCode)) }
-    var strictLanguageLock by remember { mutableStateOf(bridge.getLocalPref("voice_strict_lang", "false") == "true") }
+    var strictLanguageLock by remember {
+        val fallback = if (restoredProfile != null) bridge.getLocalPref("voice_strict_lang") else ""
+        mutableStateOf(bridge.getLocalPref(AccountLanguage.lockKey(restoredUserId), fallback) == "true")
+    }
+    fun restoreLanguage(owner: String, locale: String) {
+        val opt = AccountLanguage.resolve(owner, locale) { bridge.getLocalPref(it) }
+        selectedLangOption = opt
+        selectedLang = IndicLanguage.byCode(opt.sttCode)
+        strictLanguageLock = bridge.getLocalPref(AccountLanguage.lockKey(owner)) == "true"
+        // A switch can immediately recreate this composition, before a LaunchedEffect gets a turn.
+        AccountLanguage.apply(bridge, owner, opt, strictLanguageLock)
+    }
     var isLightMode by remember { mutableStateOf(bridge.getLocalPref("ui_monochrome_light", "false") == "true") }
 
     LaunchedEffect(isLightMode) {
         bridge.setLocalPref("ui_monochrome_light", isLightMode.toString())
     }
 
-    LaunchedEffect(selectedLangOption.id, strictLanguageLock) {
-        bridge.setLocalPref("selected_lang_option_id", selectedLangOption.id)
-        bridge.setLocalPref("selected_dialect_label", selectedLangOption.englishName)
-        bridge.setActiveVoiceLocale(selectedLangOption.sttCode, strictLanguageLock)
+    LaunchedEffect(isSignedIn, userProfile.userId, selectedLangOption.id, strictLanguageLock) {
+        if (isSignedIn) AccountLanguage.apply(bridge, userProfile.userId, selectedLangOption, strictLanguageLock)
     }
 
     var activeTab by remember { mutableStateOf("goldy") }
@@ -200,6 +233,32 @@ private fun GoldySession(
     var showLangSheet by remember { mutableStateOf(false) }
     var showProfileSheet by remember { mutableStateOf(false) }
     var switchingAccount by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // Resume an explicitly initiated account switch after a process restart.
+        if (restoredToken.isNotBlank() && GoogleBrowser.resume(restoredUserId) != null &&
+            bridge.getLocalPref("auth_user_id") == restoredUserId) switchingAccount = true
+    }
+
+    // Keep foreground repositories aligned when a background worker rotates the
+    // token. Stop promptly on account switch, sign-out or loss of window focus.
+    LaunchedEffect(window.isWindowFocused, isSignedIn, switchingAccount, userProfile.userId) {
+        val owner = userProfile.userId
+        if (!isSignedIn || switchingAccount || !window.isWindowFocused || owner.isBlank()) return@LaunchedEffect
+        var notified = false
+        while (owner == bridge.getLocalPref("auth_user_id")) {
+            val renewed = AuthSessions.accessToken(bridge, owner)
+            if (owner != bridge.getLocalPref("auth_user_id")) return@LaunchedEffect
+            if (renewed != null && renewed == bridge.getLocalPref("auth_access_token")) {
+                consumerRepo.accessToken = renewed
+                legacyRepo.userAccessToken = renewed
+                notified = false
+            } else if (!notified) {
+                statusNote = "Couldn’t reconnect. Check your connection or sign in again from Profile."
+                notified = true
+            }
+            kotlinx.coroutines.delay(60_000L)
+        }
+    }
 
     LaunchedEffect(statusNote) {
         if (statusNote != null && !isRecordingMic) {
@@ -211,6 +270,7 @@ private fun GoldySession(
     var voiceSection by remember { mutableStateOf("listen") }
     var routineGoal by remember { mutableStateOf("") }
     var openSheet by remember { mutableStateOf("") }
+    var exerciseId by remember(userProfile.userId) { mutableStateOf(0) }
     var goalSeed by remember { mutableStateOf("") }
     var draftOwner by remember { mutableStateOf<String?>(null) }
     var draftRevision by remember { mutableStateOf(0) }
@@ -287,9 +347,30 @@ private fun GoldySession(
         isThinking = false
     }
 
+    // Independent of refresh latency. Do not let a slow request or a suspended window
+    // keep an expired identity authorized. The sealed renewal and local data can survive an outage.
+    LaunchedEffect(isSignedIn, userProfile.userId) {
+        if (!isSignedIn) return@LaunchedEffect
+        val owner = userProfile.userId
+        while (owner == bridge.getLocalPref("auth_user_id")) {
+            val delayMs = Renewal.remainingMillis(bridge.getLocalPref("auth_access_token"), owner,
+                kotlinx.datetime.Clock.System.now().toEpochMilliseconds())
+            if (delayMs == 0L) break
+            kotlinx.coroutines.delay(delayMs)
+        }
+        clearPendingReply()
+        bridge.stopAllVoiceNow()
+        Conversation.clear()
+        GoalStarter.discard()
+        LocalCommands.pendingNavigation.value = null
+        onSignedOut()
+    }
+
     androidx.compose.runtime.DisposableEffect(bridge) {
         onDispose {
             pendingReply?.cancel()
+            consumerRepo.close()
+            legacyRepo.close()
             if (isRecordingMic) bridge.stopMicRecordingWav()?.fill(0)
             bridge.stopAudio()
         }
@@ -303,7 +384,7 @@ private fun GoldySession(
             manualCommand = null
             GoalStarter.discard()
             goalSeed = ""
-            if (openSheet in setOf("sheet:cursor_practice", "sheet:brief", "sheet:brief_say", "sheet:apps", "sheet:streaks", "sheet:discover",
+            if (openSheet in setOf("sheet:cursor_practice", "sheet:exercises", "sheet:brief", "sheet:brief_say", "sheet:apps", "sheet:streaks", "sheet:discover",
                     "sheet:coach", "sheet:goal_setup", "sheet:week", "sheet:study_week") ||
                 openSheet.startsWith("coach:") || openSheet.startsWith("practice:") || openSheet.startsWith("plan:") ||
                 openSheet.startsWith("companion:") || openSheet.startsWith("discover:")) openSheet = ""
@@ -348,12 +429,25 @@ private fun GoldySession(
         if (playingAudio || bridge.isAnswerPlaying()) bridge.stopAudio()
         playingAudio = false
         statusNote = null
+        if (isSignedIn && openSheet.isEmpty() && !isRecordingMic) {
+            val task = `in`.goldenskaraoke.sankalp.brain.PracticeRuntime.destination(clean)
+            if (task != null) {
+                CursorControls.invalidate()
+                Conversation.clear()
+                exerciseId = task
+                openSheet = "sheet:exercises"
+                return
+            }
+        }
         val local = bridge.executeLocalVoiceCommand(clean, selectedLang.code)
         if (local?.startsWith(CursorControls.FEEDBACK) == true) {
             val feedback = local.removePrefix(CursorControls.FEEDBACK)
             Conversation.clear()
             if (!spoken || activeTab == "goldy") statusNote = feedback
-            if (spoken && feedback.isNotBlank()) bridge.speakLocalAnswer(feedback)
+            if (spoken && feedback.isNotBlank() &&
+                CursorAppearance.allowSpeech(bridge.getLocalPref("auth_user_id")) { bridge.getLocalPref(it) }) {
+                bridge.speakLocalAnswer(feedback)
+            }
             return
         }
         if (local != null && local != "__KINDLE__") {
@@ -503,11 +597,19 @@ private fun GoldySession(
     GoldyGlassTheme(isLightMode = isLightMode) {
         val p = LocalGoldyPalette.current
         when {
+            restoring -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Restoring sign-in…", color = p.text)
+            }
             !isSignedIn || switchingAccount -> {
                 // Do not replace the current session until the new identity is verified.
                 val loginRepo = if (switchingAccount) remember { ConsumerRepository() } else consumerRepo
+                if (loginRepo !== consumerRepo) androidx.compose.runtime.DisposableEffect(loginRepo) {
+                    onDispose { loginRepo.close() }
+                }
                 GoogleSignInScreen(
+                    bridge = bridge,
                     repo = loginRepo,
+                    reconnect = if (reconnect) ({ restoring = true }) else null,
                     onCancelSwitch = if (switchingAccount) ({ draftOwner = null; switchingAccount = false }) else null,
                     onRequestNativeGoogleSignIn = onRequestNativeGoogleSignIn,
                     onToggleTheme = { isLightMode = !isLightMode },
@@ -543,16 +645,20 @@ private fun GoldySession(
                         legacyRepo.userAccessToken = auth.access_token
                         legacyRepo.signedInEmail = auth.email
                         if (cloudProfile != null && cloudProfile.onboardingCompleted) {
-                            if (switchingAccount) userProfile = cloudProfile else persistProfile(cloudProfile)
+                            // A successful sign-in is a read. Do not overwrite the remote profile on every login.
+                            userProfile = cloudProfile
+                            restoreLanguage(auth.userId, cloudProfile.preferredLocale)
+                            bridge.setLocalPref("user_profile_json", json.encodeToString(userProfile))
                             showOnboarding = false
                         } else {
                             userProfile = UserOnboardingProfile(
                                 userId = auth.userId,
                                 email = auth.email,
                                 fullName = auth.fullName,
-                                preferredLocale = selectedLang.code,
+                                preferredLocale = cloudProfile?.preferredLocale ?: "en-IN",
                                 onboardingCompleted = false
                             )
+                            restoreLanguage(auth.userId, userProfile.preferredLocale)
                             showOnboarding = true
                         }
                         isSignedIn = true
@@ -806,6 +912,8 @@ private fun GoldySession(
                             }
                         }
                         when (openSheet) {
+                            "sheet:exercises" -> ExerciseSheet(bridge, userProfile.userId,
+                                back = { openSheet = "" }, close = { openSheet = "" }, initialId = exerciseId)
                             "sheet:cursor_practice" -> CursorPracticeSheet(bridge, userProfile.userId) { openSheet = "" }
                             "sheet:travel", "sheet:phrases" -> OfflineAccessSheet(bridge, openSheet == "sheet:phrases") { openSheet = "" }
                             "sheet:routines" -> GoalRoutinesSheet(routineGoal, bridge, { openSheet = "" }) { target, feedback ->

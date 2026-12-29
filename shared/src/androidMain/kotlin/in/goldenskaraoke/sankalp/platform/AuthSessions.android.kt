@@ -2,6 +2,7 @@ package `in`.goldenskaraoke.sankalp.platform
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -84,6 +85,17 @@ actual object AuthSessions {
         return withContext(Dispatchers.IO) { accessTokenBlocking(app, owner) }
     }
 
+    /** Local side effects are denied at expiry. Only the server can issue a new session. */
+    fun currentOwner(context: Context): String? {
+        // Voice shutdown and sign-out can run concurrently. Never acquire the
+        // session monitor while the caller may be holding a voice-engine lock.
+        val store = prefs(context)
+        val owner = store.getString(OWNER, null) ?: return null
+        val token = store.getString(ACCESS, null) ?: return null
+        if (!Renewal.usable(token, owner, now())) return null
+        return owner.takeIf { store.getString(OWNER, null) == owner && store.getString(ACCESS, null) == token }
+    }
+
     /** For existing camera and hands-free IO workers only. Never retry the image or audio upload. */
     fun accessTokenBlocking(context: Context, owner: String): String? {
         if (owner.isBlank() || Looper.myLooper() == Looper.getMainLooper()) return null
@@ -113,7 +125,27 @@ actual object AuthSessions {
                     store.edit().putString(ACCESS, tokens.access).putString(SEALED, replacement).apply()
                 }
                 tokens.access
-            }.getOrNull()
+            }.getOrElse { failure ->
+                if (failure is Renewal.Rejected) {
+                    synchronized(state) {
+                        if (store.current(owner, access, epoch)) {
+                            val rejectedEpoch = ++generation
+                            // Deny effects now. Platform voice shutdown belongs on the main thread.
+                            store.edit().remove(ACCESS).remove(SEALED).remove(EMAIL).apply()
+                            Handler(Looper.getMainLooper()).post {
+                                synchronized(state) {
+                                    if (generation == rejectedEpoch && store.getString(OWNER, null) == owner) {
+                                        clear(PlatformBridge())
+                                        Renewal.rejected.value++
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return null
+                }
+                null
+            }
             if (refreshed != null) return refreshed
             // Transient failure leaves local data and credentials untouched.
             return access.takeIf {
@@ -144,8 +176,10 @@ actual object AuthSessions {
                 setFixedLengthStreamingMode(payload.size)
             }
             connection.outputStream.use { it.write(payload) }
-            if (connection.responseCode != 200) return null
-            val raw = connection.inputStream.bufferedReader().use { reader ->
+            val status = connection.responseCode
+            if (Renewal.definitiveRejection(status, "")) throw Renewal.Rejected()
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream ?: return null
+            val raw = stream.bufferedReader().use { reader ->
                 val buffer = CharArray(2048)
                 buildString {
                     while (true) {
@@ -156,6 +190,8 @@ actual object AuthSessions {
                     }
                 }
             }
+            if (Renewal.definitiveRejection(status, raw)) throw Renewal.Rejected()
+            if (status !in 200..299) return null
             return Renewal.parse(raw, owner, now())
         } finally {
             payload.fill(0)
@@ -164,13 +200,13 @@ actual object AuthSessions {
     }
 }
 
-private object SessionVault {
+internal object SessionVault {
     private const val KEYSTORE = "AndroidKeyStore"
     private const val ALIAS = "goldy.auth.renewal.v1"
     private const val IV_BYTES = 12
     private const val TRANSFORM = "AES/GCM/NoPadding"
 
-    private fun key(create: Boolean): SecretKey {
+    @Synchronized private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
         check(create)

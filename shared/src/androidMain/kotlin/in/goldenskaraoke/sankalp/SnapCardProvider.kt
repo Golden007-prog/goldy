@@ -1,6 +1,7 @@
 package `in`.goldenskaraoke.sankalp
 
 import android.app.KeyguardManager
+import `in`.goldenskaraoke.sankalp.platform.AuthSessions
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -39,11 +40,7 @@ class SnapCardProvider : ContentProvider() {
         }
 
         private fun prefs(context: Context) = context.getSharedPreferences("goldy_v3_prefs", Context.MODE_PRIVATE)
-        private fun account(context: Context): String? {
-            val prefs = prefs(context)
-            if (prefs.getString("auth_access_token", null).isNullOrBlank()) return null
-            return prefs.getString("auth_user_id", null)
-        }
+        private fun account(context: Context): String? = AuthSessions.currentOwner(context)
 
         internal fun unlocked(context: Context): Boolean {
             val lock = context.getSystemService(KeyguardManager::class.java) ?: return false

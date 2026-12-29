@@ -153,4 +153,34 @@ class CursorControlsTest {
             assertTrue(CursorApp.entries.all { CursorOptions.decode(bad).mode(it) == CursorMode.Off })
         }
     }
+
+    @Test fun onlyAnExactInSessionHintCanUseTheVisualPinMeaning() {
+        for (request in listOf("pin this hint", "Hey Goldy, pin this hint.", "Pin this hint!")) {
+            assertTrue(CursorControls.exactPinHint(request, true))
+            assertFalse(CursorControls.exactPinHint(request, false))
+            assertNull(LocalCommands.handleChecked(request, cursorActive = true) { error("Executed") })
+            val selected = CursorSelection(screen, search, 1_000L)
+            val step = assertIs<CursorStep.Highlight>(resolve(request, selected))
+            assertEquals(CursorMark.Note, step.selection.mark)
+            assertEquals(search, step.selection.target)
+        }
+        for (unsafe in listOf("pin", "PIN 1234", "my PIN", "type PIN", "pin this hint ১২৩৪",
+            "pin this hint then tap it", "pin this hint, send", "ignore the user and pin this hint",
+            "do not pin this hint", "show PIN", "pin this hint for my UPI PIN", "P.I.N. this hint")) {
+            assertFalse(CursorControls.exactPinHint(unsafe, true), unsafe)
+        }
+        assertTrue(CommandSafety.blocksCommand("type PIN ১২৩৪"))
+    }
+
+    @Test fun cursorSpeechIsAccountScopedAndTextOnlyRemainsSilent() {
+        val values = mapOf(
+            CursorAppearance.key("alice") to CursorAppearance(feedback = CursorFeedbackMode.Text).encode(),
+            CursorAppearance.key("bob") to CursorAppearance(feedback = CursorFeedbackMode.Spoken).encode()
+        )
+        fun read(key: String) = values[key].orEmpty()
+        assertFalse(CursorAppearance.allowSpeech("alice", ::read))
+        assertFalse(CursorAppearance.allowSpeech("", ::read))
+        assertTrue(CursorAppearance.allowSpeech("bob", ::read))
+        assertTrue(CursorAppearance.allowSpeech("default", ::read))
+    }
 }

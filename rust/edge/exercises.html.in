@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; connect-src 'none'; form-action 'none'; script-src 'sha256-__SCRIPT_HASH__' 'wasm-unsafe-eval'; style-src 'sha256-__STYLE_HASH__'; img-src data:">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goldy · Cursor practice</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme:light dark;
+  --paper:#f4f4f2; --card:#fff; --ink:#171817; --dim:#575957;
+  --soft:#ededeb; --line:#d8d9d5; --dots:#d9dad6; --lift:#0f110c08;
+  font:16px/1.45 ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --paper:#101110; --card:#1a1b1a; --ink:#f7f7f5; --dim:#b9bcb8;
+    --soft:#252625; --line:#3f423f; --dots:#404240; --lift:#0002;
+  }
+}
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body,h1,h2,p { margin:0 }
+body { background:var(--paper); color:var(--ink); -webkit-text-size-adjust:100% }
+button,input,select {
+  margin:0; min-width:0; min-height:46px; padding:10px 15px; font:inherit; color:inherit;
+  border-radius:14px; border:1px solid var(--line); background:var(--card)
+}
+button,select { cursor:pointer; font-weight:550 }
+button { display:inline-flex; align-items:center; justify-content:center; gap:9px; line-height:1.25 }
+button:disabled,input:disabled { opacity:.48; cursor:default }
+button:hover:enabled { border-color:var(--ink) }
+button:active:enabled { transform:scale(.985) }
+input::placeholder { color:var(--dim) }
+:focus-visible { outline:3px solid var(--ink); outline-offset:3px }
+h1:focus,h2:focus { outline:none }
+button,h1,h2,p,.note { overflow-wrap:anywhere }
+svg { flex:none; width:20px; height:20px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round }
+.solid,.solid:hover:enabled { color:var(--card); background:var(--ink); border-color:var(--ink) }
+.row { display:flex; align-items:center; gap:10px }
+.split { justify-content:space-between }
+.wrap { flex-wrap:wrap }
+.width { width:min(1140px,94%); margin-inline:auto }
+header { position:sticky; top:0; z-index:4; border-bottom:1px solid var(--line); background:var(--paper) }
+header .width { min-height:78px }
+.brand { font-size:27px; font-weight:650; letter-spacing:-.055em }
+.orb { width:32px; height:32px; padding:5px; border-radius:50%; color:var(--card); background:var(--ink); stroke-width:2 }
+.muted,.note { color:var(--dim) }
+.note { font-size:14px }
+#stop { border-radius:25px; padding-inline:19px }
+#stop::before { content:""; width:10px; height:10px; border-radius:2px; background:currentColor }
+#load { margin:50px 0; text-align:center }
+#workspace { display:grid; grid-template-columns:minmax(0,1.62fr) minmax(330px,1fr); align-items:start; gap:clamp(22px,4vw,58px); padding:32px 0 }
+section { min-width:0; scroll-margin-top:94px }
+#practice { padding:clamp(18px,3vw,36px); border-radius:28px; border:1px solid var(--line); background:var(--card); box-shadow:0 8px 32px var(--lift) }
+.small { font-size:14px; font-weight:550 }
+.quiet { background:none; border:0; padding:4px 8px; text-decoration:underline; text-underline-offset:4px }
+.eyebrow { font-size:12px; font-weight:650; letter-spacing:.1em; text-transform:uppercase; color:var(--dim) }
+h1 { font-size:clamp(32px,4.2vw,55px); font-weight:590; letter-spacing:-.052em; line-height:1.03; margin:2px 0 9px }
+h2 { font-size:28px; font-weight:600; letter-spacing:-.035em; line-height:1.15 }
+#mat { margin:20px 0 0; padding:22px; border-radius:20px; background:radial-gradient(var(--dots) .8px,transparent .9px) 0 0/12px 12px,var(--paper) }
+.topic { display:flex; min-height:69px; width:85%; text-align:left; border-radius:16px; padding:12px; gap:12px; justify-content:flex-start; font-size:18px; letter-spacing:-.015em; box-shadow:0 3px 12px var(--lift) }
+#right { margin:14px 0 0 15% }
+.topic[aria-pressed=true] { box-shadow:0 0 0 2px var(--ink); border-color:transparent }
+.badge { width:32px; height:32px; flex:none; border-radius:50%; display:grid; place-items:center; background:var(--soft); font-size:15px }
+.badge b { display:none }
+#mat[data-choosing=true] .badge { background:var(--ink); color:var(--card) }
+#mat[data-choosing=true] .badge b { display:inline }
+#mat[data-choosing=true] .badge svg,.topic[aria-pressed=true] .badge svg { display:none }
+.topic[aria-pressed=true] .badge::before {
+  content:""; width:18px; height:18px; border-radius:50%; background:var(--ink);
+  box-shadow:inset 0 0 0 3px var(--ink),inset 0 0 0 6px var(--card),0 0 0 2px var(--card)
+}
+@media (prefers-reduced-motion:no-preference) {
+  .topic[aria-pressed=true] .badge::before { animation:point .17s ease-out }
+  @keyframes point { from { transform:scale(.75) } to { transform:scale(1) } }
+}
+#detail,#output { margin:14px 0 0; padding:17px; background:var(--card); border-radius:15px; white-space:pre-wrap }
+#feedback { margin:18px 0 12px; line-height:1.4; font-weight:550 }
+#recovery { padding:10px 0; color:var(--dim) }
+#aux { margin:11px 0 }
+#aux button { font-size:14px; padding-inline:13px }
+#commandForm { margin:12px 0 19px }
+#command { flex:1; min-width:90px; background:var(--paper) }
+.guide { padding:15px 0 0; border-top:1px solid var(--line) }
+.guide .small { margin:0 0 9px }
+#steps { display:flex; gap:7px; flex-wrap:wrap }
+#steps button { padding:9px 13px; font-size:14px; border-radius:23px; font-weight:500 }
+#steps button[aria-current=step] { background:var(--ink); color:var(--card); border-color:var(--ink) }
+#steps span { font-size:12px; font-variant-numeric:tabular-nums; opacity:.8 }
+#library { padding-top:13px }
+#total { margin:8px 0 16px }
+#filters { display:grid; gap:10px }
+#query,#group { width:100%; min-width:0 }
+#group { flex:1 }
+#pages { margin:7px 0 }
+#prev,#next { width:46px; padding:5px; background:transparent; border:0 }
+#prev:hover:enabled,#next:hover:enabled { background:var(--card) }
+#list { display:grid; gap:9px }
+.item { text-align:left; width:100%; padding:16px 15px; border-radius:16px; background:var(--card); justify-content:space-between }
+.item .eyebrow { display:block; font-size:11px; margin-bottom:5px; letter-spacing:.04em }
+.item[aria-current=true] { border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink) }
+.item::after { content:""; width:8px; height:8px; flex:none; border-right:2px solid; border-top:2px solid; transform:rotate(45deg) }
+#empty { margin:18px 0; padding:20px; border-radius:14px; background:var(--card) }
+#empty button { margin:14px 0 0 }
+footer { border-top:1px solid var(--line); padding:18px 0 32px }
+.mobile { display:none }
+@media (max-width:850px) {
+  .width { width:min(630px,95%) }
+  #workspace { grid-template-columns:minmax(0,1fr); gap:20px; padding:16px 0 }
+  .mobile { display:inline-flex }
+  .wide { display:none }
+  header .width { min-height:64px }
+  #practice { border-radius:22px }
+  #mat { padding:15px; margin-top:14px }
+  .topic { width:90%; font-size:16px; min-height:59px; padding:11px; gap:8px }
+  #right { margin:12px 0 0 10% }
+  .brand { font-size:23px; gap:6px }
+  .orb { width:27px; height:27px }
+  section { scroll-margin-top:74px }
+  #library { padding:4px 7px 0 }
+  #aux { gap:6px }
+  #aux button { padding-inline:10px }
+}
+@media (max-width:380px) {
+  #practice { padding:14px }
+  #stop { padding-inline:13px }
+  #mat { padding:12px }
+  .row { gap:7px }
+  .topic { font-size:15px }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="width row split">
+    <div class="row brand"><svg aria-hidden="true" class="orb" viewBox="0 0 24 24"><path d="M3 10v4m4.5-7v10M12 3v18m4.5-14v10m4.5-7v4"/></svg>Goldy</div>
+    <div class="row">
+      <span class="note wide">Offline practice</span>
+      <button type="button" class="quiet small mobile" id="browse" disabled>Browse tasks</button>
+      <button type="button" class="solid" id="stop" disabled>Stop</button>
+    </div>
+  </div>
+</header>
+<main class="width">
+  <p id="load" role="status">Starting Goldy on this device…</p>
+  <noscript>Open this file in a browser with JavaScript and WebAssembly enabled.</noscript>
+  <div id="workspace" hidden>
+    <section id="practice" aria-labelledby="heading">
+      <div class="row split"><span class="eyebrow" id="topic"></span><button type="button" class="quiet small" id="restart">Restart</button></div>
+      <h1 id="heading" tabindex="-1"></h1>
+      <p class="muted">Tap a command or type it below. Only these practice cards can change.</p>
+      <div id="mat">
+        <button type="button" id="left" class="topic" aria-pressed="false">
+          <span class="badge" aria-hidden="true"><b>1</b><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg></span>
+          <span id="first"></span>
+        </button>
+        <button type="button" id="right" class="topic" aria-pressed="false">
+          <span class="badge" aria-hidden="true"><b>2</b><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></svg></span>
+          <span id="second"></span>
+        </button>
+        <p id="detail" hidden></p>
+        <p id="output" hidden></p>
+      </div>
+      <p id="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
+      <p id="recovery" hidden></p>
+      <div class="row wrap" id="aux">
+        <button type="button" id="moveLeft" aria-label="A little left"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Left</button>
+        <button type="button" id="moveRight" aria-label="A little right">Right<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+        <button type="button" id="explain">Explain</button>
+        <button type="button" id="draft" class="solid" hidden>Create draft</button>
+        <button type="button" id="undo" hidden>Undo</button>
+        <button type="button" id="resume" class="solid" hidden>Resume</button>
+        <button type="button" id="start" class="solid" hidden>Start again</button>
+      </div>
+      <form class="row" id="commandForm" autocomplete="off">
+        <input id="command" aria-label="Practice command" placeholder="Type a command" maxlength="240" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off">
+        <button class="solid" id="run" type="submit">Try</button>
+      </form>
+      <div class="guide">
+        <p class="small">Try these five commands in order</p>
+        <div id="steps">
+          <button id="point" type="button"><span aria-hidden="true">1</span>Hey Goldy, point to Search</button>
+          <button id="adjust" type="button"><span aria-hidden="true">2</span>A little left</button>
+          <button id="tap" type="button"><span aria-hidden="true">3</span>Tap that</button>
+          <button id="yield" type="button"><span aria-hidden="true">4</span>I’ll take over</button>
+          <button id="finish" type="button"><span aria-hidden="true">5</span>Goldy stop</button>
+        </div>
+      </div>
+    </section>
+    <section id="library" aria-labelledby="catalog">
+      <div class="row split">
+        <h2 id="catalog" tabindex="-1">Explore tasks</h2>
+        <button type="button" class="quiet mobile small" id="back">Back to practice</button>
+      </div>
+      <p id="total" class="note"></p>
+      <form id="filters" autocomplete="off">
+        <div class="row">
+          <input id="query" placeholder="Topic, routine or #ID" aria-label="Search tasks by title or number" maxlength="80" autocomplete="off" spellcheck="false" autocorrect="off">
+          <button type="submit" id="search">Find</button>
+        </div>
+        <div class="row">
+          <select id="group" aria-label="Group"><option value="">All groups</option></select>
+          <button type="button" id="pick">Pick for me</button>
+        </div>
+      </form>
+      <div class="row split" id="pages">
+        <button type="button" id="prev" aria-label="Previous page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+        <p class="note" role="status" id="range" aria-live="polite"></p>
+        <button type="button" id="clear" class="quiet small" hidden>Clear</button>
+        <button type="button" id="next" aria-label="Next page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+      </div>
+      <div id="list"></div>
+      <div id="empty" hidden><p>No matching tasks. Try another group, a shorter phrase or a task number.</p><button type="button" id="resetFilters">Show all</button></div>
+    </section>
+  </div>
+</main>
+<footer class="row wrap split width note">
+  <span>Works offline. No microphone, sign-in or saved history.</span>
+  <span id="version"></span>
+</footer>
+<template id="module">__GOLDY_WASM__</template>
+<script>
+"use strict";
+__GOLDY_RUNTIME__
+
+const get = id => document.getElementById(id);
+const count = n => n.toLocaleString("en-US");
+const PAGE_SIZE = 6;
+const MAX_STEPS = 48;
+const TIMEOUT = 15000;
+
+function fail() {
+  get("load").textContent = "Practice is unavailable. Reopen the complete file in a browser that supports WebAssembly.";
+  get("load").hidden = false;
+  get("workspace").hidden = true;
+  get("stop").disabled = get("browse").disabled = true;
+}
+
+function jump(panel, title) {
+  get(panel).scrollIntoView({block:"start"});
+  get(title).focus({preventScroll:true});
+}
+
+async function start() {
+  const source = get("module");
+  const data = Uint8Array.from(atob(source.content.textContent), ch => ch.charCodeAt(0));
+  source.remove();
+  const goldy = await Goldy.load(data);
+  const request = operation => {
+    const response = goldy.request(operation);
+    if (!response.ok) throw new Error("Exercise unavailable");
+    return response.result;
+  };
+  let frame, offset = 0, matches = 0, groups = [], expiry, deadline, lastQuery = "";
+  let commands = [];  // Only the small, canonical vocabulary returned by Rust.
+  const five = {
+    point:"Hey Goldy, point to Search", adjust:"A little left", tap:"Tap that",
+    yield:"I’ll take over", finish:"Goldy stop"
+  };
+  const buttons = {
+    ...five, left:"The first one", right:"The second one", moveLeft:"A little left",
+    moveRight:"A little right", explain:"What does this do?", draft:"Create draft",
+    undo:"Undo", resume:"Resume", stop:"Goldy stop"
+  };
+  function guard(fn) {
+    return event => {
+      try { fn(event); }
+      catch {
+        clearTimeout(expiry);
+        commands = [];
+        get("command").value = get("query").value = "";
+        fail();
+      }
+    };
+  }
+  function markActive() {
+    for (const button of get("list").children) {
+      button.setAttribute("aria-current", String(Number(button.dataset.id) === frame.card.id));
+    }
+  }
+  function show(next) {
+    clearTimeout(expiry);
+    deadline = 0;
+    frame = next;
+    const {card,target,opened,choosing,paused,stopped,output} = frame;
+    get("topic").textContent = "#" + card.id + "  ·  " + groups[card.group];
+    get("heading").textContent = card.kind;
+    get("first").textContent = card.left;
+    get("second").textContent = card.right;
+    get("feedback").textContent = frame.feedback;
+    get("recovery").hidden = !stopped;
+    get("recovery").textContent = stopped ? "Start again or choose another task." : "";
+    get("mat").dataset.choosing = String(choosing);
+    for (const [i, name] of ["left","right"].entries()) {
+      const b = get(name);
+      b.setAttribute("aria-pressed", String(target === i));
+      b.setAttribute("aria-label", "Point to card " + (i+1) + ", " + card[name]);
+      b.disabled = paused;
+    }
+    get("detail").hidden = opened === null;
+    get("detail").textContent = opened === null ? "" : [frame.left_detail,frame.right_detail][opened];
+    get("output").hidden = !output;
+    get("output").textContent = output;
+    for (const id of ["moveLeft","moveRight","explain"]) get(id).hidden = paused;
+    get("moveLeft").disabled = get("moveRight").disabled = !choosing && target === null;
+    get("explain").disabled = target === null;
+    get("draft").hidden = paused || opened === null || !!output;
+    get("undo").hidden = paused || !output;
+    get("resume").hidden = !paused || stopped;
+    get("start").hidden = !stopped;
+    get("restart").hidden = stopped;
+    get("command").disabled = get("run").disabled = get("stop").disabled = stopped;
+    for (const [id, words] of Object.entries(five)) {
+      const suggested = frame.next === words || (id === "yield" && opened !== null) ||
+        (id === "finish" && paused && !stopped);
+      get(id).setAttribute("aria-current", suggested ? "step" : "false");
+      get(id).disabled = stopped || (paused && id !== "finish");
+    }
+    markActive();
+    if (target !== null || choosing) {
+      deadline = performance.now() + TIMEOUT;
+      expiry = setTimeout(guard(expire), TIMEOUT);
+    }
+    if (stopped) {
+      commands = [];
+      get("command").value = "";
+    }
+  }
+  function choose(id) {
+    commands = [];
+    get("command").value = "";
+    show(request({op:"exercise",id}));
+    jump("practice","heading");
+  }
+  function advance(step) {
+    const id = frame.card.id;
+    if (commands.length >= MAX_STEPS || step === "Goldy stop") {
+      show(request({op:"exercise",id,commands:["Goldy stop"]}));
+      return;
+    }
+    commands.push(step);
+    show(request({op:"exercise",id,commands}));
+  }
+  function expire() {
+    if (deadline) advance("Expire");
+  }
+  function submit(text) {
+    get("command").value = "";
+    if (frame.stopped || !text.trim()) return;
+    const step = request({op:"exercise_step",text});
+    if (step === "Goldy stop") return advance(step);
+    if (step === "Start over") return choose(frame.card.id);
+    if (deadline && performance.now() >= deadline) expire();
+    if (!frame.stopped) advance(step);
+  }
+  // Both navigation and filtering ask the Rust catalog directly. Never treat
+  // a search result, an input string or a card label as a trusted command.
+  function browse(startAt) {
+    let query = get("query").value.trim();
+    if (/^[0-9]+$/.test(query)) query = "#" + query;
+    if (query.startsWith("#")) get("group").value = "";
+    const group = get("group").value;
+    if (query !== lastQuery) startAt = 0;
+    lastQuery = query;
+    const page = request({op:"exercises",query,group:group === "" ? null : Number(group),
+                          offset:startAt,limit:PAGE_SIZE});
+    if (startAt && !page.items.length) return browse(0);
+    offset = startAt;
+    if (groups.length === 0) {
+      groups = page.groups;
+      for (const [i, name] of groups.entries()) {
+        const option = document.createElement("option");
+        option.value = String(i);
+        option.textContent = name;
+        get("group").append(option);
+      }
+      get("total").textContent = count(page.available) + " paired exercises across " + groups.length + " groups.";
+    }
+    matches = page.total;
+    const end = offset + page.items.length;
+    get("prev").disabled = offset === 0;
+    get("next").disabled = end >= matches;
+    get("empty").hidden = matches > 0;
+    get("pick").disabled = matches === 0;
+    get("clear").hidden = !query && group === "";
+    get("range").textContent = matches ?
+      count(offset+1) + "–" + count(end) + " of " + count(matches) : "No matches";
+    const list = get("list");
+    list.replaceChildren();
+    for (const card of page.items) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "item";
+      b.dataset.id = String(card.id);
+      const label = document.createElement("span");
+      const meta = document.createElement("span");
+      meta.className = "eyebrow";
+      meta.textContent = "#" + card.id + "  ·  " + groups[card.group] + "  ·  " + card.kind;
+      label.append(meta,card.title);
+      b.append(label);
+      b.onclick = guard(() => choose(card.id));
+      list.append(b);
+    }
+    if (frame) markActive();
+  }
+  function clearFilters() {
+    get("query").value = get("group").value = "";
+    browse(0);
+  }
+  for (const [id, words] of Object.entries(buttons)) {
+    get(id).onclick = guard(() => submit(words));
+  }
+  get("commandForm").onsubmit = guard(event => {
+    event.preventDefault();
+    submit(get("command").value);
+  });
+  get("restart").onclick = get("start").onclick = guard(() => choose(frame.card.id));
+  get("browse").onclick = () => jump("library","catalog");
+  get("back").onclick = () => jump("practice","heading");
+  get("prev").onclick = guard(() => browse(Math.max(0,offset - PAGE_SIZE)));
+  get("next").onclick = guard(() => browse(offset + PAGE_SIZE));
+  get("clear").onclick = get("resetFilters").onclick = guard(clearFilters);
+  get("group").onchange = guard(() => {
+    if (/^#?[0-9]+$/.test(get("query").value.trim())) get("query").value = "";
+    browse(0);
+  });
+  get("filters").onsubmit = guard(event => {
+    event.preventDefault();
+    browse(0);
+  });
+  get("pick").onclick = guard(() => {
+    browse(0);
+    if (!matches) return;
+    const position = Math.floor(Math.random() * matches);
+    if (position >= PAGE_SIZE) browse(position - position % PAGE_SIZE);
+    choose(Number(get("list").children[position % PAGE_SIZE].dataset.id));
+  });
+  document.addEventListener("visibilitychange",guard(() => {
+    if (document.hidden) {
+      get("command").value = "";
+      expire();
+    }
+  }));
+  window.addEventListener("pagehide",guard(() => {
+    submit("Goldy stop");
+    clearFilters();
+  }));
+  const version = request({op:"version"});
+  get("version").textContent = "Goldy " + version.version + "  /  Build " + version.build;
+  get("command").value = "";
+  clearFilters();
+  show(request({op:"exercise",id:1}));
+  get("browse").disabled = false;
+  get("load").hidden = true;
+  get("workspace").hidden = false;
+}
+start().catch(fail);
+</script>
+</body>
+</html>

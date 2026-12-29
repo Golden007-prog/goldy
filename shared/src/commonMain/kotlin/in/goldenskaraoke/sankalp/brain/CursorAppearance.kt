@@ -20,6 +20,9 @@ data class CursorAppearance(
         reducedMotion, pointFirst, bengali).joinToString(",")
     companion object {
         fun key(owner: String) = "cursor_display_v1:$owner"
+
+        fun allowSpeech(owner: String, get: (String) -> String) =
+            owner.isNotBlank() && decode(get(key(owner))).feedback != CursorFeedbackMode.Text
         fun decode(value: String) = runCatching {
             require(value.length in 1..140)
             val parts = value.split(',')

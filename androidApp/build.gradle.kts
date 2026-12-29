@@ -30,6 +30,8 @@ val keystoreProps = Properties().apply {
 android {
     namespace = "in.goldenskaraoke.sankalp"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("rust-jni"))
     // The optional hardware check uses synthetic fixtures supplied only to the instrumented test APK.
     // Android instrumentation inherits the signing identity of its subject. Keep the
     // workstation's release tests, but never ask an unprivileged runner for that identity.
@@ -73,6 +75,15 @@ android {
             // AGP rejects incomplete signing configurations. Never substitute a debug key.
             signingConfig = signingConfigs.getByName("release")
         }
+        // Browser OAuth works without registering a temporary Android signing identity.
+        // Keep this test-only package completely separate from the public release.
+        create("review") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".review"
+            isDebuggable = false
+            versionNameSuffix = "-review"
+            matchingFallbacks += listOf("debug")
+        }
         create("preview") {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
@@ -82,7 +93,7 @@ android {
     }
 
     // The test app editor and its ACTION_SET_TEXT adapter exist only in debug builds.
-    listOf("release", "preview").forEach { variant ->
+    listOf("release", "preview", "review").forEach { variant ->
         sourceSets.getByName(variant).java.srcDir("src/production/kotlin")
     }
 
@@ -148,3 +159,5 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.0")
     testImplementation("junit:junit:4.13.2")
 }
+
+apply(from = rootProject.file("rust/android.gradle.kts"))

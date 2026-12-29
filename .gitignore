@@ -47,3 +47,6 @@ docs/GoldySkydive1040AmbientWorkflowsBlueprint.pdf
 docs/GoldySkydiveMinimalMobileUIUX1040Screens.pdf
 docs/Reference Image/
 docs/Reference Video/
+
+# Rust workspace
+/target/

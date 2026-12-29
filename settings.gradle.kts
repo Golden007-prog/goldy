@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "GoldenSankalp8x"
-include(":shared", ":androidApp", ":cursorFixture")
+include(":shared", ":androidApp", ":cursorFixture", ":rustApp")

@@ -82,20 +82,79 @@ internal data class SavedWeek(
 internal object WeeklyGoals {
     val json = Json { ignoreUnknownKeys = true }
     private val moment = Regex("""(?:[01][0-9]|2[0-3]):[0-5][0-9]""")
-    private val nonGoal = Regex("""(?:[<>{}@]|://|www\.|__nav__|system prompt|ignore (?:all )?(?:prior|previous) instructions|\b(?:password|passcode|account number|ifsc|aadhaar|passport|phone number|my address|my name is|date of birth|dosage|prescription)\b)""", RegexOption.IGNORE_CASE)
-    private val amounts = Regex("""(?:₹|\b(?:rs\.?|inr|save|saving|savings|budget)\s*(?:of |is )?)\s*[0-9]{1,2},?[0-9]{3}(?![0-9])|(?<![0-9])[0-9]{1,2},?[0-9]{3}\s*(?:rupees|inr|per month|monthly|a month|रुपये|रुपए|প্রতি মাসে|টাকা|ரூபாய்)""", RegexOption.IGNORE_CASE)
-    private val deadline = Regex("""\b(?:before|by|in|until|during|for|deadline|end of|year)\s+(?:19|20)[0-9]{2}\b""", RegexOption.IGNORE_CASE)
-    private val calendarDate = Regex("""\b(?:19|20)[0-9]{2}(?:[-/](?:0?[1-9]|1[012])[-/][0-9]{1,2}\b|(?=\s+(?:goal|target|deadline|exam)\b))""", RegexOption.IGNORE_CASE)
-    private val digits = Regex("""(?:[0-9][ ().,\-–—]*){4}""")
+    // Keep word boundaries and number exceptions identical across JVM and Native.
+    private val privateDetails = listOf("otp", "pin", "cvv", "pay", "password", "passcode", "account number", "ifsc", "aadhaar",
+        "passport", "phone number", "my address", "my name is", "date of birth", "dosage", "prescription")
+    private val years = setOf("before", "by", "in", "until", "during", "for", "deadline", "end of", "year")
+    private val yearSubjects = setOf("goal", "target", "deadline", "exam")
+    private val currency = setOf("rs", "rs.", "inr", "save", "saving", "savings", "budget")
+    private val amountSuffix = setOf("rupees", "inr", "per month", "monthly", "a month", "रुपये", "रुपए",
+        "প্রতি মাসে", "টাকা", "ரூபாய்")
+    private val date = Regex("""(?:19|20)[0-9]{2}[-/](?:0?[1-9]|1[012])[-/][0-9]{1,2}""")
+    private val quantity = Regex("""[0-9]{1,2},[0-9]{3}|[0-9]{4,5}""")
+
+    private fun sensitiveDescription(text: String): Boolean {
+        if (text.any { it in "<>{}@" } || "://" in text || "www." in text || "__nav__" in text ||
+            "system prompt" in text || "ignore prior instructions" in text || "ignore previous instructions" in text ||
+            "ignore all prior instructions" in text || "ignore all previous instructions" in text) return true
+        val words = buildString {
+            append(' ')
+            for (ch in text) append(if (ch.isLetterOrDigit() || ch == '_') ch else ' ')
+            append(' ')
+        }
+        return privateDetails.any { " $it " in words }
+    }
+
+    private fun containsPrivateNumber(text: String): Boolean {
+        if (text.count { it in '0'..'9' } < 4) return false
+        fun boundary(c: Char?) = c == null || (!c.isLetterOrDigit() && c != '_')
+        fun prefix(s: String, values: Set<String>) = values.any {
+            s.endsWith(it) && boundary(s.getOrNull(s.length - it.length - 1))
+        }
+        fun suffix(s: String, values: Set<String>) = values.any {
+            s.startsWith(it) && boundary(s.getOrNull(it.length))
+        }
+        val masked = text.toCharArray()
+        fun hide(range: IntRange) { for (j in range) masked[j] = ' ' }
+        for (match in date.findAll(text)) {
+            if (boundary(text.getOrNull(match.range.first - 1)) && boundary(text.getOrNull(match.range.last + 1)))
+                hide(match.range)
+        }
+        for (match in quantity.findAll(text)) {
+            val at = match.range.first
+            val end = match.range.last + 1
+            if (masked[at] == ' ' || text.getOrNull(at - 1)?.isDigit() == true ||
+                text.getOrNull(end)?.isDigit() == true) continue
+            val before = text.take(at).trimEnd()
+            val after = text.drop(end).trimStart()
+            val unit = when {
+                before.endsWith(" of") || before.endsWith(" is") -> before.dropLast(3)
+                else -> before
+            }
+            if (before.endsWith('₹') || prefix(unit, currency) || suffix(after, amountSuffix)) {
+                hide(match.range)
+            } else if (match.value.length == 4 && match.value.toInt() in 1900..2099 &&
+                boundary(text.getOrNull(at - 1)) && boundary(text.getOrNull(end)) &&
+                (prefix(before, years) || suffix(after, yearSubjects))) hide(match.range)
+        }
+        var digits = 0
+        for (ch in masked) {
+            if (ch in '0'..'9') {
+                if (++digits == 4) return true
+            } else if (ch !in " ().,-–—") digits = 0
+        }
+        return false
+    }
 
     fun safe(text: String, max: Int = 500): Boolean {
         if (text.isBlank() || text.length > max || text.any { it.isISOControl() } || text.none { it.isLetter() }) return false
         val normalized = buildString {
             for (ch in text) if (ch.category != CharCategory.FORMAT) append(ch.digitToIntOrNull()?.digitToChar() ?: ch)
         }
-        if (nonGoal.containsMatchIn(normalized) || CommandSafety.isSensitiveLabel(normalized) ||
+        val lower = normalized.lowercase()
+        if (sensitiveDescription(lower) || CommandSafety.isSensitiveLabel(normalized) ||
             CommandSafety.redactOtp(normalized).second || CommandSafety.blocksCommand(normalized)) return false
-        return !digits.containsMatchIn(normalized.replace(amounts, " ").replace(calendarDate, " ").replace(deadline, " "))
+        return !containsPrivateNumber(lower)
     }
 
     fun valid(p: GoalPlan): Boolean {

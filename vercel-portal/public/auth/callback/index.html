@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Opening Goldy…</title>
+  <title>Returning to Goldy</title>
   <meta name="referrer" content="no-referrer" />
   <style>
     * { box-sizing:border-box; }
@@ -17,13 +17,40 @@
 <body>
   <main class="card">
     <h1>Returning to Goldy</h1>
-    <p>Finish signing in with Google in the app. If it doesn’t open automatically, tap the button below.</p>
+    <p id="status" role="status">Open Goldy and start sign-in again.</p>
     <a id="openBtn" href="goldensankalp://auth/callback">Open Goldy</a>
   </main>
   <script>
-    const target = "goldensankalp://auth/callback" + window.location.search + window.location.hash;
-    document.getElementById("openBtn").href = target;
-    window.location.replace(target);
+    (() => {
+      const { origin, pathname, search, hash } = window.location;
+      const home = "goldensankalp://auth/callback";
+      const button = document.getElementById("openBtn");
+      const status = document.getElementById("status");
+      if (origin !== "https://goldenskaraoke.in" ||
+          (pathname !== "/auth/callback" && pathname !== "/auth/callback/")) return;
+
+      // Only a short-lived code is relayed. The verifier stays in the initiating app.
+      // Discard the browser URL even for failed or malformed returns.
+      try { window.history.replaceState(null, "", pathname); } catch { /* sandboxed tab */ }
+      let target;
+      if ((!hash || hash === "#") && /^\?code=[A-Za-z0-9_-]{16,256}$/.test(search)) {
+        target = home + search;
+        status.textContent = "Finish signing in with Google in the app. If it doesn’t open automatically, tap Open Goldy.";
+      } else {
+        // Supabase can report provider errors in either the query or the fragment.
+        // Never include provider messages, tokens or an untrusted destination.
+        if (search.length + hash.length > 4096) return;
+        const params = new URLSearchParams(search.slice(1) + "&" + hash.slice(1));
+        if (!params.get("error") || [...params.keys()].some(key =>
+          !["error", "error_code", "error_description"].includes(key))) return;
+        target = home + "?error=access_denied";
+        status.textContent = "Sign-in didn’t finish. Return to Goldy to try again.";
+      }
+
+      button.href = target;
+      // A browser may require a tap before opening an app. The button stays usable.
+      try { window.location.replace(target); } catch { /* user gesture required */ }
+    })();
   </script>
 </body>
 </html>

@@ -10,6 +10,17 @@ class CursorPracticeTest {
     private var id = 0L
     private fun say(words: String) = lesson.step("reader", ++id, words, id * 100)
 
+    @Test fun lateralCorrectionSelectsOnceAndNeverRetainsAnInvalidSelection() {
+        assertTrue(say("Hey Goldy, point to Search").choosing)
+        assertEquals(Target.Library, say("A little left").target)
+        assertEquals(0, lesson.state.effects)
+        assertEquals(Target.Library, say("Tap that").field)
+        assertEquals(Target.Notes, say("A little right").target)
+        assertNull(lesson.state.field)
+        assertNull(say("A little right").target)
+        assertEquals(1, say("Tap that").effects)
+    }
+
     @Test fun fullLessonChangesOnlyTheSampleDraftAndResult() {
         assertEquals(Target.Center, say("Hey Goldy, show the cursor.").target)
         assertTrue(say("Point to Search.").choosing)

@@ -60,8 +60,8 @@ internal fun WakeSetup(bridge: PlatformBridge, onMode: (Boolean) -> Unit) {
         val preference = "wake_template_v1_" + owner
         val stopPreference = "stop_template_v1_" + owner
         val privateKey = "wake_first_" + owner
-        var saved by remember { mutableStateOf(WakeTemplate.isPaired(bridge.getLocalPref(preference))) }
-        var stopSaved by remember { mutableStateOf(WakeTemplate.isPaired(bridge.getLocalPref(stopPreference))) }
+        var saved by remember { mutableStateOf(WakeTemplate.isUsablePair(bridge.getLocalPref(preference))) }
+        var stopSaved by remember { mutableStateOf(WakeTemplate.isUsablePair(bridge.getLocalPref(stopPreference))) }
         var privateMode by remember { mutableStateOf(bridge.getLocalPref(privateKey) == "yes") }
         var open by remember { mutableStateOf(false) }
         var stopSetup by remember { mutableStateOf(false) }
@@ -114,9 +114,12 @@ internal fun WakeSetup(bridge: PlatformBridge, onMode: (Boolean) -> Unit) {
                                 Modifier.weight(1f), color = p.text, fontSize = 16.sp)
                             Switch(privateMode, null, colors = SwitchDefaults.colors(checkedTrackColor = p.ink, checkedThumbColor = p.onInk))
                         }
-                        WakeHint(if (saved && stopSaved)
-                            "Say “Goldy stop” to pause. You can always use the Stop button. Speak in two turns in this mode."
-                            else "Record both phrases again or turn this option off before resuming.")
+                        WakeHint(when {
+                            !saved && !stopSaved -> "Record both phrases again or turn this option off before resuming."
+                            !saved -> "Record “Hey Goldy” again before resuming."
+                            !stopSaved -> "Record “Goldy stop” again before resuming."
+                            else -> "Say “Goldy stop” to pause. You can always use the Stop button. Speak in two turns in this mode."
+                        })
                     }
                 }
                 if (saved || stopSaved) TextButton(
@@ -235,7 +238,14 @@ private fun WakeSamples(
             note = "The microphone is busy. Try again in a moment."
             return
         }
+        val epoch = bridge.voiceInterruptionEpoch()
+        fun uninterrupted() = epoch == bridge.voiceInterruptionEpoch() && bridge.canUseManualCommand()
         val session = calibration
+        fun interrupted() {
+            session.clear()
+            first = null
+            note = Setup.Retry.INVALID.guidance()
+        }
         val done = CompletableDeferred<Unit>()
         finish = done
         left = seconds
@@ -247,13 +257,13 @@ private fun WakeSamples(
                 finish = null
                 val wav = bridge.stopMicRecordingWav()
                 if (wav == null) {
-                    note = Setup.Retry.SILENT.guidance()
+                    interrupted()
                     return@launch
                 }
                 val result = try {
                     if (!current()) return@launch
                     withContext(Dispatchers.Default) {
-                        session.add(wav, bridge::verifyWakeSample)
+                        session.addWhileCurrent(wav, ::uninterrupted, bridge::verifyWakeSample)
                     }
                 } finally {
                     wav.fill(0)
@@ -261,6 +271,10 @@ private fun WakeSamples(
                 ensureActive()
                 if (!current()) {
                     onClose()
+                    return@launch
+                }
+                if (!uninterrupted()) {
+                    interrupted()
                     return@launch
                 }
                 when (result) {

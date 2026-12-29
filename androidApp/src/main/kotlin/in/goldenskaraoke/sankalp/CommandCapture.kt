@@ -17,14 +17,26 @@ internal class CommandCapture(
     val privateMode: Boolean,
     val overlapFilter: Boolean,
     private val profile: String,
-    private val pattern: String?,
-    private val stopPattern: String?,
+    val pattern: String?,
+    val stopPattern: String?,
     val practice: Boolean = false
 ) {
     fun sameListener(other: CommandCapture): Boolean =
         owner.isNotBlank() && owner == other.owner && generation == other.generation &&
             profile.isNotBlank() && profile == other.profile && privateMode == other.privateMode &&
             pattern == other.pattern && stopPattern == other.stopPattern && overlapFilter == other.overlapFilter
+
+    /** Pre-roll belongs to one authorization context, including before speech onset. */
+    fun sameAudioContext(other: CommandCapture): Boolean =
+        sameListener(other) && interruption == other.interruption && call == other.call &&
+            wake === other.wake && dictation === other.dictation && camera === other.camera &&
+            practice == other.practice && cursorOnly == other.cursorOnly &&
+            (!(practice || cursorOnly) || cursorRevision == other.cursorRevision)
+
+    /** A complete repeated wake can supersede only an ordinary, still-open follow-up. */
+    fun canReplaceWake(onset: Long): Boolean =
+        wake?.covers(owner, onset) == true && call == null && dictation == null &&
+            camera == null && !practice && !cursorOnly
 
     fun canProceed(
         other: CommandCapture, onset: Long, ended: Long, now: Long, dispatch: Boolean,

@@ -1,0 +1,420 @@
+Read More Books	life:books	read one chapter	Chapter time	Resume at your bookmark. Finish one chapter and log the pages you read.
+Read More Books	life:books	read ten pages	Ten pages	Find your next unread page. Set a bookmark ten pages ahead and stop there.
+Read More Books	life:books	try a new book	First pages	Read the opening of a book you have been considering. Decide whether to keep it on your shelf.
+Read More Books	life:books	read a short story	Short story	Choose a story you can finish in one sitting. Notice the moment that changes the ending.
+Read More Books	life:books	read aloud	Read aloud	Read one page aloud, then repeat a difficult paragraph more slowly.
+Read More Books	life:books	revisit my highlights	Highlight review	Revisit three passages you marked. Keep the one you would still recommend today.
+Read More Books	life:books	explain a hard sentence	Sentence practice	Find a sentence that slowed you down. Ask for an explanation and restate it in your own words.
+Read More Books	life:books	make a reading note	Reading journal	Write down the page number, a question and one sentence about what surprised you.
+Read More Books	life:books	recall the last chapter	Chapter recall	Before opening the book, recall three ideas. Check them against the last chapter.
+Read More Books	life:books	compare two authors	Compare viewpoints	Find two authors on the same topic. Identify one claim where they disagree.
+Read More Books	life:books	read a biography	Biography break	Choose a turning point in a life story. Note what decision the person faced.
+Read More Books	life:books	study a football biography	Football reading	Read about one match from a player's perspective. Write down a choice they made without the ball.
+Read More Books	life:books	read a science book	Science reading	Choose one diagram. Cover the caption and try explaining what the diagram shows.
+Read More Books	life:books	read about a court case	Case reading	Read a case summary. Separate the facts, the question and the decision in your notebook.
+Read More Books	life:books	read a finance chapter	Finance reading	Read one worked example and list the assumptions the author used.
+Read More Books	life:books	read poetry	Poetry break	Read a poem twice, once for sound and once for meaning. Mark one image you remember.
+Read More Books	life:books	learn new words	Vocabulary notes	Choose three unfamiliar words from the page. Use context to guess each meaning before checking it.
+Read More Books	life:books	read in my language	Home language reading	Choose a story in a language you speak at home. Retell one scene aloud.
+Read More Books	life:books	read a translation	Translation comparison	Find the same short passage in two languages. Compare the tone of the two versions.
+Read More Books	life:books	listen to an audiobook	Listening chapter	Continue your audiobook from the last timestamp. Save the next listening point before stopping.
+Read More Books	life:books	plan my reading week	Weekly reading plan	Choose one book and three available reading windows. Set a small target for each.
+Read More Books	life:books	update my reading progress	Bookmark check	Compare your bookmark with the page on your shelf. Log only the pages already finished.
+Read More Books	life:books	sort my bookshelf	Shelf reset	Move the book you want to continue within reach. Put finished books in a separate pile.
+Read More Books	life:books	return my library books	Library return	Check due dates, gather borrowed books and put the next return trip on your calendar.
+Read More Books	life:books	visit the library	Library visit	Take your reading list and library card. Look for one title outside your usual genre.
+Read More Books	life:books	pick my next book	Next title	Read the descriptions of two books from your list. Pick one and add it to Books.
+Read More Books	life:books	prepare for book club	Book club prep	Choose a passage to discuss and write a question with more than one possible answer.
+Read More Books	life:books	read with family	Shared reading	Invite someone at home to take turns reading a short story. Ask which scene they liked.
+Read More Books	life:books	finish a book review	Book review	Write who might enjoy the book, a key strength and one limitation without giving away the ending.
+Read More Books	life:books	use a book idea	From page to practice	Choose one idea from the last chapter. Add a small experiment to your Focus list.
+Hit the Gym	life:gym	do my gym session	Gym session	Check the next workout in Gym. Choose the time you have and log the session only when finished.
+Hit the Gym	life:gym	resume my workout	Return after a break	Continue the split you left unfinished. Keep the weekly progress you already earned.
+Hit the Gym	life:gym	do a short workout	Short session	Choose the short version of your usual routine. Leave time to change before your next commitment.
+Hit the Gym	life:gym	plan a full body session	Full body plan	Choose familiar movements for your upper and lower body. Write down the order before starting.
+Hit the Gym	life:gym	review my upper body routine	Upper body review	Look at your previous upper body log. Choose one movement to discuss with your trainer.
+Hit the Gym	life:gym	plan leg day	Lower body plan	Check the date of your next match before choosing when to train your legs.
+Hit the Gym	life:gym	practice football footwork	Football footwork	Find a clear practice space. Pick one familiar footwork drill and put the equipment away afterwards.
+Hit the Gym	life:gym	review match footage	Match review	Watch a short passage of play. Pause before a pass and identify two available teammates.
+Hit the Gym	life:gym	prepare my football kit	Match kit	Check boots, socks, shin guards and a water bottle against the venue checklist.
+Hit the Gym	life:gym	plan for match day	Match calendar	Add the match date in Gym. Leave time for travel and the team meeting.
+Hit the Gym	life:gym	track my walking route	Walking route	Pick a familiar route and note the starting point. Record the duration when you return.
+Hit the Gym	life:gym	plan an indoor session	Indoor alternative	Check the weather and choose an indoor backup for the outdoor session you planned.
+Hit the Gym	life:gym	do my warmup	Warmup check	Make room for your usual warmup before the main session. Keep your coach's instructions handy.
+Hit the Gym	life:gym	finish my cooldown	Cooldown time	Finish your familiar cooldown and record how the session felt before leaving.
+Hit the Gym	life:gym	set a rest day	Rest day	Check this week's sessions. Leave today open for rest and choose the next available training day.
+Hit the Gym	life:gym	check my water bottle	Water bottle	Wash and refill your bottle. Update hydration with what you actually drank.
+Hit the Gym	life:gym	pack my gym bag	Gym bag	Set aside clothes, shoes, a towel and your membership card for the next session.
+Hit the Gym	life:gym	check my gym membership	Gym access	Check your membership expiry and gym opening hours before making the trip.
+Hit the Gym	life:gym	record my workout	Workout log	Open Gym. Mark the session complete only if you trained and check the next split.
+Hit the Gym	life:gym	review my gym week	Weekly training review	Compare completed days with your weekly target. Keep one flexible slot for a busy day.
+Hit the Gym	life:gym	plan gym around an exam	Exam week	Add the exam date. Find a session window that leaves your revision time free.
+Hit the Gym	life:gym	plan gym around travel	Travel week	Add the travel date and check which equipment will be available at your destination.
+Hit the Gym	life:gym	plan gym around a wedding	Wedding week	Block the celebration date. Choose an earlier free morning or a different training day.
+Hit the Gym	life:gym	plan gym around my shift	Shift planning	Add the shift date. Compare the gym's opening hours with your commute and sleep schedule.
+Hit the Gym	life:gym	check my training space	Space check	Clear the floor and check your usual equipment before setting up a home session.
+Hit the Gym	life:gym	review my training notes	Training notes	Read your last two session notes. Take one specific question to your trainer.
+Hit the Gym	life:gym	arrange a gym buddy session	Training partner	Check your partner's availability. Agree on a meeting place and time before booking.
+Hit the Gym	life:gym	plan my pool visit	Swimming day	Check lane availability, pack goggles and confirm the public swimming hours.
+Hit the Gym	life:gym	prepare my cycling gear	Cycling kit	Gather your helmet, lights and repair kit. Review your route before setting off.
+Hit the Gym	life:gym	reschedule a missed workout	Flexible restart	Choose a free day for the unfinished session. Leave completed days as they are.
+Save More Money	life:money	check an offer	Offer review	Open your saved offers. Compare the current total with the target you set for the item.
+Save More Money	life:money	review a price drop	Price drop check	Check the exact model and seller. Compare delivery charges with your saved price.
+Save More Money	life:money	compare two shops	Shop comparison	Ask for the complete price at a local shop. Compare it with the delivered online price.
+Save More Money	life:money	check a discount	Discount check	Find the usual selling price. Compare it with the advertised sale price before deciding.
+Save More Money	life:money	check an offer expiry	Expiry check	Look up when your saved offer ends. Decide whether you still need the item.
+Save More Money	life:money	wait before buying	Cooling-off check	Revisit the item you put aside yesterday. Remove it from your list if the need has passed.
+Save More Money	life:money	log my savings	Savings entry	Open Save Money and record the amount you actually set aside today.
+Save More Money	life:money	review my monthly goal	Monthly progress	Compare this month's recorded savings with your target. Choose one expense to review.
+Save More Money	life:money	check my weekly spending	Weekly spending	Sort the week's receipts into essentials and optional extras. Notice the category that changed most.
+Save More Money	life:money	review subscriptions	Subscription audit	List recurring services you used this month and flag the ones you rarely opened.
+Save More Money	life:money	check a free trial	Trial reminder	Check the trial end date and renewal terms. Decide for yourself whether to keep it.
+Save More Money	life:money	review my phone plan	Phone plan	Compare recent mobile data usage with your allowance. Check which extras you actually use.
+Save More Money	life:money	plan grocery shopping	Grocery list	Look through the fridge before writing the list. Cross out ingredients already at home.
+Save More Money	life:money	compare pack sizes	Pack comparison	Compare the cost for the same weight of two packs and consider how much you will use.
+Save More Money	life:money	plan meals at home	Meal planning	Build two meals around ingredients you already have and list only the missing items.
+Save More Money	life:money	pack a work lunch	Lunch prep	Set aside tomorrow's lunch from food already prepared. Log a saving only if you skip a usual expense.
+Save More Money	life:money	review coffee spending	Coffee habit	Compare your usual café receipt with the cost of making a drink at home.
+Save More Money	life:money	compare travel passes	Commute comparison	Check how many trips you actually took last month before reviewing the pass price.
+Save More Money	life:money	check delivery fees	Delivery costs	Compare collection and delivery totals for the same basket, including travel time.
+Save More Money	life:money	plan a gift budget	Gift budget	List upcoming occasions. Set a spending limit for each gift before browsing.
+Save More Money	life:money	plan festival spending	Festival list	Separate food, travel and gifts. Pick one part of the celebration you can share with others.
+Save More Money	life:money	review a repair quote	Repair quote	Ask what parts and labour are included. Compare the quote with the cost of a replacement.
+Save More Money	life:money	check a return window	Return window	Find the return deadline and check which accessories and packaging you need to keep.
+Save More Money	life:money	check my receipts	Receipt check	Match purchased quantities against your receipt. Set aside any discrepancy to discuss with the shop.
+Save More Money	life:money	compare refurbished options	Refurbished options	Compare condition, included accessories, warranty and return terms with a new unit.
+Save More Money	life:money	review a trip budget	Trip expenses	List transport, lodging and meals. Leave space for costs you have not confirmed.
+Save More Money	life:money	check my wish list	Wish list reset	Mark each item as needed soon, useful later or no longer wanted. Keep only current priorities.
+Save More Money	life:money	review my home supplies	Home supplies	Count household essentials before stocking up. Compare storage space with the size of the offer.
+Save More Money	life:money	compare course costs	Learning costs	Compare a free introductory lesson with the paid course outline before deciding what you need.
+Save More Money	life:money	plan a no spend day	No-spend plan	Choose an activity that uses what you already own. Keep essentials separate from optional spending.
+Learn a New Skill	life:skills	watch an AI lesson	AI lesson	Open the AI and Machine Learning track. Watch a short lesson and write down one question.
+Learn a New Skill	life:skills	practice machine learning	Machine learning practice	Choose a small example from the crash course. Predict what a model will do before checking the result.
+Learn a New Skill	life:skills	review neural networks	Neural network notes	Watch one part of the neural networks series. Sketch how an input moves through the example.
+Learn a New Skill	life:skills	study language models	Language model practice	Open the language model course. Compare how two sentences are divided into tokens.
+Learn a New Skill	life:skills	check a model result	Model evaluation	Compare a predicted result with the actual label. Describe one reason the two could differ.
+Learn a New Skill	life:skills	practice data analysis	Data practice	Pick a small public table. Identify a missing value and explain how it affects the question.
+Learn a New Skill	life:skills	practice a science method	Research design	State a testable question. Name the factor you would change and what you would measure.
+Learn a New Skill	life:skills	read a research paper	Paper review	Read an abstract and inspect one figure. Find the sentence that describes the study's main limitation.
+Learn a New Skill	life:skills	practice scientific writing	Science writing	Summarize a finding in three sentences. Separate the result from your interpretation.
+Learn a New Skill	life:skills	study a legal argument	Legal reasoning	Choose a public case summary and list the argument each side made.
+Learn a New Skill	life:skills	practice a moot court opening	Moot court practice	Draft a short opening for a fictional case. Read it aloud and time the delivery.
+Learn a New Skill	life:skills	study the constitution	Law reading	Open the Constitution resource in Skills. Pick one article and restate it in everyday language.
+Learn a New Skill	life:skills	learn finance basics	Finance lesson	Open the personal finance track and make a glossary for three terms from the lesson.
+Learn a New Skill	life:skills	study a balance sheet	Statement practice	Use a sample balance sheet. Mark where the author groups assets, liabilities and equity.
+Learn a New Skill	life:skills	practice a budgeting sheet	Spreadsheet exercise	Create a small sample budget with categories, planned amounts and an actual spending column.
+Learn a New Skill	life:skills	study football tactics	Tactical analysis	Watch a short passage of a match. Draw the positions just before the team wins the ball.
+Learn a New Skill	life:skills	practice coaching feedback	Coaching feedback	Choose a recorded play and describe one observable action to a teammate without judging the result.
+Learn a New Skill	life:skills	learn video editing	Editing basics	Open the editing course. Import your own short clip and make a clean cut between two shots.
+Learn a New Skill	life:skills	practice colour grading	Colour practice	Choose two shots from your own footage and match their brightness before adjusting colour.
+Learn a New Skill	life:skills	practice subtitles	Subtitle practice	Add captions to a short clip. Watch it muted to catch missing words and awkward timing.
+Learn a New Skill	life:skills	learn Kotlin	Kotlin lesson	Open the Kotlin tour. Write one small function and try it with an empty input.
+Learn a New Skill	life:skills	build an app screen	App design practice	Open the app development course. Build a screen with a labelled button and test its action.
+Learn a New Skill	life:skills	study algorithms	Algorithm walkthrough	Choose an introductory computer science example. Trace the values by hand before running it.
+Learn a New Skill	life:skills	practice public speaking	Speaking practice	Record a one-minute explanation. Listen for one sentence you could make clearer.
+Learn a New Skill	life:skills	learn a new phrase	Language practice	Choose a phrase from the travel phrasebook. Practice saying it slowly and then at a natural pace.
+Learn a New Skill	life:skills	practice an interview	Interview rehearsal	Choose one role-specific question. Explain a real example with the situation, your action and the outcome.
+Learn a New Skill	life:skills	prepare a portfolio sample	Portfolio practice	Select one finished exercise and write a caption explaining the problem it solves.
+Learn a New Skill	life:skills	teach back a lesson	Teach it back	Close your notes and explain today's lesson to an imaginary beginner. Revisit the first part you missed.
+Learn a New Skill	life:skills	review skill progress	Skill review	Open your chosen learning track. Mark finished lessons and choose the next unfinished exercise.
+Learn a New Skill	life:skills	plan a learning project	Learning project	Choose a small project you could show someone. Define the first deliverable and add it to Focus.
+Stop Procrastinating	life:focus	plan my workday	Daily work list	Open Focus. Add the tasks due today and choose the one that needs your first uninterrupted block.
+Stop Procrastinating	life:focus	start a focus block	Focus block	Choose one open task and put the other work aside. Set a timer for the time you have.
+Stop Procrastinating	life:focus	start a tiny task	Two-minute start	Choose the smallest useful action on your list. Work on just that action for two minutes.
+Stop Procrastinating	life:focus	do a breathing break	Breathing pause	Open the breathing guide in Focus. Follow it at a comfortable pace and stop whenever you like.
+Stop Procrastinating	life:focus	clear my desk	Desk reset	Keep only the items for the next task on your desk. Put the rest out of sight.
+Stop Procrastinating	life:focus	sort my task list	Task review	Read each open task. Remove obsolete items and turn vague goals into concrete next actions.
+Stop Procrastinating	life:focus	finish my oldest task	Oldest task	Review the oldest unfinished item. Finish it or decide what is preventing progress.
+Stop Procrastinating	life:focus	choose one priority	Priority check	Pick the task that will make the biggest difference today. Write down what finished will look like.
+Stop Procrastinating	life:focus	prepare for a meeting	Meeting prep	Write the decision you need from the meeting and gather the information needed to reach it.
+Stop Procrastinating	life:focus	capture meeting actions	Meeting follow-up	Add each action you accepted to Focus. Include the next deadline in your own notes.
+Stop Procrastinating	life:focus	review my inbox	Inbox block	Sort new messages into replies, tasks and reference material. Start with the time-sensitive reply.
+Stop Procrastinating	life:focus	plan my study break	Study break	Mark your current place and step away from the screen. Choose a time to return before leaving.
+Stop Procrastinating	life:focus	restart after a break	Back to work	Read your last note and resume at the marked step. Keep unrelated tabs closed.
+Stop Procrastinating	life:focus	turn a goal into steps	Break down a goal	Choose a large goal and list three smaller outcomes. Put only the first action on today's list.
+Stop Procrastinating	life:focus	unblock a task	Find the blocker	Write the question that is holding you up. Identify a person or resource that could answer it.
+Stop Procrastinating	life:focus	finish a draft	Draft finish	Complete the missing section before editing. Mark any uncertain facts for a separate review.
+Stop Procrastinating	life:focus	proofread my work	Final read	Read the draft aloud once. Check names and dates separately from spelling.
+Stop Procrastinating	life:focus	organize my files	File cleanup	Choose one project folder. Give its files clear names and check which version is current.
+Stop Procrastinating	life:focus	practice exam questions	Exam sprint	Choose a short set of practice questions. Work without notes, then mark the questions to revisit.
+Stop Procrastinating	life:focus	review my mistakes	Mistake review	Pick one missed question. Explain the original mistake before trying it again without the answer.
+Stop Procrastinating	life:focus	plan my shift	Shift checklist	Check the start time, travel and handover notes. Pick one task to complete before leaving.
+Stop Procrastinating	life:focus	plan my commute tasks	Commute plan	Choose one offline item to read as a passenger. Save it before leaving home.
+Stop Procrastinating	life:focus	batch my errands	Errand planning	Group errands by location. Check opening hours before choosing a route.
+Stop Procrastinating	life:focus	set aside phone distractions	Distraction check	Decide which alerts can wait during the next block. Change those settings yourself if useful.
+Stop Procrastinating	life:focus	review a deadline	Deadline review	Check the next due date. Reserve a review window before the final handoff.
+Stop Procrastinating	life:focus	work on a hard task	Hard task first	Open the work you have been avoiding. Complete the first paragraph, sketch or example.
+Stop Procrastinating	life:focus	review today's work	Daily review	Check off work you finished. Carry forward only tasks that still matter.
+Stop Procrastinating	life:focus	close my workday	Workday shutdown	Save your current work and leave a short note naming tomorrow's starting point.
+Stop Procrastinating	life:focus	plan tomorrow's tasks	Tomorrow's shortlist	Choose up to three tasks for tomorrow. Give each one a clear first step.
+Stop Procrastinating	life:focus	review my week	Weekly reset	Look through the week's finished tasks and remaining commitments. Choose one change for next week.
+Call Family More	family	call my mother	Call Mum	Open Family and choose your mother's contact. Ask what made her smile this week.
+Call Family More	family	call my father	Call Dad	Check whether your father is free. Ask what he has been working on lately.
+Call Family More	family	call my grandparents	Grandparent catch-up	Choose a good time to talk. Ask about a place they remember from childhood.
+Call Family More	family	call my sister	Sister catch-up	Find your sister in Family and ask how her current project is going.
+Call Family More	family	call my brother	Brother catch-up	Choose your brother's contact. Ask if there is anything he wants to plan together.
+Call Family More	family	call my cousin	Cousin catch-up	Pick a cousin you have not spoken with recently and ask for a family update.
+Call Family More	family	call my aunt	Aunt catch-up	Choose your aunt in Family. Ask about a recipe or tradition she enjoys.
+Call Family More	family	call my uncle	Uncle catch-up	Choose your uncle in Family. Ask about a hobby you could try together.
+Call Family More	family	plan a family video call	Video call planning	Check time zones and suggest two windows for a video call. Confirm the time with everyone yourself.
+Call Family More	family	check in after a trip	Arrival check	Choose the person who was travelling. Ask whether they arrived and have everything they need.
+Call Family More	family	plan a family visit	Visit planning	Check a possible travel date and ask your host whether that weekend works for them.
+Call Family More	family	remember a birthday	Birthday call	Check the birthday date in your calendar. Pick a personal memory to mention when you call.
+Call Family More	family	remember an anniversary	Anniversary wishes	Prepare a short anniversary wish that mentions a moment the couple shared with you.
+Call Family More	family	draft a WhatsApp greeting	WhatsApp greeting	Open Family and choose a recipient. Draft a personal greeting, then review it before sending yourself.
+Call Family More	family	draft a good morning wish	Morning message	Write a short morning wish using the person's preferred language. Check the name before sharing.
+Call Family More	family	draft a good night wish	Evening message	Write a gentle good night note that does not ask for an immediate reply.
+Call Family More	family	draft festival greetings	Festival wishes	Choose one family tradition to mention. Check the greeting and recipients before sharing.
+Call Family More	family	prepare a thank you message	A personal thank you	Name one thing a relative did for you. Write why it mattered before opening a draft.
+Call Family More	family	congratulate a relative	Celebrate a milestone	Choose the relative who reached a milestone. Mention the effort you noticed along the way.
+Call Family More	family	check in before an exam	Exam encouragement	Ask a family member preparing for an exam if they would like encouragement or quiet time.
+Call Family More	family	follow up after an interview	Interview follow-up	Offer time to talk after the interview. Let the other person decide what to share.
+Call Family More	family	share a family memory	Memory exchange	Choose a photo you have permission to share and write the story behind it for one relative.
+Call Family More	family	record a family story	Story time	Ask a relative about a family tradition. Ask permission before recording or sharing their story.
+Call Family More	family	plan a family meal	Family meal	Ask who is available for a meal. Check preferences before settling on a menu.
+Call Family More	family	offer help with errands	Practical help	Ask whether someone needs help with a specific errand. Agree on a time before setting out.
+Call Family More	family	arrange a weekend call	Weekend call	Open Family and choose someone in a different city. Check their local time before calling.
+Call Family More	family	reply to a missed family call	Return a call	Check your recent calls. Choose the family member whose call you missed and confirm before calling back.
+Call Family More	family	review family birthdays	Birthday calendar	Check upcoming birthdays with your family and add missing dates to your own calendar.
+Call Family More	family	update a family contact	Contact review	Review a saved name and phone number. Confirm changed details with the person before updating them.
+Call Family More	family	plan my family week	Weekly family plan	Look at your family list. Pick two people to reach out to on different days this week.
+Post More Online	post	draft a social post	First draft	Open Post and write the idea in one sentence. Add an example from your own experience.
+Post More Online	post	review my post queue	Queue review	Open the scheduled drafts. Check their order, target platforms and planned times.
+Post More Online	post	plan my content week	Weekly themes	Choose one theme for the week and draft three different angles in your queue.
+Post More Online	post	draft a LinkedIn update	Professional update	Describe a project challenge and one lesson learned. Remove private company details before review.
+Post More Online	post	draft a short update	Short update	Choose one point from a longer draft and rewrite it as a concise standalone update.
+Post More Online	post	prepare an Instagram caption	Photo caption	Write a caption that explains the context of your own photo. Check the names and location details.
+Post More Online	post	outline a short video	Short video outline	Draft the opening question, a demonstration and the final takeaway for a short video.
+Post More Online	post	plan a carousel	Carousel outline	Write a cover line, one idea for each slide and a short closing question.
+Post More Online	post	draft a tutorial	How-to draft	Write down the starting point, the steps you took and the result a reader can check.
+Post More Online	post	prepare a progress post	Progress update	Compare an earlier attempt with your current work. Explain one thing that changed.
+Post More Online	post	draft a book recommendation	Book recommendation	Write who would enjoy the book and why. Check the title and avoid revealing the ending.
+Post More Online	post	share a learning milestone	Learning milestone	Choose an exercise you finished. Explain the skill you used and what you want to practice next.
+Post More Online	post	draft a match reflection	Match reflection	Describe a tactical choice you noticed in a match. Check the result before including it.
+Post More Online	post	draft a science explainer	Science explainer	Start with a question, explain the evidence in plain language and include a source for review.
+Post More Online	post	review a post for privacy	Privacy review	Check for addresses, personal messages, identifying details and names you need permission to include.
+Post More Online	post	check sources for a post	Source check	Open the original source for each factual claim. Correct any figures or dates that changed.
+Post More Online	post	add image descriptions	Image accessibility	Describe what matters in each image so someone who cannot see it can follow the post.
+Post More Online	post	review video captions	Caption review	Watch the clip without sound. Correct names and timing in the captions before posting.
+Post More Online	post	check image permissions	Permission check	Confirm you own or may use each image. Ask anyone pictured before sharing it publicly.
+Post More Online	post	compare platform drafts	Platform review	Check the short and long drafts side by side. Keep the meaning consistent across platforms.
+Post More Online	post	review a translated caption	Language review	Read the translated caption aloud. Check names, tone and local expressions before sharing.
+Post More Online	post	choose a posting time	Timing review	Check when your intended audience is awake. Choose a queue time you can review in person.
+Post More Online	post	review a scheduled draft	Final draft check	Open the next draft. Confirm the audience and timing, then decide whether to publish it yourself.
+Post More Online	post	reschedule a post	Queue adjustment	Find the draft that conflicts with another event. Choose a new review window.
+Post More Online	post	reply to comments	Comment review	Read new comments and choose a sincere question to answer. Review your reply yourself.
+Post More Online	post	collect audience questions	Question list	Gather repeated questions without copying personal details. Turn one into a future post idea.
+Post More Online	post	review my post results	Results review	Compare two recent posts against your own goal. Note which topic prompted a useful conversation.
+Post More Online	post	refresh an older post	Update a draft	Find an older idea that still matters. Check what has changed and draft an updated version.
+Post More Online	post	prepare a project announcement	Project announcement	Describe what is ready, who can use it and where to learn more. Test the link before publishing.
+Post More Online	post	plan a follow up post	Follow-up idea	Pick an unresolved question from your last update. Draft the next example you want to show.
+Read More Books	life:books	adjust my reading type	Comfortable print	Keep a paragraph open. Increase the type size one step. Read it again and keep the size that makes the lines easiest to follow.
+Read More Books	life:books	find a reading spot	A seat for reading	Take the same page to two places at home. Look for reflections on the page. Leave your bookmark beside the more comfortable seat.
+Read More Books	life:books	prepare an offline chapter	Reading without a signal	Download a chapter you can access. Disconnect briefly and open a page near the end. Reconnect before packing your device.
+Read More Books	life:books	match my audio bookmark	Switch reading formats	Pause the narration at a chapter heading. Find the same words in print. Record the page beside the audio timestamp.
+Read More Books	life:books	choose a narration speed	Listening pace	Play a short passage at two speeds. After each version, describe what happened. Keep the pace that leaves the details clear.
+Read More Books	life:books	reserve a library title	Library hold	Look up a book that is out on loan. Check which branch can hold it. Note when you would need to collect it.
+Read More Books	life:books	find a large print edition	Large print search	Look up the title and author in a library catalogue. Filter for large print. Ask the librarian about a loan from another branch if needed.
+Read More Books	life:books	match my textbook edition	The right textbook	Compare the edition on the title page with your course list. Find the assigned chapter by name. Flag any mismatched exercises for class.
+Read More Books	life:books	lend a book	Book loan note	Choose a book a friend asked for. Agree on a return week. Put a note in the space it leaves on your shelf.
+Read More Books	life:books	plan a book swap	Book exchange	Choose a finished book you can part with. Describe its genre in a few words. Ask a reading partner what they would swap.
+Read More Books	life:books	map the main characters	Character connections	Put the main character in the middle of a page. Add three names around them. Label each connection with a relationship.
+Read More Books	life:books	trace a flashback	Story timeline	Mark where the story jumps back in time. Put the scenes in the order they happened. Find what the author held back.
+Read More Books	life:books	follow a story map	A journey in the book	Find two places from this chapter on the map. Trace the journey between them. Read the travel scene again with that distance in mind.
+Read More Books	life:books	follow a conversation in print	Who is speaking	Find a passage with several speakers. Mark each change of voice with an initial. Check your choices against the next spoken name.
+Read More Books	life:books	test a narrator	A narrator’s reliability	Pick a claim the narrator makes about a person. Find what that person actually does. Decide where the accounts agree.
+Read More Books	life:books	predict a story ending	A prediction to revisit	Pause before the final scene. Jot down your prediction and the clue behind it. Read on and circle the clue that mattered most.
+Read More Books	life:books	spot a recurring image	A repeated detail	Find an object that appears in two scenes. Describe the mood in each scene. Ask why the object might mean something different now.
+Read More Books	life:books	compare a film with its book	From page to screen	Pick one scene from a film you know. Read the original scene. Note one thought the film conveys without words.
+Read More Books	life:books	follow a footnote	Behind a footnote	Choose a numbered note. Read it alongside the sentence it belongs to. Decide whether it adds evidence or explains a term.
+Read More Books	life:books	use a book index	Find a topic fast	Look up a topic in the index. Visit two listed pages. Mark the page that explains the idea most fully.
+Read More Books	life:books	check a quotation	Quote in context	Find the quotation in your copy. Read the sentences before and after it. Record the page and correct any missing words.
+Read More Books	life:books	outline a chapter argument	How the argument works	Find the main claim in a chapter. List the reasons underneath it. Draw a line from each reason to its supporting example.
+Read More Books	life:books	find an exception in a book	Limits of a rule	Pick a rule the author proposes. Look for a case the author leaves out. Describe when the rule might need a change.
+Read More Books	life:books	study a table in a book	Reading a table	Read the row headings and units first. Compare two entries using the same unit. Check whether the paragraph describes that comparison.
+Read More Books	life:books	preview a textbook unit	Before the lesson	Read the section headings before class. Turn each into a question. Leave space under each question for the answer you find.
+Read More Books	life:books	solve a textbook example	Cover the solution	Hide the worked answer with a sheet of paper. Try the first step alone. Reveal one line at a time to find where your method differs.
+Read More Books	life:books	build a reading flashcard	One useful flashcard	Turn a key idea into a question. Put the shortest accurate answer on the back. Add a page reference for checking it later.
+Read More Books	life:books	compare two book editions	How a book changed	Find a chapter shared by an older and newer edition. Compare their examples. Identify one revision that changes the lesson.
+Read More Books	life:books	return to a stalled book	Find your place again	Read the last paragraph before your bookmark. Identify the unanswered question. Continue until the next scene break.
+Read More Books	life:books	decide whether to finish a book	Keep reading or set aside	Name what you hoped to learn. Check the remaining chapter titles for that topic. Choose a chapter to try or free the slot for another book.
+Hit the Gym	life:gym	choose a quiet gym hour	A less crowded visit	Ask the desk when your usual area is least busy. Compare those hours with your free time. Try one slot and note the wait.
+Hit the Gym	life:gym	check access to the gym	An easier way in	Ask about a step-free entrance and nearby seating. Find the route from the drop-off point. Note whom to ask for help on arrival.
+Hit the Gym	life:gym	prepare for a gym induction	First visit questions	Choose two unfamiliar machines. Ask an instructor to demonstrate their controls. Have the instructor watch you repeat the setup.
+Hit the Gym	life:gym	remember my machine setup	Machine adjustments	Ask a trainer to check the seat and handle positions. Record the adjustment marks beside the machine name. Verify the model next visit.
+Hit the Gym	life:gym	learn the gym floor plan	Find your way around	Locate the changing room and water point. Find the area for your usual workout. Trace a route that avoids crossing busy stations.
+Hit the Gym	life:gym	plan my class arrival	Arrive before class	Check when the room opens. Count backwards for changing and travel. Put the resulting departure time on your calendar.
+Hit the Gym	life:gym	check a class waiting list	Class availability	Look up your place on the list. Check when places are released. Keep a familiar alternative ready until your place is confirmed.
+Hit the Gym	life:gym	compare group classes	Find a suitable class	Read the class descriptions. Ask which sessions welcome beginners and offer seated options. Choose one to observe before joining.
+Hit the Gym	life:gym	plan around school pickup	A session before pickup	Mark the time you need to leave for school. Allow for changing and the journey. Move training to another gap if the full trip will not fit.
+Hit the Gym	life:gym	plan a gym visit with a carer	Cover at home	Check when someone can cover your responsibilities. Agree on a return time. Choose a visit that fits inside that window.
+Hit the Gym	life:gym	handle a busy gym station	Equipment in use	Check which station is occupied. Find a familiar alternative already approved by your coach. Leave that part for later if neither is free.
+Hit the Gym	life:gym	prepare for a closed gym	Unexpected closure	Check the notice for a reopening date. Look for another branch covered by your membership. Keep the session pending if neither works.
+Hit the Gym	life:gym	plan a session between lectures	Campus gym gap	Mark the end of one lecture and the start of the next. Subtract both walks and time to change. Choose a different day if the gap is tight.
+Hit the Gym	life:gym	arrange visual class cues	Visual cues in class	Ask the instructor to demonstrate changes of pace. Choose a place with a clear view. Agree on a hand signal if you miss a cue.
+Hit the Gym	life:gym	plan a flexible training week	Two possible windows	Identify two possible windows for the same session. Tell your training partner which is the backup. Release the spare slot once the session is done.
+Hit the Gym	life:gym	measure my gym commute	Door to door	Record when you leave home and reach the gym. Repeat for the return trip. Use both durations when reserving your next slot.
+Hit the Gym	life:gym	time my usual rest breaks	Rest between sets	Find the rest period in your coach's plan. Time one break from the end of a set. Note any difference to discuss after the session.
+Hit the Gym	life:gym	track one exercise over time	A single exercise log	Choose one familiar exercise from your records. Compare the last three entries for the same setup. Mark any change in how it felt.
+Hit the Gym	life:gym	review my missed sessions	Why sessions moved	Look at the last three days you meant to train. Mark the reason each plan changed. Move one recurring conflict out of next week's schedule.
+Hit the Gym	life:gym	check my walking group	Walking together	Confirm the group's meeting point. Ask about pace and places to sit. Agree on a shorter return option before joining.
+Hit the Gym	life:gym	find a shaded walking loop	A route with shade	Mark shaded stretches on a familiar route. Locate a place to rest along the way. Choose a turn back point that keeps the walk manageable.
+Hit the Gym	life:gym	prepare for a seated class	Seated activity options	Ask the instructor which activities can be done seated. Check whether the venue supplies suitable chairs. Reserve the right space before attending.
+Hit the Gym	life:gym	review my training shoes	Shoe wear check	Compare the soles of both shoes. Inspect the laces and seams for wear. Set aside any pair that needs attention before your next session.
+Hit the Gym	life:gym	refresh my training clothes	Ready for the next visit	Separate damp kit from clean clothes. Follow the care labels. Put a dry set aside for the next training day.
+Hit the Gym	life:gym	check my resistance bands	Equipment wear	Lay the bands flat in good light. Look for splits or thinning. Set damaged bands aside and tell the instructor.
+Hit the Gym	life:gym	track my water refills	Bottle and glass sizes	Use your usual glass to measure one bottleful. Note how many glasses it holds. Count only the portion you actually finished in your log.
+Hit the Gym	life:gym	plan a team practice	Team availability	Collect the times teammates can attend. Check the pitch booking against those times. Agree on a backup venue before confirming.
+Hit the Gym	life:gym	prepare for a football trial	Trial day details	Read the organiser's arrival instructions. Find the correct entrance and reporting desk. Set aside any documents the organiser requested.
+Hit the Gym	life:gym	review my passing choices	Passing decisions	Watch one possession from a match. Count the passing options before each touch. Ask your coach about one option you missed.
+Hit the Gym	life:gym	close out a training block	End of a training block	Find the goal you agreed with your coach. Match it to evidence from your session notes. Bring one success and one unresolved question to your review.
+Save More Money	life:money	compare prices across apps	The same basket	Build the same basket on two shopping apps. Remove optional extras on each. Compare the final totals for the same delivery area.
+Save More Money	life:money	calculate a coupon threshold	Is the coupon worth it	Find the amount missing from the coupon minimum. Compare that gap with the actual discount. Skip extra items you would not otherwise need.
+Save More Money	life:money	check a bundle deal	Bundle or separate items	List the pieces of the bundle you would use. Add up their separate prices. Compare that total with the full bundle price.
+Save More Money	life:money	check a second item offer	The extra item	Read which item qualifies for the offer. Compare the cost of a single item with the pair. Decide who would actually use the spare.
+Save More Money	life:money	compare a local market trip	Market day costs	Price a small list at the market. Add the return fare. Compare that figure with the same list at the neighbourhood shop.
+Save More Money	life:money	set a price watch	A price worth waiting for	Choose a model and your maximum total cost. Save that target in Save Money. Pick a date to revisit it before you need the item.
+Save More Money	life:money	test a flash sale claim	Before the countdown ends	Ignore the countdown for a moment. Look for the same item outside the sale. Compare both totals with your original spending limit.
+Save More Money	life:money	check student discounts	Student concessions	Find the official student price. Check which courses or institutions qualify. Check whether the saving lasts until you finish studying.
+Save More Money	life:money	check senior concessions	Senior concessions	Find the provider's published eligibility rules. Check which days and services they cover. Note what proof to bring without sharing it here.
+Save More Money	life:money	compare used textbooks	Used textbook value	Match the required edition at two secondhand stalls. Check for missing pages or exercises already filled in. Compare the usable copies.
+Save More Money	life:money	weigh a rental against ownership	Rent or own	Estimate how many times you will use the item. Multiply the hire charge by that number. Compare the result with the purchase and upkeep costs.
+Save More Money	life:money	plan a tool loan	Borrow before shopping	Name the tool your task needs. Ask whether a friend or local lending group has one. Agree on collection and return before dropping it from your list.
+Save More Money	life:money	estimate printer running costs	Printing costs	Find the refill price and expected page count. Estimate the cost per sheet including paper. Compare it with a nearby print shop.
+Save More Money	life:money	compare appliance running costs	Beyond the sticker price	Find annual energy figures on two comparable labels. Multiply both by the same local unit rate. Compare the yearly difference with the price gap.
+Save More Money	life:money	check spare part availability	Replacement parts	Find the part that usually wears out. Ask two sellers about its price and supply. Flag any model with no clear replacement option.
+Save More Money	life:money	estimate clothing cost per wear	Value per wear	Count the occasions when you could use the garment. Add likely alterations to its price. Divide by those occasions before deciding.
+Save More Money	life:money	plan a school supply reuse day	School supplies to reuse	Collect last term's supplies. Test the pens and count unused notebook pages. List only the gaps against the new class requirements.
+Save More Money	life:money	compare transport for a group	One ride or several tickets	Count the travellers going both ways. Add individual fares for the group. Compare with a shared ride including waiting charges.
+Save More Money	life:money	check luggage charges	The full travel fare	List the bags you need to take. Check the allowance on each fare. Add any luggage charges before comparing routes.
+Save More Money	life:money	check a cancellation policy	Changing a booking	Find the last date for a free change. Compare the later change fee with the flexible fare difference. Mark when your plans will be certain.
+Save More Money	life:money	compare hostel meal plans	Meals you will use	Count the meals you expect to eat on campus. Exclude weekends away. Compare the cost per usable meal with the canteen menu.
+Save More Money	life:money	track food waste	What goes unused	List what was left unused this week. Estimate its cost from your shopping list. Reduce the quantity of one frequently wasted item next time.
+Save More Money	life:money	compare loose produce	Cost of usable produce	Weigh the amount you would normally use. Compare loose and prepacked prices for that amount. Include the portion likely to go unused.
+Save More Money	life:money	plan a shared bulk purchase	A shared household pack	Ask a neighbour how much they could use. Divide the pack by the agreed quantities. Check each share against smaller packs before committing.
+Save More Money	life:money	price a homemade celebration	Celebration at home	List decorations you can reuse. Estimate materials for the remaining pieces. Compare the total with a ready-made kit.
+Save More Money	life:money	check automatic add ons	Unexpected extras	Read each line of the basket summary. Identify extras you did not select yourself. Compare the total with and without those extras.
+Save More Money	life:money	track a promised refund	Refund follow-up	Note the amount and expected date from the seller. Check whether it arrived. If it is overdue, use the shop's official support channel.
+Save More Money	life:money	prepare a warranty request	Warranty coverage	Find the purchase date and the stated coverage period. Describe the fault in one line. Check whether the seller requires an inspection first.
+Save More Money	life:money	compare recharge durations	Cost per covered day	Find how long each pack stays active. Divide each price by its covered days. Check the cheaper daily option has the calls you need.
+Save More Money	life:money	review an annual membership	Cost per visit	Count visits from the last year. If you went, divide the annual fee by that count. Flag an unused membership for review.
+Learn a New Skill	life:skills	edit a cut on movement	Cut on motion	Choose two angles of the same action. Join them halfway through the movement. Watch the join slowly for a repeated or missing motion.
+Learn a New Skill	life:skills	clean up spoken audio	Clearer dialogue	Listen to your clip with headphones. Mark the moments when background sound covers a word. Reduce that sound and compare both versions.
+Learn a New Skill	life:skills	sync sound with a clip	Sound in sync	Find a visible clap in your footage. Match it with the sharp peak in your own recording. Play the ending to check that both still line up.
+Learn a New Skill	life:skills	reframe a vertical clip	A vertical edit	Make a vertical copy of a wide clip. Follow the subject through the scene. Adjust the crop where a face or useful detail leaves the frame.
+Learn a New Skill	life:skills	compare video export sizes	A smaller video file	Export the same short clip at two quality levels. Compare the file sizes. Watch fine detail on your phone before choosing a version.
+Learn a New Skill	life:skills	practice a voice over	Voice over timing	Mark three moments that need explanation in your footage. Draft one short line for each. Read along with the clip to find where you rush.
+Learn a New Skill	life:skills	draw a storyboard	Plan before filming	Divide paper into six boxes. Sketch one action per box. Ask a friend to describe the sequence without hearing your explanation.
+Learn a New Skill	life:skills	practice an AI prompt	A clearer request	Ask for an explanation of a familiar idea. Repeat the request with a specific audience and length. Compare which response fits that audience.
+Learn a New Skill	life:skills	fact check an AI answer	Check a generated claim	Choose a factual claim from a generated answer. Look for it in the original publication. Rewrite the claim to match the evidence you found.
+Learn a New Skill	life:skills	test an AI summary	What got left out	List three facts from a short public article. Compare them with an AI summary. Mark any omitted condition that changes the meaning.
+Learn a New Skill	life:skills	label sample data	Consistent labels	Define two labels for a set of public images. Sort ten examples. Set aside the ambiguous ones and refine the rule that caused confusion.
+Learn a New Skill	life:skills	separate training examples	A fair test set	Group similar examples from a practice dataset. Set one group aside before fitting a model. Check that copies of those examples stayed out of training.
+Learn a New Skill	life:skills	build a simple baseline	A starting score	Find the most common class in a practice dataset. Use it as the guess for every test item. Count correct guesses before trying a learned model.
+Learn a New Skill	life:skills	read a confusion matrix	Prediction errors	Locate the row for one actual class. Trace its incorrect predictions across the columns. Count which other class it is mistaken for most often.
+Learn a New Skill	life:skills	practice spreadsheet sorting	Keep rows together	Make a sample table of books and page counts. Sort the entire table by page count. Check that each title still has its original count.
+Learn a New Skill	life:skills	build a spreadsheet formula	Relative cell references	Enter quantities and prices in two columns. Multiply the first pair in a third column. Fill down and inspect the last formula.
+Learn a New Skill	life:skills	choose a chart scale	An honest chart	Plot the same small dataset with two vertical scales. Compare how large the change appears. Label the units and explain the scale you keep.
+Learn a New Skill	life:skills	practice a science estimate	Estimate before measuring	Estimate the length of a familiar object. Measure it using the same units. Calculate how far the estimate was from the measurement.
+Learn a New Skill	life:skills	diagram a science process	From cause to effect	Pick a familiar process such as evaporation. Draw arrows between the stages. Label each arrow with the change it represents.
+Learn a New Skill	life:skills	prepare a legal timeline	Facts in order	Read a fictional dispute. Put the dated events in order. Mark where two witnesses give different accounts of the same event.
+Learn a New Skill	life:skills	practice a witness question	Neutral questions	Draft a question about a fictional event. Remove wording that assumes an answer. Ask a study partner what facts the revised question leaves open.
+Learn a New Skill	life:skills	calculate a shop margin	Margin exercise	Choose a fictional selling price and cost. Subtract the cost from the price. Divide the difference by the selling price to find the margin.
+Learn a New Skill	life:skills	build a cash flow calendar	Timing of cash flows	Use a fictional shop's weekly figures. Mark the days money arrives and expenses fall due. Find the lowest running balance on the calendar.
+Learn a New Skill	life:skills	practice football commentary	Describe a passage of play	Mute a short match clip. Describe the ball movement in plain language. Replay it and mark one run you missed away from the ball.
+Learn a New Skill	life:skills	annotate a football formation	Shape without the ball	Pause a match when possession changes. Sketch how the defending lines move. Compare the gaps before and after the change.
+Learn a New Skill	life:skills	practice phone dictation	Hands-free writing practice	Open a blank practice note. Dictate two sentences with punctuation. Compare the result with what you said and correct one word.
+Learn a New Skill	life:skills	practice making text larger	Readable phone text	Find the text size control on your phone. Try a larger size and open a familiar message. Keep the size that fits the words comfortably.
+Learn a New Skill	life:skills	rehearse a video meeting	Join a meeting confidently	Use the preview in your meeting app. Locate the mute and camera controls. Practice leaving the preview without joining a real meeting.
+Learn a New Skill	life:skills	practice finding a file	Find a saved document	Save a sample document with a distinctive name. Close the document. Find it again by name and identify the folder it lives in.
+Learn a New Skill	life:skills	learn a keyboard shortcut	One useful shortcut	Pick an editing command you often use. Find its shortcut in the menu. Try it twice on a disposable practice document.
+Stop Procrastinating	life:focus	measure a scrolling habit	Time spent scrolling	Find yesterday's usage for the app you open most. Compare it with the time you intended to spend. Reserve part of the difference for a task.
+Stop Procrastinating	life:focus	plan a phone free meal	A screen break at lunch	Choose where the phone will rest during lunch. Tell anyone expecting a reply when you will be back. Check whether you reached for it during the meal.
+Stop Procrastinating	life:focus	replace a social media break	A different short break	Name what you usually open between tasks. Put a short alternative such as a puzzle within reach. Try it at your next break.
+Stop Procrastinating	life:focus	clear my browser tabs	One window for work	Save useful articles to a reading list. Close unrelated tabs. Keep the reference and the document you need side by side.
+Stop Procrastinating	life:focus	collect distracting ideas	Ideas for later	Keep a scrap of paper beside your work. Jot down distractions without switching tasks. Sort the notes after the work block.
+Stop Procrastinating	life:focus	compare planned time with actual time	A better time estimate	Estimate how long a familiar chore will take. Record the actual start and finish. Use the difference to adjust your next estimate.
+Stop Procrastinating	life:focus	find my best focus hour	When work feels easier	Try similar short exercises at two different times. Count interruptions in each. Reserve the calmer period for work that needs concentration.
+Stop Procrastinating	life:focus	leave a gap between tasks	A realistic transition	Choose two appointments that sit close together. Count the time needed to pack up and travel. Move the flexible appointment if the gap is too small.
+Stop Procrastinating	life:focus	agree on a quiet hour	Shared space agreement	Ask a housemate when they need the shared room. Agree on a quiet period. Choose a signal that means an interruption can wait.
+Stop Procrastinating	life:focus	plan around a power cut	An offline work block	Find a task that needs no mains power. Put its materials together before the interruption. Save online work and mark where to resume.
+Stop Procrastinating	life:focus	pair up for accountability	A work partner	Agree on one outcome each with a friend. Work separately until an agreed time. Compare what you actually finished without ranking each other.
+Stop Procrastinating	life:focus	prepare for a study group	A useful study session	Collect one question from each participant. Put the shared difficulty first. Assign someone to record what the group resolves.
+Stop Procrastinating	life:focus	divide a group assignment	Clear responsibilities	List the parts of the assignment. Agree on one owner for each part. Set a common time to combine the pieces.
+Stop Procrastinating	life:focus	map my revision gaps	Exam topics to revisit	Copy the headings from the syllabus. Mark each as familiar, uncertain or new. Put the first uncertain topic into Focus with a practice question.
+Stop Procrastinating	life:focus	plan spaced revision	Three revision visits	Choose a concept you studied recently. Mark a short recall session for tomorrow. Reserve two later dates to revisit your weakest answer.
+Stop Procrastinating	life:focus	prepare for a viva	Oral exam practice	Choose a diagram from your course. Explain it without notes in one minute. Ask a study partner to challenge one assumption.
+Stop Procrastinating	life:focus	recover a missed lecture	Catch up on class	Find the topic in the course outline. Borrow a classmate's notes with permission. List the examples you still need the teacher to explain.
+Stop Procrastinating	life:focus	finish a scholarship application	Application checklist	Read the eligibility section. List the required documents in your own notes. Reserve a separate review slot before the closing date.
+Stop Procrastinating	life:focus	prepare a job application	Match a role	Highlight three requirements in a job description. Match each with a real example from your work. Mark the example that needs clearer evidence.
+Stop Procrastinating	life:focus	organize a football trial video	A clip shortlist	Read the trial requirements. Mark timestamps for three relevant moments in your own footage. Put the clearest example first for review.
+Stop Procrastinating	life:focus	plan a science project display	Display board plan	Sketch spaces for the question, method and result. Place the clearest diagram in the middle. Check the headings from a few steps away.
+Stop Procrastinating	life:focus	prepare a moot court bundle	A hearing folder	Number the documents for a practice hearing. Match each argument to a page. Try retrieving a cited page without breaking your explanation.
+Stop Procrastinating	life:focus	assemble a finance project	A traceable calculation	List every figure in your sample report. Match each one to a source table. Flag any total you cannot reproduce.
+Stop Procrastinating	life:focus	tackle an unfinished form	A form in stages	Read the whole form once. Mark the sections that need information from elsewhere. Complete the independent sections privately first.
+Stop Procrastinating	life:focus	sort a pile of letters	Paperwork triage	Put dated notices in one pile and reference letters in another. Arrange notices by deadline. Add only the earliest action to Focus.
+Stop Procrastinating	life:focus	prepare for an appointment	An appointment note	Write the one question you need answered. Gather the requested papers. Put the note with the papers before leaving.
+Stop Procrastinating	life:focus	tidy a single drawer	One small space	Empty one drawer onto a clear surface. Group items by use. Return only what belongs there and put the rest in a sorting tray.
+Stop Procrastinating	life:focus	cut down a recurring chore	Make a chore easier	List the steps in a chore you avoid. Find the step that takes the most setup. Store its supplies together before your next attempt.
+Stop Procrastinating	life:focus	rehearse a difficult conversation	A clear opening line	Name the issue without assigning blame. Draft a specific request. Say it aloud and remove words that make it harder to hear.
+Stop Procrastinating	life:focus	define a finish line	Enough for this version	List what the finished work must include. Move optional polish to a separate list. Check the essentials once before closing the draft.
+Call Family More	family	find a shared calling window	When both phones are free	Write down a relative's usual free hour in their local time. Convert it to your time. Check whether that window works on a weekday.
+Call Family More	family	plan a short tea call	A call over tea	Ask a relative when they usually have tea. Suggest spending the first few minutes of that break together by phone. Keep a small update ready.
+Call Family More	family	prepare a call after a long gap	Reconnect gently	Think of something the two of you enjoyed together. Draft an opening line about it. Offer a brief chat without asking why contact stopped.
+Call Family More	family	arrange a regular check in	A call you both want	Ask whether a regular call would be welcome. Agree on a day and a backup time. Add the next call to your own calendar.
+Call Family More	family	plan a call during hostel life	News from the hostel	Find a quiet corner outside study hours. Pick one highlight and one difficulty from campus life. Ask what has changed at home.
+Call Family More	family	prepare a first day follow up	After a first day	Check when the new job or class ends. Think of a question about the people they met. Let them choose whether to talk now or later.
+Call Family More	family	plan a call after an exam	After the exam	Check when the exam finishes. Ask how they would like to unwind. Leave discussion of marks to them.
+Call Family More	family	plan a match day chat	A fan in the family	Find out when the match ends. Ask which moment surprised them. Compare your favourite moments without giving away a result they missed.
+Call Family More	family	plan a moving day check in	A new place	Find a time after the move. Ask what they have managed to unpack. Offer one specific kind of help they can accept or decline.
+Call Family More	family	plan a quiet support call	Listening first	Ask whether a conversation would help today. Let the other person choose the topic. Ask before offering suggestions.
+Call Family More	family	practice listening on a call	Give someone room	Choose one open question. Let the answer finish before speaking. Repeat the main point in your own words and check you understood.
+Call Family More	family	remember an unfinished conversation	Pick up the thread	Recall one plan a relative mentioned last time. Ask what happened next. Make a short private note of any follow-up you promised.
+Call Family More	family	offer a homework call	Study together by phone	Ask which exercise is causing trouble. Let the student explain the part they understand. Work through one similar example together.
+Call Family More	family	practice a home language together	A phrase from home	Ask an elder for a phrase they use every day. Repeat it back slowly. Try using it naturally before ending the call.
+Call Family More	family	plan a family quiz call	Three family questions	Prepare three light questions about shared experiences. Invite each person to add a clue. Let the youngest participant choose the next topic.
+Call Family More	family	compare family recipes	Two ways to cook it	Ask two relatives how they prepare the same dish. Compare the order of the steps. Keep both versions with their permission.
+Call Family More	family	label a family album together	Who was there	Pick one old album page for a private conversation. Ask who is pictured and where it was taken. Mark uncertain details for a second check.
+Call Family More	family	draw a family tree together	Family connections	Choose one branch of the family. Ask a relative how the people are related. Sketch the connections privately and leave uncertain links blank.
+Call Family More	family	arrange a shared hobby call	A hobby to share	Choose a hobby you both enjoy. Agree on one small thing to bring to the call. Take turns showing what you made or learned.
+Call Family More	family	plan a reading call with a child	A story by phone	Agree on a short story with the child's caregiver. Arrange a suitable time. Pause halfway through the story to ask what might happen next.
+Call Family More	family	coordinate a family pickup	An agreed meeting point	Confirm the arrival time directly with the traveller. Agree on a recognisable meeting point. Choose what to do if the arrival is delayed.
+Call Family More	family	organize a family outing vote	An outing everyone can join	Shortlist two accessible places. Ask which travel times suit everyone. Count the preferences before settling on a plan.
+Call Family More	family	share family care duties	Who can help this week	List the practical tasks someone has asked for help with. Ask who can cover each task. Check for gaps without sharing personal details.
+Call Family More	family	arrange help with a phone	One phone skill together	Ask which everyday phone action feels difficult. Demonstrate it with a harmless example. Give the person time to try it independently.
+Call Family More	family	prepare a large print contact list	Names within easy reach	Choose a few trusted contacts together. Write the agreed names and numbers privately in large type. Check that the intended reader can find each name.
+Call Family More	family	set up a family call favourite	A shortcut for calls	Ask which relative should be easiest to reach. Find the verified contact together. Practice locating the favourite without placing a call.
+Call Family More	family	plan a low data conversation	A lighter way to talk	Ask whether a voice call or short text is easier today. Agree on the channel before connecting. Keep a text alternative if the line drops.
+Call Family More	family	prepare a family voice note	One short voice note	Pick a single update for a relative. Rehearse it in their preferred language. Listen to your own draft before deciding whether to share it.
+Call Family More	family	time a WhatsApp greeting	Greetings across time zones	Find the recipient’s local morning on your clock. Set a personal reminder for that window. Verify the intended chat before sending it yourself.
+Call Family More	family	draft a callback message	Busy now, free later	Find a realistic time when you can talk. Draft a short note offering that window. Check the recipient and time before sending it yourself.
+Post More Online	post	build a list of post ideas	Ideas from the day	Recall one problem, one discovery and one useful shortcut from today. Give each a working title. Keep the one you can illustrate yourself.
+Post More Online	post	define a reader for my post	One reader in mind	Describe the person who needs the information. List what they already know. Remove the explanation they can safely skip.
+Post More Online	post	test two opening lines	A stronger opening	Draft one opening as a question and another as a concrete example. Read both aloud. Keep the one that makes the subject clear sooner.
+Post More Online	post	trim a long caption	Room for the point	Underline the main idea in a caption. Remove repeated adjectives and background details. Check the shorter version still explains the image.
+Post More Online	post	prepare a comment policy	A clear discussion space	Name the discussion you want to encourage. Draft a short boundary against personal attacks. Decide which replies need a private review.
+Post More Online	post	draft an audience poll	A useful poll	Choose a decision your readers can help with. Draft options that do not overlap. Include a way to suggest something different.
+Post More Online	post	outline a post series	A series in three parts	Choose a topic too broad for one post. Divide it into a beginning, an example and a common mistake. Give each part a useful ending.
+Post More Online	post	build a thread from a talk	From talk to thread	Mark three claims from your own presentation. Pair each with an example. Arrange them so readers can follow without seeing the slides.
+Post More Online	post	prepare a newsletter opening	A reason to keep reading	Choose the most useful item in the issue. Draft a two-line introduction to it. Check that the first link leads to the promised item.
+Post More Online	post	draft an event recap	After an event	Identify the question the event addressed. Describe one demonstration you saw. Include a public resource for people who missed it.
+Post More Online	post	draft a local event notice	An event invitation	Confirm the public venue and the start time with the organiser. Add travel or access information. Include a way to check for changes.
+Post More Online	post	prepare a correction notice	Correcting the record	Find the exact statement that needs correction. Draft the corrected wording with its source. State when the update was made.
+Post More Online	post	draft an interview excerpt	An approved quotation	Choose a short passage from an interview you may publish. Verify the wording with the speaker. Add enough context to explain the question.
+Post More Online	post	prepare a guest introduction	Introduce a guest	Ask the guest for their preferred name and role. Pick one relevant project they approve. Read the introduction back to them for corrections.
+Post More Online	post	draft a community spotlight	A local contribution	Ask a volunteer which part of their work they would like described. Check the outcome with the group. Offer the volunteer a chance to review the draft.
+Post More Online	post	outline a student portfolio post	A piece of student work	Choose an assignment you may share. Explain the constraint you worked around. Include a small sample that shows your own contribution.
+Post More Online	post	draft a behind the scenes post	How the work gets done	Choose a stage people rarely see. Describe a tool you used at that stage. Explain one choice that changed the outcome.
+Post More Online	post	draft a comparison post	Side by side	Choose two approaches to the same task. Compare them using the same time and materials. Explain who might prefer each approach.
+Post More Online	post	prepare a short video cover	A readable cover	Choose a still from your own video. Place a short title away from the edges. Shrink the preview to phone size and check the title.
+Post More Online	post	mark chapters for a video	Video chapter list	Play the finished edit. Record the time each topic starts. Test the timestamps against the final version before adding them to the description.
+Post More Online	post	check a vertical video layout	Clear of the controls	Preview the clip in portrait view. Check where the platform places its controls. Move essential text away from those areas.
+Post More Online	post	prepare an audio description	Describe the action	Watch a silent section of your video. Identify an important action missing from the dialogue. Draft a description that fits in a natural pause.
+Post More Online	post	make a post easier to read	Plain language pass	Circle specialist terms in the draft. Replace each with an everyday word or a short example. Break up the longest paragraph.
+Post More Online	post	test a post on a small screen	Phone preview	View the draft at a larger text size. Look for clipped lines or overlapping labels. Adjust the layout and preview it again.
+Post More Online	post	label links in a post	Useful link labels	Read each link label without its paragraph. Replace vague labels with the destination or task. Check that repeated labels lead to the same place.
+Post More Online	post	check the order of a thread	Thread continuity	Read only the last line of each part and the first line of the next. Fix missing transitions. Verify the part numbers after editing.
+Post More Online	post	find duplicate queue entries	Avoid a repeated post	Sort upcoming drafts by platform. Compare their opening lines and links. Flag accidental duplicates for review before changing the queue.
+Post More Online	post	plan a break from posting	Time away	Mark the dates you will be offline. Identify scheduled drafts that invite urgent replies. Move those reviews to a day you can respond.
+Post More Online	post	archive a finished campaign	A reusable project folder	Gather the final copy, permitted artwork and public links. Group them by platform. Record one change you would make in a future campaign.
+Post More Online	post	review an inactive profile	A current profile	Read your public description as a first-time visitor. Check that it still describes your work. Replace an outdated link in a draft for review.

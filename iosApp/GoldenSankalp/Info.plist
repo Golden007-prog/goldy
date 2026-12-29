@@ -23,9 +23,9 @@
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>GoldenSankalp uses your microphone for vernacular Skydive voice commands, mispronunciation coaching, and Golden Karaoke fluency scoring.</string>
+    <string>Goldy uses the microphone when you choose to record a voice request or start a private sound check. Private checks stay on this device.</string>
     <key>NSCameraUsageDescription</key>
-    <string>GoldenSankalp scans book pages, Indian meal macros, receipts, and medicine strips for your 8 daily resolution rings.</string>
+    <string>Goldy uses the camera when you choose to capture a photo for a question.</string>
     <key>NSSupportsLiveActivities</key>
     <true/>
     <key>UILaunchScreen</key>

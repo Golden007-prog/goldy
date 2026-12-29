@@ -1,0 +1,19 @@
+[package]
+name = "goldy-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+goldy-core.workspace = true
+goldy-assistant.workspace = true
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread","macros","net","signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls","json"] }
+tower-http = {version = "0.6", features = ["fs","limit","timeout"]}
+
+[dev-dependencies]
+tower = {version = "0.5", features = ["util"]}

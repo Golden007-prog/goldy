@@ -83,6 +83,10 @@ import `in`.goldenskaraoke.sankalp.model.UserOnboardingProfile
 import `in`.goldenskaraoke.sankalp.network.ConsumerRepository
 import `in`.goldenskaraoke.sankalp.network.GoogleAssertion
 import `in`.goldenskaraoke.sankalp.network.EmailSignIn
+import `in`.goldenskaraoke.sankalp.platform.GoogleBrowser
+import `in`.goldenskaraoke.sankalp.platform.GooglePkce
+import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -96,40 +100,96 @@ private fun glassFieldColors() = goldyFieldColors()
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GoogleSignInScreen(
+    bridge: PlatformBridge,
     repo: ConsumerRepository,
     onRequestNativeGoogleSignIn: (((GoogleAssertion?) -> Unit) -> Unit)?,
     onToggleTheme: () -> Unit,
     onCancelSwitch: (() -> Unit)? = null,
+    reconnect: (() -> Unit)? = null,
     onSignedIn: (AuthSessionResult, UserOnboardingProfile?) -> Unit
 ) {
     val p = LocalGoldyPalette.current
     val scope = rememberCoroutineScope()
-    var isBusy by remember { mutableStateOf(false) }
+    val owner = remember { bridge.getLocalPref("auth_user_id") }
+    var isBusy by remember { mutableStateOf(true) }
     var showAccountSheet by remember { mutableStateOf(false) }
     var googleMessage by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf<GoogleBrowser.Attempt?>(null) }
+    fun current() = owner == bridge.getLocalPref("auth_user_id")
+
+    LaunchedEffect(Unit) {
+        // A browser can return after Android or iOS recreated the app.
+        pending = GoogleBrowser.resume(owner)
+        isBusy = pending != null
+    }
+
+    LaunchedEffect(pending) {
+        val attempt = pending ?: return@LaunchedEffect
+        val finished = withTimeoutOrNull(attempt.remainingMillis) {
+            while (pending === attempt && current()) {
+                val grant = GoogleBrowser.await(owner, attempt)
+                if (pending !== attempt || !current()) return@withTimeoutOrNull false
+                if (grant != null) {
+                    val (result, profile) = repo.exchangeGoogle(grant)
+                    if (pending !== attempt || !current()) return@withTimeoutOrNull false
+                    if (result.ok && GoogleBrowser.complete(owner, attempt)) {
+                        if (pending === attempt && current()) onSignedIn(result, profile)
+                        return@withTimeoutOrNull true
+                    }
+                }
+                // An older browser tab may return after a new attempt was started.
+                // Keep waiting for the current link without replaying the previous code.
+                googleMessage = "That sign-in didn’t finish. Return to the latest Google tab or cancel and try again."
+            }
+            false
+        }
+        if (finished == null && pending === attempt) {
+            GoogleBrowser.cancel(owner, attempt)
+            pending = null
+            isBusy = false
+            googleMessage = "Sign-in expired. Try Google again."
+        }
+    }
+
+    fun startBrowser() {
+        if (isBusy || showAccountSheet || !current()) return
+        isBusy = true
+        googleMessage = ""
+        scope.launch {
+            val attempt = GoogleBrowser.begin(owner)
+            if (attempt == null || !current()) {
+                isBusy = false
+                googleMessage = "Couldn’t start Google sign-in. Unlock your device or use email."
+                return@launch
+            }
+            pending = attempt
+            bridge.openExternalUrl(GooglePkce.authorize(attempt.challenge))
+        }
+    }
 
     fun startGoogleSignIn() {
-        if (isBusy || showAccountSheet) return
+        if (isBusy || showAccountSheet || !current()) return
         if (onRequestNativeGoogleSignIn == null) {
-            showAccountSheet = true
+            startBrowser()
             return
         }
         isBusy = true
         googleMessage = ""
         onRequestNativeGoogleSignIn { assertion ->
-            if (assertion == null) {
-                isBusy = false
-                googleMessage = "No account selected. Try again or continue with email."
-            } else {
-                scope.launch {
-                    val (res, prof) = repo.signInWithGoogleIdTokenV3(assertion)
-                    isBusy = false
-                    if (res.ok && res.access_token.isNotBlank()) {
-                        onSignedIn(res, prof)
-                    } else {
-                        googleMessage = "Couldn’t complete Google sign-in. Try again or use email."
+            scope.launch {
+                if (!current()) return@launch
+                if (assertion == null) {
+                    googleMessage = "No account selected. Try again or use Google in your browser."
+                } else {
+                    val (result, profile) = repo.signInWithGoogleIdTokenV3(assertion)
+                    if (!current()) return@launch
+                    if (result.ok) {
+                        onSignedIn(result, profile)
+                        return@launch
                     }
+                    googleMessage = "Couldn’t complete Google sign-in. Try Google in your browser."
                 }
+                isBusy = false
             }
         }
     }
@@ -159,7 +219,7 @@ fun GoogleSignInScreen(
                 GoldyLivingOrbHero(
                     ringXp = emptyMap(),
                     streakDays = 0,
-                    isListening = isBusy,
+                    isListening = false,
                     isLightMode = p.isLight,
                     onOrbTap = { if (!isBusy) startGoogleSignIn() },
                     centerHeadline = "Goldy",
@@ -197,8 +257,13 @@ fun GoogleSignInScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (reconnect != null && !isBusy && !showAccountSheet) {
+                    Text("Couldn’t reconnect. Your saved items are still on this device.",
+                        color = p.muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    TextButton(onClick = reconnect) { Text("Try reconnecting", color = p.text) }
+                }
                 if (googleMessage.isNotBlank()) Text(googleMessage, fontSize = 13.sp, color = p.muted)
-                if (onRequestNativeGoogleSignIn != null) Button(
+                Button(
                     onClick = { startGoogleSignIn() },
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -221,14 +286,31 @@ fun GoogleSignInScreen(
                     }
                 }
 
+                val attempt = pending
+                if (attempt != null) {
+                    Text("Finish signing in with Google in your browser, then return to Goldy.",
+                        fontSize = 14.sp, color = p.text, textAlign = TextAlign.Center)
+                    TextButton(onClick = {
+                        pending = null
+                        scope.launch {
+                            GoogleBrowser.cancel(owner, attempt)
+                            isBusy = false
+                            googleMessage = "Google sign-in cancelled."
+                        }
+                    }) { Text("Cancel sign-in", color = p.text) }
+                } else if (onRequestNativeGoogleSignIn != null) {
+                    TextButton(onClick = { startBrowser() }, enabled = !isBusy && !showAccountSheet) {
+                        Text("Use Google in your browser", color = p.text)
+                    }
+                }
+
                 OutlinedButton(
                     onClick = { showAccountSheet = true },
                     enabled = !isBusy && !showAccountSheet,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     border = BorderStroke(1.dp, p.borderStrong),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (onRequestNativeGoogleSignIn == null) p.ink else p.surface,
-                        contentColor = if (onRequestNativeGoogleSignIn == null) p.onInk else p.text
+                        containerColor = p.surface, contentColor = p.text
                     )
                 ) { Text("Continue with email", fontSize = 15.sp) }
             }

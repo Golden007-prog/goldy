@@ -178,7 +178,7 @@ actual class PlatformBridge actual constructor() {
     actual fun isAnswerPlaying(): Boolean = audioPlayer?.playing == true || localVoice.speaking
 
     actual fun stopAudio() {
-        if (localVoice.speaking) localVoice.stopSpeakingAtBoundary(platform.AVFAudio.AVSpeechBoundaryImmediate)
+        if (localVoice.speaking) localVoice.stopSpeakingAtBoundary(platform.AVFAudio.AVSpeechBoundary.AVSpeechBoundaryImmediate)
         runCatching { audioPlayer?.stop() }
         audioPlayer = null
     }
@@ -248,10 +248,23 @@ actual class PlatformBridge actual constructor() {
         )
     }
 
-    actual fun getLocalPref(key: String, defaultValue: String): String =
-        stdPrefs.stringForKey("goldy_$key") ?: defaultValue
+    actual fun getLocalPref(key: String, defaultValue: String): String {
+        if (key == "auth_access_token") {
+            val owner = stdPrefs.stringForKey("goldy_auth_user_id").orEmpty()
+            if (owner.isBlank()) return defaultValue
+            AuthSessions.read(owner)?.let { return it.access }
+            // Read-only compatibility for the old, access-only iOS session.
+            return stdPrefs.stringForKey("goldy_auth_access_token")
+                ?.takeIf { Renewal.status(it, owner, 0L) != Renewal.Status.INVALID } ?: defaultValue
+        }
+        return stdPrefs.stringForKey("goldy_$key") ?: defaultValue
+    }
 
     actual fun setLocalPref(key: String, value: String) {
+        if (key == "auth_access_token" || key == "auth_refresh_token") {
+            stdPrefs.removeObjectForKey("goldy_$key")
+            return
+        }
         if (key == "auth_user_id") {
             val previous = getLocalPref(key, "")
             if (previous != value) {
@@ -355,6 +368,7 @@ actual class PlatformBridge actual constructor() {
     }
 
     actual fun stopAllVoiceNow() {
+        PrivateLevelCheck.stop()
         runCatching { audioRecorder?.stop() }
         audioRecorder = null
         recordedUrl?.let { platform.Foundation.NSFileManager.defaultManager.removeItemAtURL(it, error = null) }
@@ -374,7 +388,8 @@ actual class PlatformBridge actual constructor() {
 
     actual fun executeLocalVoiceCommand(transcript: String, locale: String): String? {
         `in`.goldenskaraoke.sankalp.brain.GoalStarter.route(transcript, getLocalPref("auth_user_id", ""))?.let { return it }
-        `in`.goldenskaraoke.sankalp.brain.ClockQuestions.answer(transcript)?.let { return it }
+        val rust = `in`.goldenskaraoke.sankalp.rustLocal ?: return "Restart Goldy to restore local controls."
+        rust(transcript, locale)?.let { return it }
         val spoken = `in`.goldenskaraoke.sankalp.brain.EverydaySpeech.canonical(transcript)
         val result = LocalCommands.handleChecked(spoken, unavailable = { intent ->
             manualControl(intent)?.let { "Nothing changed. $it" }

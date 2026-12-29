@@ -211,7 +211,7 @@ fun TouchlessVoiceHubScreen(
         cloneBusy = true
         enrollmentJob = scope.launch {
             try {
-                val enrolled = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.Default) {
+                val enrolled = runVoiceCheck {
                     current(false) && bridge.enrollOwnerVoice(wav, reading.share)
                 }
                 ensureActive()
@@ -364,7 +364,7 @@ fun TouchlessVoiceHubScreen(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Voice", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = p.text, letterSpacing = (-0.3).sp)
-                Text(if (ownerEnrolled && ownerLock) "Voice matching on" else "Set up voice matching to begin", fontSize = 12.sp, color = p.muted)
+                Text(if (!bridge.isAndroid) "Voice tools and local practice" else if (ownerEnrolled && ownerLock) "Voice matching on" else "Set up voice matching to begin", fontSize = 12.sp, color = p.muted)
             }
             Surface(
                 onClick = {
@@ -385,7 +385,7 @@ fun TouchlessVoiceHubScreen(
         }
 
         val sections = listOf("listen" to "Hands-free", "setup" to "My voice") +
-            (if (bridge.isAndroid) listOf("cursor" to "Cursor") else emptyList()) +
+            listOf("cursor" to "Cursor") +
             listOf("read" to "Camera",
             "tools" to "Tools", "routines" to "Shortcuts", "calls" to "Calls", "voices" to "Voices", "access" to "Access")
         val sectionScroll = rememberScrollState()
@@ -406,7 +406,16 @@ fun TouchlessVoiceHubScreen(
                 }, modifier = target)
             }
         }
-        if (section == "cursor" && bridge.isAndroid) CursorSettings(bridge, onPractice)
+        if (section == "cursor") {
+            if (bridge.isAndroid) CursorSettings(bridge, onPractice)
+            else SmokedGlassCard(cornerRadius = 22.dp) {
+                Text("Practice with the cursor", color = p.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Try pointing, correcting a choice and making a draft inside Goldy. Other apps stay untouched.", color = p.muted)
+                Button(onClick = onPractice, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Start practice")
+                }
+            }
+        }
         if (section == "tools") {
             androidx.compose.runtime.key(stopGeneration) {
                 if (bridge.isAndroid) {
@@ -612,7 +621,13 @@ fun TouchlessVoiceHubScreen(
 
         }
         if (section == "setup" && !bridge.isAndroid) {
-            Text("Voice matching is available on Android. You can choose a speaking voice in Voices.", color = p.text)
+            Text("Check your microphone privately. This checks sound quality only. Owner matching is available on Android.", color = p.text)
+            Button(onClick = {
+                bridge.stopAllVoiceNow()
+                if (!`in`.goldenskaraoke.sankalp.platform.PrivateLevelCheck.open()) {
+                    onFeedback("Microphone check unavailable. Please restart Goldy.")
+                }
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Private microphone check") }
         }
         if (section == "setup" && bridge.isAndroid) {
         SmokedGlassCard(cornerRadius = 22.dp) {
@@ -665,7 +680,7 @@ fun TouchlessVoiceHubScreen(
                     cloneStatus = "Checking the saved reading on this phone…"
                     enrollmentJob = scope.launch {
                         try {
-                            val ready = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.Default) {
+                            val ready = runVoiceCheck {
                                 bridge.getLocalPref("auth_user_id") == owner && bridge.refreshOwnerVoice()
                             }
                             ensureActive()

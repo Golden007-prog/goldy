@@ -1,0 +1,255 @@
+YouTube	com.google.android.youtube	youtube|you tube|yt|u tube|utube|youtube app
+YouTube Music	com.google.android.apps.youtube.music	youtube music|yt music|music youtube
+WhatsApp	com.whatsapp	whatsapp|whats app|watsapp|wa|whatapp
+WhatsApp Business	com.whatsapp.w4b	whatsapp business|wa business|business whatsapp
+Instagram	com.instagram.android	instagram|insta|ig|instgram
+Chrome	com.android.chrome	chrome|google chrome|web browser|browser|web
+Samsung Internet	com.sec.android.app.sbrowser	samsung internet|samsung browser|internet
+Google	com.google.android.googlequicksearchbox	google|google search|google app
+Gmail	com.google.android.gm	gmail|g mail|google mail|email|mail
+Maps	com.google.android.apps.maps	maps|google maps|map|navigation
+Spotify	com.spotify.music	spotify|spot ify|spotify music
+JioSaavn	com.jio.media.jiobeats	jiosaavn|saavn|jio saavn
+Wynk Music	com.bsbportal.music	wynk|wynk music
+Gaana	com.gaana	gaana|gana
+Netflix	com.netflix.mediaclient	netflix|net flix
+Prime Video	com.amazon.avod.thirdpartyclient	prime video|amazon prime|prime
+Hotstar	in.startv.hotstar	hotstar|disney hotstar|jiohotstar|jio hotstar
+JioCinema	com.jio.media.ondemand	jiocinema|jio cinema
+SonyLIV	com.sonyliv	sonyliv|sony liv
+ZEE5	com.graymatrix.did	zee5|zee five
+Telegram	org.telegram.messenger	telegram|tg|tele gram
+Snapchat	com.snapchat.android	snapchat|snap
+LinkedIn	com.linkedin.android	linkedin|linked in
+X	com.twitter.android	twitter|x|x app
+Facebook	com.facebook.katana	facebook|fb|face book
+Threads	com.instagram.barcelona	threads
+Reddit	com.reddit.frontpage	reddit
+Pinterest	com.pinterest	pinterest
+Discord	com.discord	discord
+Slack	com.Slack	slack
+Teams	com.microsoft.teams	teams|microsoft teams
+Zoom	us.zoom.videomeetings	zoom|zoom app
+Meet	com.google.android.apps.meetings	meet|google meet
+Amazon	in.amazon.mShop.android.shopping	amazon|amazon india|amazon shopping
+Flipkart	com.flipkart.android	flipkart|flip kart
+Myntra	com.myntra.android	myntra
+AJIO	com.ril.ajio	ajio
+Meesho	com.meesho.supply	meesho
+Nykaa	com.fsn.nykaa	nykaa
+Blinkit	com.grofers.customerapp	blinkit|blink it|grofers
+Zepto	com.zeptoconsumerapp	zepto
+Swiggy	in.swiggy.android	swiggy|instamart
+Zomato	com.application.zomato	zomato
+BigBasket	com.bigbasket.mobileapp	bigbasket|big basket|bbnow
+Uber	com.ubercab	uber|uber auto
+Ola	com.olacabs.customer	ola|ola cabs
+Rapido	com.rapido.passenger	rapido|rapido auto
+Namma Yatri	in.juspay.nammayatri	namma yatri|nammayatri
+IRCTC	cris.org.in.prs.ima	irctc|train|rail connect
+Where is My Train	com.whereismytrain.android	where is my train|train status
+MakeMyTrip	com.makemytrip	makemytrip|make my trip
+redBus	in.redbus.android	redbus|red bus
+BookMyShow	com.bt.bms	bookmyshow|book my show|bms
+Kindle	com.amazon.kindle	kindle|amazon kindle
+Adobe Reader	com.adobe.reader	adobe|adobe reader|acrobat|pdf reader
+Drive	com.google.android.apps.docs	drive|google drive
+Docs	com.google.android.apps.docs.editors.docs	docs|google docs
+Sheets	com.google.android.apps.docs.editors.sheets	sheets|google sheets
+Slides	com.google.android.apps.docs.editors.slides	slides|google slides
+Photos	com.google.android.apps.photos	photos|google photos
+Gallery	com.sec.android.gallery3d	gallery|samsung gallery
+Camera	com.sec.android.app.camera	camera|photo app
+Clock	com.sec.android.app.clockpackage	clock|alarm|alarms|timer
+Calendar	com.google.android.calendar	calendar|google calendar
+Calculator	com.sec.android.app.popupcalculator	calculator|calc
+Contacts	com.samsung.android.app.contacts	contacts|phonebook|address book
+Phone	com.samsung.android.dialer	phone|dialer|keypad
+Messages	com.google.android.apps.messaging	messages|sms|text messages
+Settings	com.android.settings	settings|phone settings
+Files	com.sec.android.app.myfiles	files|my files|file manager
+Notes	com.samsung.android.app.notes	notes|samsung notes|notepad
+Keep	com.google.android.keep	keep|google keep|keep notes
+Play Store	com.android.vending	play store|google play|app store
+DigiLocker	com.digilocker.android	digilocker|digi locker
+Google Pay	com.google.android.apps.nbu.paisa.user	gpay|google pay
+PhonePe	com.phonepe.app	phonepe|phone pe
+Paytm	net.one97.paytm	paytm|pay tm
+CRED	com.dreamplug.androidapp	cred
+ChatGPT	com.openai.chatgpt	chatgpt|chat gpt
+Gemini	com.google.android.apps.bard	gemini
+Notion	notion.id	notion
+CapCut	com.lemon.lvoverseas	capcut|cap cut
+VN	com.frontrow.vlog	vn|vn editor
+InShot	com.camerasideas.instashot	inshot|in shot
+Canva	com.canva.editor	canva
+Duolingo	com.duolingo	duolingo
+Coursera	org.coursera.android	coursera
+Udemy	com.udemy.android	udemy
+GitHub	com.github.android	github
+Truecaller	com.truecaller	truecaller|true caller
+Weather	com.sec.android.daemonapp	weather
+Voice Recorder	com.sec.android.app.voicenote	voice recorder|recorder
+Google Lens	com.google.ar.lens	google lens|lens
+Google Translate	com.google.android.apps.translate	google translate|translate
+Audible	com.audible.application	audible
+Pocket Casts	au.com.shiftyjelly.pocketcasts	pocket casts
+Shazam	com.shazam.android	shazam
+VLC	org.videolan.vlc	vlc|vlc player
+MX Player	com.mxtech.videoplayer.ad	mx player|mxplayer
+Airtel Thanks	com.myairtelapp	airtel|airtel thanks
+MyJio	com.jio.myjio	myjio|my jio|jio app
+Vi	com.mventus.selfcare.activity	vi|vodafone|vi app
+BHIM	in.org.npci.upiapp	bhim|bhim upi
+YONO SBI	com.sbi.lotusintouch	yono|yono sbi|sbi
+HDFC Bank	com.snapwork.hdfc	hdfc|hdfc bank
+iMobile Pay	com.csam.icici.bank.imobile	icici|imobile
+Axis Mobile	com.axis.mobile	axis mobile|axis bank
+Kotak 811	com.msf.kbank.mobile	kotak|kotak 811
+Zerodha Kite	com.zerodha.kite3	zerodha|kite
+Groww	com.nextbillion.groww	groww
+Upstox	in.upstox.app	upstox
+Angel One	com.msf.angelmobile	angel one|angelone
+CoinDCX	com.coindcx.btc	coindcx
+Practo	com.practo.fabric	practo
+Tata 1mg	com.aranoah.healthkart.plus	tata 1mg|1mg|one mg
+Apollo 247	com.apollo.patientapp	apollo|apollo 247
+PharmEasy	com.phonegap.rxpal	pharmeasy|pharm easy
+Strava	com.strava	strava
+Nike Run Club	com.nike.plusgps	nike run|nrc
+Fitbit	com.fitbit.FitbitMobile	fitbit
+Samsung Health	com.sec.android.app.shealth	samsung health
+Cult.fit	fit.cure.android	cult|cultfit|cult fit
+Splitwise	com.Splitwise.SplitwiseMobile	splitwise
+Todoist	com.todoist	todoist
+Trello	com.trello	trello
+Obsidian	md.obsidian	obsidian
+Word	com.microsoft.office.word	word|microsoft word
+Excel	com.microsoft.office.excel	excel|microsoft excel|ms excel
+PowerPoint	com.microsoft.office.powerpoint	powerpoint|power point|microsoft powerpoint|ms powerpoint
+Microsoft To Do	com.microsoft.todos	microsoft to do|ms to do|microsoft todo
+Zoho Notebook	com.zoho.notebook	zoho notebook|notebook
+Classroom	com.google.android.apps.classroom	google classroom|classroom
+RailOne	org.cris.aikyam	railone|rail one|रेलवन
+Bhashini	com.dibd.bhashini	bhashini|भाषिणी
+OneDrive	com.microsoft.skydrive	onedrive
+Outlook	com.microsoft.office.outlook	outlook
+Brave	com.brave.browser	brave|brave browser
+Firefox	org.mozilla.firefox	firefox
+Edge	com.microsoft.emmx	edge|microsoft edge
+Opera	com.opera.browser	opera
+Adobe Scan	com.adobe.scan.android	adobe scan
+Microsoft Lens	com.microsoft.office.officelens	microsoft lens
+Speedtest	org.zwanoo.android.speedtest	speedtest
+Porter	com.theporter.android.customerapp	porter
+BluSmart	com.blusmart.rider	blusmart|blu smart
+ixigo	com.ixigo	ixigo
+ConfirmTkt	com.confirmtkt.lite	confirmtkt|confirm ticket
+Cleartrip	com.cleartrip.android	cleartrip
+Goibibo	com.goibibo	goibibo
+Airbnb	com.airbnb.android	airbnb
+OYO	com.oyo.consumer	oyo
+Urban Company	com.urbanclap.urbanclap	urban company|urbanclap
+Justdial	com.justdial.search	justdial
+OLX	com.olx.southasia	olx
+IndiaMART	com.indiamart.m	indiamart
+Lenskart	com.lenskart.app	lenskart
+FirstCry	fc.admin.fcexpressadmin	firstcry
+Tata Neu	com.tatadigital.tcp	tata neu
+JioMart	com.jpl.jiomart	jiomart|jio mart
+Purplle	com.manash.purplle	purplle
+NoiseFit	com.noisefit	noisefit
+Garmin Connect	com.garmin.android.apps.connectmobile	garmin
+Signal	org.thoughtcrime.securesms	signal
+Proton Mail	ch.protonmail.android	proton mail|protonmail
+Dropbox	com.dropbox.android	dropbox
+Figma	com.figma.mirror	figma
+Claude	com.anthropic.claude	claude
+Perplexity	ai.perplexity.app.android	perplexity
+Twitch	tv.twitch.android.app	twitch
+Cricbuzz	com.cricbuzz.android	cricbuzz
+ESPNcricinfo	com.july.cricinfo	espncricinfo|cricinfo
+FanCode	com.dream11.fantasy.cricket.football.kabaddi	fancode
+Apple Music	com.apple.android.music	apple music
+SoundCloud	com.soundcloud.android	soundcloud
+Google Tasks	com.google.android.apps.tasks	google tasks|tasks
+Google News	com.google.android.apps.magazines	google news|news
+Inshorts	com.nis.app	inshorts
+Dailyhunt	com.eterno	dailyhunt
+Wikipedia	org.wikipedia	wikipedia
+Quora	com.quora.android	quora
+Medium	com.medium.reader	medium
+Substack	com.substack.app	substack
+Snapseed	com.niksoftware.snapseed	snapseed
+Lightroom	com.adobe.lrmobile	lightroom
+Picsart	com.picsart.studio	picsart
+KineMaster	com.nexstreaming.app.kinemasterfree	kinemaster
+Uber Eats	com.ubercab.eats	uber eats
+Domino's	com.Dominos	dominos
+McDonald's	com.mcdonalds.mobileapp	mcdonalds
+Starbucks	com.starbucks.in	starbucks
+MyFASTag	com.ihmcl.myfastag	fastag|myfastag
+UMANG	in.gov.umang.negd.g2c	umang
+mParivahan	com.nic.mparivahan	mparivahan
+Aarogya Setu	nic.goi.aarogyasetu	aarogya setu
+CoWIN	com.cowinapp.app	cowin
+BharatPe	com.bharatpe.app	bharatpe
+MobiKwik	com.mobikwik_new	mobikwik
+Freecharge	com.freecharge.android	freecharge
+slice	indwin.c3.shareapp	slice
+Fi Money	com.epifi.paisa	fi money
+Jupiter	money.jupiter	jupiter
+INDmoney	in.indwealth	indmoney
+ET Money	com.smartspends	et money|etmoney
+Policybazaar	com.policybazaar	policybazaar
+ACKO	com.acko.android	acko
+Digit Insurance	com.godigit.digit	digit
+NoBroker	com.nobroker.app	nobroker
+MagicBricks	com.timesgroup.magicbricks	magicbricks
+99acres	com.nnacres.app	99acres
+Decathlon	com.evamall.evacustomer	decathlon
+Zudio	com.trent.zudio	zudio
+UNIQLO	com.uniqlo.in.catalogue	uniqlo
+IKEA	com.ingka.ikea.app	ikea
+Reliance Digital	in.digital.reliance	reliance digital
+Croma	com.croma.mobile	croma
+Apple Store	com.apple.store.jolly	apple store
+Steam	com.valvesoftware.android.steam.community	steam
+Khan Academy	org.khanacademy.android	khan academy
+Unacademy	com.unacademyapp	unacademy
+Physics Wallah	xyz.penpencil.physicswala	physics wallah|pw|pw app
+BYJU'S	com.byjus.thelearningapp	byjus
+LeetCode	com.leetcode.app	leetcode
+Stack Overflow	com.stackexchange.stackoverflow	stack overflow
+Zoom Earth	com.neave.zoomearth	zoom earth
+AccuWeather	com.accuweather.android	accuweather
+Windy	com.windyty.android	windy
+Flightradar24	com.flightradar24free	flightradar24
+Skyscanner	net.skyscanner.android.main	skyscanner
+Tripadvisor	com.tripadvisor.tripadvisor	tripadvisor
+Agoda	com.agoda.mobile.consumer	agoda
+Booking.com	com.booking	booking|booking.com|booking com
+Ola Electric	com.olaelectric.companion	ola electric
+Ather	com.ather.app	ather
+District	com.application.zomato.district	district|zomato district
+BookChor	com.bookchor	bookchor
+Storytel	grit.storytel.app	storytel
+Kuku FM	com.vlv.aravali	kuku fm|kukufm
+Pocket FM	com.radio.pocketfm	pocket fm|pocketfm
+Pratilipi	com.pratilipi.mobile.android	pratilipi
+Notion Calendar	com.cron.calendar	notion calendar
+TickTick	com.ticktick.task	ticktick
+Forest	cc.forestapp	forest
+Headspace	com.getsomeheadspace.android	headspace
+Calm	com.calm.android	calm
+Insight Timer	com.spotlightsix.zentimerlite2	insight timer
+MyFitnessPal	com.myfitnesspal.android	myfitnesspal
+HealthifyMe	com.healthifyme.basic	healthifyme|healthify
+Strong	io.strongapp.strong	strong
+Hevy	com.hevy	hevy
+Authenticator	com.google.android.apps.authenticator2	google authenticator|authenticator
+Bitwarden	com.x8bit.bitwarden	bitwarden
+1Password	com.onepassword.android	1password
+Tailscale	com.tailscale.ipn	tailscale
+Termux	com.termux	termux
+Shizuku	moe.shizuku.privileged.api	shizuku

@@ -13,6 +13,7 @@ run_check() {
     printf '%s %s\n' "$name" "$code" | tee -a "$out/exits"
     if (( code )); then result=1; fi
 }
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 run_check status git status --short
 run_check head git rev-parse HEAD
 run_check java java -version
@@ -30,13 +31,14 @@ export NO_COLOR=1
 run_check edge deno test --cached-only --frozen --node-modules-dir=none --junit-path="$out/edge.xml" "${edge[@]}"
 run_check report python3 -B tools/test_report.py "$out" --fixture
 run_check types deno check --cached-only --frozen --node-modules-dir=none supabase/functions/*/index.ts
-run_check android gradle :androidApp:lintDebug :shared:lintDebug :androidApp:assemblePreview \
+run_check android gradle :androidApp:assembleReview :androidApp:lintReview :androidApp:lintDebug :shared:lintDebug :androidApp:assemblePreview \
     :androidApp:assembleDebugAndroidTest :cursorFixture:lintDebug :cursorFixture:assembleDebugAndroidTest "${flags[@]}"
 run_check contracts python3 -B tools/check_offline_contracts.py --postgres
 run_check portal node --input-type=module --check < vercel-portal/api/og.js
 run_check config python3 -B tools/goldy_release.py check
 run_check negative python3 -B tools/test_goldy_release.py
 run_check preview python3 -B tools/goldy_release.py preview androidApp/build/outputs/apk/preview/androidApp-preview-unsigned.apk
+run_check rust bash tools/rust-verify.sh
 run_check diff git diff --check
 cat "$out/exits"
 exit "$result"

@@ -149,4 +149,28 @@ class ReplyLanguageTest {
         m.clear()
         assertEquals(empty, next())
     }
+
+    @Test fun handlesBoundariesCombiningMarksAndQuotedLanguageNames() {
+        assertEquals("hi", ReplyLanguage.inspect("Could you please tell me in simple Hindi?").target)
+        assertEquals("bn", ReplyLanguage.inspect("বাংলায় বলুন").target)
+        assertEquals("en", ReplyLanguage.inspect("अंग्रेज़ी भाषा में बताओ").target)
+        assertNull(ReplyLanguage.inspect("Don't explain this in English.").target)
+        assertNull(ReplyLanguage.inspect("“In Hindi” or “in English”").target)
+        assertNull(ReplyLanguage.inspect("Explain this in Hindi or in Bengali.").target)
+        assertNull(ReplyLanguage.inspect("Explain in Hindistan").target)
+        assertTrue(ReplyLanguage.inspect("RAM-12?!").ambiguous)
+        assertFalse(ReplyLanguage.inspect("RAM-123").ambiguous)
+    }
+
+    @Test fun contextCannotRetainHiddenMarksOrSeparatedDigits() {
+        val m = FollowUpMemory { 1L }
+        for (privateText in listOf("A 1.2-3 4", "क १-२.३ ४", "৩.৪ - ৫ ৬", "a\u200Db", "a\uDB40\uDC01b")) {
+            m.remember("local", privateText, Conversation.local("A permitted reply."))
+            assertNull(m.previous("local", "Why?"))
+            m.remember("local", "What about sound?", Conversation.local(privateText))
+            assertNull(m.previous("local", "Why?"))
+        }
+        m.remember("local", "What is sound?", Conversation.local("Air moves."))
+        assertNull(m.previous("local", "Which cities are large?"))
+    }
 }

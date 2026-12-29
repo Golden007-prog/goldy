@@ -61,7 +61,6 @@ import `in`.goldenskaraoke.sankalp.model.ExclusiveCameraMode
 import `in`.goldenskaraoke.sankalp.model.IndicLanguage
 import `in`.goldenskaraoke.sankalp.model.KaraokePrepResult
 import `in`.goldenskaraoke.sankalp.model.ZeroTouchReadResult
-import `in`.goldenskaraoke.sankalp.network.SankalpConfig
 import `in`.goldenskaraoke.sankalp.network.SarvamSupabaseRepository
 import `in`.goldenskaraoke.sankalp.platform.PlatformBridge
 import `in`.goldenskaraoke.sankalp.workflow.ViewportSentenceExtractor
@@ -571,16 +570,16 @@ private fun CameraArAndDriveSection(
             Text("Google Drive Video Bridge", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GoldyTokens.TextPrimary)
         }
         Spacer(Modifier.height(4.dp))
-        Text("Uses ${SankalpConfig.GCP_PROJECT_ID} drive.file scope for HTTP 206 streaming & regional dubbing.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
+        Text("Open Drive to choose a file yourself. Signing in to Goldy does not grant access to your Drive.", fontSize = 12.sp, color = GoldyTokens.TextMuted)
         Spacer(Modifier.height(8.dp))
         OutlinedButton(
-            onClick = { bridge.openExternalUrl(repo.buildGoogleOAuthUrl(includeDriveScope = true)) },
+            onClick = { bridge.openExternalUrl("https://drive.google.com/") },
             shape = RoundedCornerShape(999.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(Icons.Rounded.OpenInNew, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Connect Google Drive", color = GoldyTokens.TextPrimary)
+            Text("Open Google Drive", color = GoldyTokens.TextPrimary)
         }
     }
 }

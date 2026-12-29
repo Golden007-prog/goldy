@@ -84,8 +84,6 @@ object AndroidBridgeHolder {
             }
         }
 
-    @Volatile
-    var onOAuthDeepLink: ((String) -> Unit)? = null
 }
 
 /**

@@ -1,0 +1,36 @@
+WhatsApp	Write	Draft a message	WhatsApp	Message	chat family text	Would you like to catch up later?	com.whatsapp
+Gmail	Write	Compose an email	Gmail	Mail	message letter email	I have a question about the next class.	com.google.android.gm
+Event	Write	Plan an event	Calendar	Event	appointment class meeting schedule	Study group	-
+Keep	Write	Make a note	Google Keep	Note	memo list shopping	Things to pack	com.google.android.keep
+SamsungNotes	Write	Make a note	Samsung Notes	Note	memo list ideas	Ideas for this week	com.samsung.android.app.notes
+Sms	Write	Write a text message	Messages	Message	sms family text	I’ll be there soon.	-
+Telegram	Write	Draft a message	Telegram	Message	chat group text	When should we meet?	org.telegram.messenger
+Signal	Write	Draft a message	Signal	Message	chat text	Are you free this evening?	org.thoughtcrime.securesms
+Business	Write	Draft a work message	WhatsApp Business	Message	chat business	Thanks for the update.	com.whatsapp.w4b
+Outlook	Write	Compose an email	Outlook	Mail	email work letter	Could we move our meeting?	com.microsoft.office.outlook
+Agenda	Write	Check a date	Calendar	Agenda	events schedule week agenda		-
+Directions	Travel	Preview directions	Google Maps	Directions	route bus metro train transit walk car drive motorbike bike cycle navigate	Howrah Station	-
+Places	Travel	Find a place	Google Maps	Search	landmark area nearby station cafe library	Libraries in Pune	-
+Forecast	Travel	Check the weather	Google Search	Search	weather rain temperature forecast city	Kolkata	-
+Library	Study	Find a book	Open Library	Search	novel author borrow reading	The Time Machine	-
+Scholar	Study	Look for papers	Google Scholar	Search	college student academic study articles research	Solar energy	-
+Wikipedia	Study	Explore a topic	Wikipedia	Search	encyclopedia article history learn	Sundarbans	-
+Dictionary	Study	Look up a word	Wiktionary	Search	dictionary definition language meaning	Resilience	-
+Commons	Study	Find reference images	Wikimedia Commons	Search	photo picture project diagram	Water cycle	-
+Books	Study	Find book previews	Google Books	Search	textbook author reading	Indian history	-
+News	Study	Find news on a topic	Google News	Search	current affairs headlines	Science in India	-
+YouTube	Media	Find videos	YouTube	Search	watch tutorial videos	Editing for beginners	-
+Music	Media	Find songs	YouTube Music	Search	song singer album playlist	Instrumental piano	-
+Spotify	Media	Find music or podcasts	Spotify	Search	playlist songs artists podcasts	Science podcasts	-
+SoundCloud	Media	Find tracks	SoundCloud	Search	music artist songs	Acoustic guitar	-
+Later	Media	Watch Later	YouTube	Section	saved videos playlist		-
+Captions	Phone	Caption preferences	Accessibility	Settings	settings subtitles hearing text size		-
+Alerts	Phone	Goldy notifications	Settings	Settings	alerts reminders notification sounds		-
+Accessibility	Phone	Accessibility options	Settings	Settings	screen reader vision larger text zoom talkback		-
+Night	Phone	Night light	Display settings	Settings	comfort eye shield reading		-
+Keyboard	Phone	Keyboards and typing	Settings	Settings	language input voice typing		-
+Language	Phone	Phone language	Settings	Settings	locale region languages		-
+DefaultApps	Phone	Default apps	Settings	Settings	browser calls messages default		-
+Storage	Phone	Storage space	Settings	Settings	free storage memory files		-
+Privacy	Phone	Privacy options	Settings	Settings	phone permissions privacy		-
+Play	Phone	Find an app	Google Play	Search	store games android	Dictionary	-
