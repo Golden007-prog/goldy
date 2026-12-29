@@ -10,7 +10,30 @@ class ActivityWeekTest {
     private val monday = Instant.parse("2027-01-04T00:00:00Z")
     private val utc = TimeZone.UTC
     private val india = TimeZone.of("Asia/Kolkata")
-    private val punctuation = Regex("""[^\p{L}\p{M}\p{N}]+""")
+    // Kotlin/Native's regex engine does not implement the aggregate number class.
+    // Keep every Unicode letter, mark and number. Collapse punctuation runs exactly once.
+    private fun instructionKey(text: String): String = buildString {
+        var separator = false
+        for (ch in text.lowercase()) {
+            val keep = ch.isLetterOrDigit() || when (ch.category) {
+                CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK,
+                CharCategory.LETTER_NUMBER, CharCategory.OTHER_NUMBER -> true
+                else -> false
+            }
+            if (keep) {
+                if (separator) append(' ')
+                append(ch)
+                separator = false
+            } else separator = isNotEmpty()
+        }
+    }
+
+
+    @Test fun instructionComparisonKeepsMarksNumbersAndWordBoundaries() {
+        assertEquals("café ২০ पढ़ाई", instructionKey(" Café, — ২০ / पढ़ाई! "))
+        assertEquals("a b", instructionKey("A:::B"))
+        assertTrue(instructionKey("a²") != instructionKey("a"))
+    }
 
     private fun entry(id: Int) = assertNotNull(ActivityWeek.fromId(id), "Unknown plan $id")
 
@@ -80,7 +103,7 @@ class ActivityWeekTest {
 
             // Compare sets of actual instructions only. Discard dates, ordering,
             // IDs, titles, mode labels, calendar details, punctuation and rest days.
-            val tasks = active.map { it.task.lowercase().replace(punctuation, " ").trim() }.sorted()
+            val tasks = active.map { instructionKey(it.task) }.sorted()
             assertEquals(tasks.size, tasks.distinct().size, selected.speech)
             assertTrue(taskSets.add(tasks), "Duplicate activity instructions at $id")
 

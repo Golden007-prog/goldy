@@ -15,22 +15,62 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+private fun String.wordAt(i: Int): Boolean = getOrNull(i)?.let { it.isLetterOrDigit() || it == '_' } == true
+
+private fun String.hasWord(word: String): Boolean {
+    var at = indexOf(word)
+    while (at >= 0) {
+        if (!wordAt(at - 1) && !wordAt(at + word.length)) return true
+        at = indexOf(word, at + 1)
+    }
+    return false
+}
+
 /** A single, short-lived turn shared by microphone, keyboard and hands-free questions. */
 internal class FollowUpMemory(private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }) {
     private data class Turn(val owner: String, val question: String, val answer: String, val time: Long, val locale: String?)
     private val turn = MutableStateFlow<Turn?>(null)
-    private val followUp = Regex(
-        """(?:^(?:why|how so|give (?:me )?(?:an |another |one )?example|tell me more|go on|continue|what about|and what|make (?:it|that)|explain (?:that|it|more)|say (?:it|that)|simplify|repeat|shorter|aur batao|phir se|samjhao)\b|\b(?:that|those|these|it|its|them|this idea)\b|^(?:और बताओ|समझाओ|इसे|इसका|क्यों|उदाहरण|আরও|আরো|কেন|এটা|এর মানে|সহজ করে|উদাহরণ))""",
-        RegexOption.IGNORE_CASE
-    )
-    private val identifying = Regex(
-        """(?:@|://|\p{Cf}|\p{Nd}(?:[ .-]*\p{Nd}){3}|__NAV__|""" +
-            """\b(?:phone number|address|account|my name|medical|private|screen|clipboard|password|contact)\b|""" +
-            """स्क्रीन|क्लिपबोर्ड|पासकोड|स्क्रिन|স্ক্রিন|স্ক্রীন|ক্লিপবোর্ড|পাসওয়ার্ড|পাসওয়ার্ড|পাসকোড)""",
-        RegexOption.IGNORE_CASE
-    )
+    // Keep the privacy and follow-up checks independent of platform regex
+    // character classes. A failure here would also break ordinary local answers.
+    private fun identifying(text: String): Boolean {
+        var digits = 0
+        for (c in text) {
+            // Char.category cannot classify supplementary digits or format
+            // marks as a single code point. Do not persist an unknown pair.
+            if (c.category == CharCategory.FORMAT || c.isSurrogate() || c == '@') return true
+            if (c.isDigit()) {
+                if (++digits >= 4) return true
+            } else if (c !in " .-") digits = 0
+        }
+        val lower = text.lowercase()
+        return "://" in lower || "__nav__" in lower || privateTerms.any { it in lower } ||
+            privateWords.any { lower.hasWord(it) }
+    }
 
-    private fun permitted(s: String) = s.isNotBlank() && !identifying.containsMatchIn(s) &&
+    private fun follows(text: String): Boolean {
+        val lower = text.lowercase()
+        return followPrefixes.any { lower.startsWith(it) && !lower.wordAt(it.length) } ||
+            followWords.any { lower.hasWord(it) } || indicPrefixes.any { lower.startsWith(it) }
+    }
+
+    private companion object {
+        val privateWords = listOf("phone number", "address", "account", "my name", "medical", "private",
+            "screen", "clipboard", "password", "contact")
+        val privateTerms = listOf("स्क्रीन", "क्लिपबोर्ड", "पासकोड", "स्क्रिन", "স্ক্রিন", "স্ক্রীন",
+            "ক্লিপবোর্ড", "পাসওয়ার্ড", "পাসওয়ার্ড", "পাসকোড")
+        val followPrefixes = buildList {
+            addAll(listOf("why", "how so", "tell me more", "go on", "continue", "what about", "and what",
+                "make it", "make that", "explain that", "explain it", "explain more", "say it", "say that",
+                "simplify", "repeat", "shorter", "aur batao", "phir se", "samjhao"))
+            for (prefix in listOf("give ", "give me ")) for (article in listOf("", "an ", "another ", "one "))
+                add(prefix + article + "example")
+        }
+        val followWords = listOf("that", "those", "these", "it", "its", "them", "this idea")
+        val indicPrefixes = listOf("और बताओ", "समझाओ", "इसे", "इसका", "क्यों", "उदाहरण", "আরও", "আরো",
+            "কেন", "এটা", "এর মানে", "সহজ করে", "উদাহরণ")
+    }
+
+    private fun permitted(s: String) = s.isNotBlank() && !identifying(s) &&
         !CommandSafety.isSensitiveLabel(s) && !CommandSafety.redactOtp(s).second && !CommandSafety.blocksCommand(s)
 
     fun clear() { turn.value = null }
@@ -43,7 +83,7 @@ internal class FollowUpMemory(private val now: () -> Long = { Clock.System.now()
     private fun previous(owner: String, query: String, cue: ReplyLanguage.Cue): Turn? {
         val last = turn.value ?: return null
         if (last.owner != owner || now() - last.time !in 0L..120_000L || !permitted(query) ||
-            (!cue.follows && !followUp.containsMatchIn(query))) {
+            (!cue.follows && !follows(query))) {
             turn.compareAndSet(last, null)
             return null
         }
@@ -87,7 +127,8 @@ object Conversation {
     }
     val foregroundRequests = MutableSharedFlow<ForegroundRequest>(extraBufferCapacity = 1)
     private val memory = FollowUpMemory()
-    private val screenRequest = Regex("""\b(?:explain|summari[sz]e|describe|read|translate) (?:this|my|the) screen\b|इस स्क्रीन|এই স্ক্রিন""", RegexOption.IGNORE_CASE)
+    private val screenRequests = listOf("explain", "summarise", "summarize", "describe", "read", "translate")
+        .flatMap { verb -> listOf("this", "my", "the").map { "$verb $it screen" } }
     fun clear() = memory.clear()
     fun local(text: String) = AssistantChatResult(ok = true, replyText = text, nativeSpokenText = text,
         targetRoute = "goldy", suggestedQuickAction = "")
@@ -111,7 +152,8 @@ object Conversation {
                 nativeSpokenText = meaning, suggestedQuickAction = "Open Books", targetRoute = "life:books", audioBase64 = audio
             )
         }
-        val requested = screenRequest.containsMatchIn(question)
+        val lower = question.lowercase()
+        val requested = "इस स्क्रीन" in lower || "এই স্ক্রিন" in lower || screenRequests.any { lower.hasWord(it) }
         val screen = if (!requested) "" else bridge.latestBackgroundScreenContext().takeIf {
             !CommandSafety.redactOtp(it).second && !CommandSafety.isSensitiveLabel(it)
         }.orEmpty()
